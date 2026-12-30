@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:22-08:00 (1795869142)
+ *	@Last modified time: 2026-12-29T13:52:12-08:00 (1798581132)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #597 — a relative add resolves from the file that asked for it even below a host file named
  * `slothlet.mjs`; a settled promise whose state cannot be read is let go once collected; and the folder a module adds
@@ -67,8 +68,7 @@ describe.each(getMatrixConfigs())("A relative add below a host file named slothl
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("resolves from the file that asked for it, not from the host's own slothlet.mjs", async () => {
@@ -83,8 +83,7 @@ describe.each(getMatrixConfigs())("A module adds a folder however it is spelled 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each([
@@ -125,8 +124,7 @@ describe.each(getMatrixConfigs({ runtime: "live" }))(
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it.each(["meta", "cancel"])("timer callbacks returning a settled %s promise leave no call suspended once collected", async (kind) => {

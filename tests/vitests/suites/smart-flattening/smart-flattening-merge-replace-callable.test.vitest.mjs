@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:06-08:00 (1795869186)
+ *	@Last modified time: 2026-12-29T13:53:12-08:00 (1798581192)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A root file and a same-named folder that both export a default function resolve the
  * callable slot by collision mode (#584).
@@ -52,8 +53,7 @@ describe.each(getMatrixConfigs())("root file vs same-named folder callable colli
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(Object.entries(EXPECTED))("collision.initial %s", async (initial, { call, shared, keys }) => {
@@ -82,8 +82,7 @@ describe.each(getMatrixConfigs())("root callable file vs same-named plain folder
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(Object.entries(PLAIN_FOLDER_EXPECTED))("collision.initial %s", async (initial, { call, keys }) => {

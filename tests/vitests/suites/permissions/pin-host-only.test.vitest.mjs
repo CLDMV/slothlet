@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T22:46:54-08:00 (1795934814)
+ *	@Last modified time: 2026-12-29T13:52:42-08:00 (1798581162)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `slothlet.pin`, `slothlet.pin.caller` and `slothlet.bind` are the host's: module code is refused them
  * by default, only the host's own rules grant them, and a rule module code writes cannot.
@@ -77,8 +78,7 @@ describe.each(getMatrixConfigs())("pin, pin.caller and bind are the host's > $na
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -189,8 +189,7 @@ describe.each([
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("are still refused to module code, as control.** and principal.** are", async () => {
@@ -221,8 +220,7 @@ describe('pin, pin.caller, bind and pin.as with mode "disabled"', () => {
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("are open to module code: disabled turns the permission system off entirely", async () => {
@@ -237,8 +235,7 @@ describe.each(getMatrixConfigs())("pin.as(path): a host-made pinner bound to one
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

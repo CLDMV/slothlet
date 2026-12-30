@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T13:05:16-08:00 (1796245516)
+ *	@Last modified time: 2026-12-29T13:51:44-08:00 (1798581104)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A reload in a run keeps the run tree's own writes (#1136).
  *
@@ -66,8 +67,7 @@ describe.each(configs)("a reload in a run keeps the run tree's own writes > $nam
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

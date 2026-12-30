@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:17-08:00 (1795869077)
+ *	@Last modified time: 2026-12-29T13:50:30-08:00 (1798581030)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Integration tests for runtime API mutation operations in browser mode.
  *
@@ -80,8 +81,7 @@ describe.each(getBrowserMatrixConfigs())("Browser Mode > api.slothlet.api.remove
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("remove() returns true after mounting a manifest subdirectory", async () => {
@@ -141,8 +141,7 @@ describe.each(getBrowserMatrixConfigs())("Browser Mode > api.slothlet.api.remove
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("a fully materialized mount is removed from the bound api proxy", async () => {
@@ -163,8 +162,7 @@ describe.each(getBrowserMatrixConfigs())("Browser Mode > api.slothlet.api.reload
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("reloads a mounted subdirectory path — leaves remain callable", async () => {
@@ -229,8 +227,7 @@ describe.each(getBrowserMatrixConfigs())("Browser Mode > api.slothlet.reload (fu
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("re-composes the api (fresh instanceID) and leaves remain callable", async () => {
@@ -282,8 +279,7 @@ describe("Browser Mode > api.slothlet.api.modules — investigation", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("modules namespace is exposed and structurally intact in browser mode", async () => {

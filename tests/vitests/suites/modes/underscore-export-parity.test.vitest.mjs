@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:08-08:00 (1795869128)
+ *	@Last modified time: 2026-12-29T13:51:52-08:00 (1798581112)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An export named `_x` / `__x` is an api member in both modes.
  *
@@ -40,8 +41,7 @@ describe("Modes > underscore-prefixed exports compose in both modes", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("eager exposes underscore exports to the host", async () => {

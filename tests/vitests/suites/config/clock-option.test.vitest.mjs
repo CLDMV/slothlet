@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:19-08:00 (1795869079)
+ *	@Last modified time: 2026-12-29T13:50:46-08:00 (1798581046)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The host-only `clock` config option: an instance reads the time and starts its deferred work through the
  * functions the host gave it, and through the ones slothlet loaded with when the host gave none.
@@ -45,8 +46,7 @@ describe.each(getMatrixConfigs())("Config > clock > $name", ({ config }) => {
 
 	afterEach(async () => {
 		vi.useRealTimers();
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	describe.each(["precise", "fast"])("attribution %s", (attribution) => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:28-08:00 (1795869088)
+ *	@Last modified time: 2026-12-29T13:50:57-08:00 (1798581057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Regression tests for the once/removeListener double-wrap
  * interaction in `src/lib/helpers/eventemitter-context.mjs`.
@@ -71,7 +72,7 @@ describe("EventEmitter — once+removeListener double-wrap regression", () => {
 		});
 	});
 	afterAll(async () => {
-		await api?.shutdown?.();
+		await shutdownTestApi(api);
 	});
 
 	// ─── Core double-wrap regression (once + removeListener BEFORE emit) ───

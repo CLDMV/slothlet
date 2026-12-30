@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:59-08:00 (1795869119)
+ *	@Last modified time: 2026-12-29T13:51:35-08:00 (1798581095)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `new` on a class reached through a lazy folder that has not loaded yet (#685).
  *
@@ -35,8 +36,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("new before a lazy fo
 	let api = null;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("resolves to an instance the constructor built", async () => {

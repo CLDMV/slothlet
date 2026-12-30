@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T21:06:19-08:00 (1796101579)
+ *	@Last modified time: 2026-12-29T13:51:02-08:00 (1798581062)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The host's changes to the api root itself in a run that has a tree of its own reach the instance, as
  * they do in a run without one (#1111).
@@ -40,8 +41,7 @@ const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runti
 
 let api;
 afterEach(async () => {
-	await api?.slothlet?.shutdown?.();
-	api = null;
+	api = await shutdownTestApi(api);
 });
 
 /**

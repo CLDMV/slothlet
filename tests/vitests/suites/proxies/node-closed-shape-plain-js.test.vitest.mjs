@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:55-08:00 (1795869175)
+ *	@Last modified time: 2026-12-29T13:52:52-08:00 (1798581172)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A closed api node lists, serializes and inspects as the same object does in plain JavaScript (#971).
  *
@@ -154,8 +155,7 @@ function closedShape(value, close, { pinned = true } = {}) {
 describe("a closed node lists, serializes and inspects as plain JavaScript (#971)", () => {
 	let api;
 	afterEach(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	for (const options of matrix) {

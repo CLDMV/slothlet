@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:34-08:00 (1795869154)
+ *	@Last modified time: 2026-12-29T13:52:27-08:00 (1798581147)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Which event rules module code may add or remove is checked when it adds or removes them, with the
  * permission system off too; the rules it added wait, and apply as added once the system is switched on.
@@ -54,8 +55,7 @@ describe.each(CONFIGS)(
 		let api;
 
 		afterEach(async () => {
-			if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:26-08:00 (1795869086)
+ *	@Last modified time: 2026-12-29T13:50:55-08:00 (1798581055)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Live-runtime caller attribution while two or more module calls are suspended (#512).
  *
@@ -105,8 +106,7 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -365,8 +365,7 @@ describe.each(getMatrixConfigs({ runtime: "live" }))(
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("modules with no folder (no base, in-memory) own no frames; mounted modules still resolve", async () => {
@@ -477,8 +476,7 @@ describe.each(getMatrixConfigs({ runtime: "live" }))(
 			let api;
 
 			afterEach(async () => {
-				if (api) await api.shutdown();
-				api = null;
+				api = await shutdownTestApi(api);
 			});
 
 			/**

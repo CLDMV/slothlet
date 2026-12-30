@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:53-08:00 (1795869113)
+ *	@Last modified time: 2026-12-29T13:51:29-08:00 (1798581089)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Regression + feature tests for #125 — the global hook pattern filter.
  *
@@ -57,10 +58,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hook pattern filte
 	}
 
 	afterEach(async () => {
-		if (api?.shutdown) {
-			await api.shutdown();
-		}
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("a non-matching global pattern suppresses ALL hooks (the #125 repro)", async () => {

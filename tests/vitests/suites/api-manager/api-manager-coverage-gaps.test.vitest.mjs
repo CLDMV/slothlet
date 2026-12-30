@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:09-08:00 (1795869069)
+ *	@Last modified time: 2026-12-29T13:50:21-08:00 (1798581021)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for previously-unreached api-manager.mjs branches.
  *
@@ -65,8 +66,7 @@ describe("resolvePath — invalid inputs (lines 215, 230-234)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("throws FOLDER_INVALID when folderPath is null (line 215)", async () => {
@@ -98,8 +98,7 @@ describe("addApiComponent — PATH_TYPE_UNSUPPORTED (line 1095)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("throws PATH_TYPE_UNSUPPORTED for /dev/null (character device)", async () => {
@@ -117,8 +116,7 @@ describe("removeApiComponent — return false (line 1543)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("returns false when removing a path that was never added", async () => {
@@ -147,8 +145,7 @@ describe("removeApiComponent — apiPath+moduleID restore via setValueAtPath (li
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("restores stacked ownership via setValueAtPath when removing by API path (lines 1597-1610)", async () => {
@@ -188,8 +185,7 @@ describe("removeApiComponent — pathsToRollback loop (line 1683)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("triggers the rollback loop when removing a stacked module by moduleID (line 1683)", async () => {
@@ -232,8 +228,7 @@ describe("reload('.') — base module reload triggers _restoreApiTree root path 
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("reloads base module using '.' and API remains functional (lines 2060-2091, 2232-2286)", async () => {
@@ -297,8 +292,7 @@ describe("_findAffectedCaches ownership-history branch (lines 2113-2129)", () =>
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("reloads 'math' — ownership history resolves to base module (lines 2113-2129)", async () => {
@@ -340,8 +334,7 @@ describe("_reloadByApiPath — metadata option (lines 1996-1997)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("reload with metadata option calls registerUserMetadata (lines 1996-1997)", async () => {
@@ -377,8 +370,7 @@ describe("_restoreApiTree root path — reload after add (lines 2281-2286)", () 
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("reload '.' after adding a module covers root-path set logic", async () => {
@@ -413,8 +405,7 @@ describe("_restoreApiTree nested path (lines 2364-2491)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("reload by moduleID exercises nested _restoreApiTree (existing wrapper path, lines 2364+)", async () => {
@@ -485,8 +476,7 @@ describe("debug.api branches in syncWrapper and mutateApiValue (lines 425-492, 6
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("reload('.') with debug.api=true exercises syncWrapper debug branches (lines 425, 445, 479-492)", async () => {
@@ -550,8 +540,7 @@ describe("_restoreApiTree root-path new-key branch (lines 2339-2357)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("remove then reload base module recreates removed root key (lines 2339-2357)", async () => {
@@ -608,8 +597,7 @@ describe("collectPendingMaterializations — lazy mode add (lines 1364-1430)", (
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("add in lazy mode exercises collectPendingMaterializations wrapper traversal", async () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:09-08:00 (1795869069)
+ *	@Last modified time: 2026-12-29T13:50:21-08:00 (1798581021)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for addApiComponent array-of-paths, single-file-path,
  * metadata registration, and debug-mode paths in api-manager.mjs.
@@ -85,8 +86,7 @@ describe.each(EAGER_CONFIGS)("addApiComponent — array of paths ($name)", ({ co
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -135,8 +135,7 @@ describe.each(EAGER_CONFIGS)("addApiComponent — single file path ($name)", ({ 
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -171,8 +170,7 @@ describe.each(EAGER_CONFIGS)("addApiComponent — invalid file extension ($name)
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -193,8 +191,7 @@ describe.each(EAGER_CONFIGS)("addApiComponent — metadata registration ($name)"
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -255,8 +252,7 @@ describe("addApiComponent — debug.api=true traces add paths", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -310,8 +306,7 @@ describe.each(EAGER_CONFIGS)("addApiComponent — forceOverwrite + moduleID ($na
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -343,8 +338,7 @@ describe.each(EAGER_CONFIGS)("addApiComponent — Rule 13 dedup vs. a self-named
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 

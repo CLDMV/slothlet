@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:46-08:00 (1795869166)
+ *	@Last modified time: 2026-12-29T13:52:42-08:00 (1798581162)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A class's prototype reached through the api behaves as an api node does: one handle per prototype and
  * path, the same for every module and the host, reading as the prototype itself, with privacy and the read and write
@@ -87,8 +88,7 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.flatMap((runtime) => SETUPS.map((
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**
@@ -193,8 +193,7 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.map((runtime) => ({ mode, runtime
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		for (const order of [

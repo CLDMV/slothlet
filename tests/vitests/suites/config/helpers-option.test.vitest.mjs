@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:20-08:00 (1795869080)
+ *	@Last modified time: 2026-12-29T13:50:46-08:00 (1798581046)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The `helpers` option: whether a helper file (a file an api file imports that is no api file itself) is
  * loaded once per instance or once per importing api file.
@@ -70,7 +71,7 @@ describe.each(MODES)("Config > helpers > module state > $name", ({ mode, runtime
 		});
 
 		afterAll(async () => {
-			await api?.shutdown();
+			await shutdownTestApi(api);
 		});
 
 		it("an ES module helper two api files import", async () => {
@@ -139,7 +140,7 @@ describe.each(MODES)("Config > helpers > whose code a helper's is > $name", ({ m
 				});
 
 				afterAll(async () => {
-					await api?.shutdown();
+					await shutdownTestApi(api);
 				});
 
 				it.each(ESM_IMPORTERS)("the ES module helper's function %s returns", async (file) => {
@@ -183,7 +184,7 @@ describe.each(MODES)("Config > helpers > a CommonJS helper's own code > $name", 
 				});
 
 				afterAll(async () => {
-					await api?.shutdown();
+					await shutdownTestApi(api);
 				});
 
 				// A CommonJS copy's frames carry the file's path and nothing else, so nothing says which api file's copy runs:

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:41-08:00 (1795869161)
+ *	@Last modified time: 2026-12-29T13:52:37-08:00 (1798581157)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview What a module does to the global `Error` and its stack settings does not change who an access is
  * attributed to.
@@ -105,8 +106,7 @@ describe.each(matrix)(
 		});
 
 		afterAll(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("every route is refused with nothing changed", () => {

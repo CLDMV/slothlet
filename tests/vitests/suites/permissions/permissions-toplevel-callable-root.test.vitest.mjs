@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:43-08:00 (1795869163)
+ *	@Last modified time: 2026-12-29T13:52:38-08:00 (1798581158)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview File-level code keeps its own permission path when the api itself is callable.
  *
@@ -38,8 +39,7 @@ describe.each(matrix)("file-level code under a callable api > $mode / $runtime /
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

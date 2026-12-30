@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:46-08:00 (1795869106)
+ *	@Last modified time: 2026-12-29T13:51:21-08:00 (1798581081)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for lazy materialization in-flight deduplication paths
  * in unified-wrapper.mjs.
@@ -40,10 +41,7 @@ describe("lazy ___materialize – in-flight deduplication", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("returns same promise if materialization already in-flight (line 670)", async () => {
@@ -116,10 +114,7 @@ describe("lazy ___materialize – invalid wrapper early-return", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("does not throw when a lazy wrapper's apiPath resolves to 'string' (debug path)", async () => {
@@ -135,10 +130,7 @@ describe("___resetLazy via reload (line 606)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("exercises ___resetLazy by reloading a lazy module via api.slothlet.reload()", async () => {
@@ -177,10 +169,7 @@ describe("lazy waiting proxy – `then` chain traversal", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("awaiting a lazy property reference (not calling it) triggers then-resolution (lines 1436-1451)", async () => {

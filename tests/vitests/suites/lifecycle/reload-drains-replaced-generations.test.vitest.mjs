@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-07T01:24:13-08:00 (1796635453)
+ *	@Last modified time: 2026-12-29T13:51:41-08:00 (1798581101)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A reload drains the generation it replaced once nothing of it holds on (#1041): a load's record counts
  * the work its generation's code makes — a timer, a listener, a promise, a call — and when a reload replaces the load,
@@ -47,8 +48,7 @@ describe.each(configs)("a reload drains the generation it replaced > $mode / $ru
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -170,8 +170,7 @@ describe("a reload drains the generation it replaced > retention and failure", (
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("retention over 50 module reloads with nothing held is flat", async () => {

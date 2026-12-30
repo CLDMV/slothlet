@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:09-08:00 (1795869069)
+ *	@Last modified time: 2026-12-29T13:50:20-08:00 (1798581020)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `api.slothlet.api.leaves()` called by a module answers the same in eager and lazy mode (#816).
  *
@@ -53,8 +54,7 @@ describe.each(configs)("api.leaves from a module > $mode / $runtime / $attributi
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("shows a module its own module's leaves, privates included, and another module's without them", async () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:11-08:00 (1795869071)
+ *	@Last modified time: 2026-12-29T13:50:23-08:00 (1798581023)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A reload leaves the api as the adds built it, whatever the collision mode (#904).
  *
@@ -102,8 +103,7 @@ describe.each(CASES)("reload keeps what the adds built (#904) > $name", ({ confi
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(RELOADS)("$name", async ({ name, run }) => {

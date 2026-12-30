@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:11-08:00 (1795869191)
+ *	@Last modified time: 2026-12-29T13:53:19-08:00 (1798581199)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Frozen and class members read through an api node answer as the plain values do (#667).
  *
@@ -133,8 +134,7 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.flatMap((runtime) => PERMISSIONS.
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		const load = () => mount({ mode, runtime, ...(permissions ? { permissions } : {}) });
@@ -255,8 +255,7 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.map((runtime) => ({ mode, runtime
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("refuses a denied module every call to the module's code, however it reached the class", async () => {
@@ -304,8 +303,7 @@ describe.each(
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("answers it behind its class's checks, as plain JS does where the rules allow", async () => {
@@ -337,8 +335,7 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.map((runtime) => ({ mode, runtime
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 			// A write that reached the realm's own prototype is undone, so it cannot leak into later tests.
 			delete Object.prototype[PROBE_KEY];
 		});
@@ -390,8 +387,7 @@ describe.each(
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	const load = () => mount({ mode, runtime, ...(permissions ? { permissions } : {}) });
@@ -464,8 +460,7 @@ describe.each(
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("checks each prototype on the chain against the class that owns it", async () => {
@@ -510,8 +505,7 @@ describe.each(
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 		// A write that reached a shared prototype is undone, so it cannot leak into later tests.
 		for (const key of WRITE_KEYS) {
 			delete EventEmitter.prototype[key];
@@ -641,8 +635,7 @@ describe.each(
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 		for (const key of WRITE_KEYS) delete Relay.prototype[key];
 	});
 
@@ -724,8 +717,7 @@ describe.each(
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("is the object itself to the owner and to the host", async () => {
@@ -780,8 +772,7 @@ describe.each(
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 			for (const key of WRITE_KEYS) delete Relay.prototype[key];
 		});
 
@@ -856,8 +847,7 @@ describe.each(
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 			for (const key of [...WRITE_KEYS, "beforeSelf", "beforeHeld"]) delete Relay.prototype[key];
 		});
 
@@ -914,8 +904,7 @@ describe.each(
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("is the prototype the owner and another module read through self, whatever the module is allowed", async () => {
@@ -948,8 +937,7 @@ describe.each(
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 			delete Object.prototype[PROBE_KEY];
 		});
 
@@ -1061,8 +1049,7 @@ describe.each(
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("reaches another module as reading it would, so a write the module may not make there is refused", async () => {

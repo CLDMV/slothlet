@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:27-08:00 (1795869087)
+ *	@Last modified time: 2026-12-29T13:50:56-08:00 (1798581056)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview H5 — owner-locked / protected context keys (opt-in). `scope({ protect })` locks a
  * context key write-once/unowned; `scope({ owners })` binds a key to a named owner (a module apiPath).
@@ -32,8 +33,7 @@ describe.each(getMatrixConfigs())("Context > Owner-locked keys (H5) > $name", ({
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("protected key write from a leaf throws CONTEXT_KEY_PROTECTED; unprotected key is unaffected", async () => {

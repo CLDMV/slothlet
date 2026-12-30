@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:04-08:00 (1795869124)
+ *	@Last modified time: 2026-12-29T13:51:47-08:00 (1798581107)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The last shutdown leaves a module's emitters with the listeners it registered (#605).
  *
@@ -88,8 +89,7 @@ describe.each(getMatrixConfigs({}))("the last shutdown keeps a module's listener
 	});
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 		for (const socket of sockets) socket.destroy();
 		sockets.clear();
 		if (server) await new Promise((done) => server.close(done));

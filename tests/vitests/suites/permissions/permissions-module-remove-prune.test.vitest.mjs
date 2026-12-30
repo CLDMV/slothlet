@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:35-08:00 (1795869155)
+ *	@Last modified time: 2026-12-29T13:52:28-08:00 (1798581148)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A removal module code makes decides whether a namespace it emptied is empty from the node itself, not
  * by listing it through the removing module's view (#625).
@@ -48,8 +49,7 @@ describe.each(CONFIGS)("a module's removal prunes by what a namespace holds (#62
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

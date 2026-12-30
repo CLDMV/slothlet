@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:49-08:00 (1795869169)
+ *	@Last modified time: 2026-12-29T13:52:45-08:00 (1798581165)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for loader.mjs #buildTypescriptModuleUrl branches:
  *   - `if (moduleID) moduleUrl += "&module=…"` true branch
@@ -30,9 +31,7 @@ describe("loader.mjs #buildTypescriptModuleUrl coverage", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) {
-			await api.slothlet.shutdown();
-		}
+		await shutdownTestApi(api);
 	});
 
 	it("exercises both moduleID and cacheBust true/false arms in one process", async () => {

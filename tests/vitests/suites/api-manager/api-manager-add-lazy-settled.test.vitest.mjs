@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:09-08:00 (1795869069)
+ *	@Last modified time: 2026-12-29T13:50:21-08:00 (1798581021)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #462 — a lazy-mode `api.slothlet.api.add()` must return with the mounted subtree in
  * the same settled state an initial lazy build produces: top-level folder wrappers unmaterialized
@@ -106,8 +107,7 @@ describe.each(getMatrixConfigs({ mode: "eager" }))("api.add() ownership records 
 	afterEach(async () => {
 		spy?.mockRestore();
 		spy = null;
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("records a primitive leaf as the primitive, not its internal wrapper", async () => {

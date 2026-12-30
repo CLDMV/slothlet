@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:13-08:00 (1795869193)
+ *	@Last modified time: 2026-12-29T13:53:21-08:00 (1798581201)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview With `permissions.caller.provenance` off, what a module hands out is searched for code: the search
  * reads nested data, stops at its depth and property budget, skips the language's own and Node's own values, and
@@ -38,8 +39,7 @@ describe.each(CONFIGS)("values searched for code as a module hands them out — 
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

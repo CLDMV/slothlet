@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:10-08:00 (1795869070)
+ *	@Last modified time: 2026-12-29T13:50:22-08:00 (1798581022)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests for api-manager file/path validation and debug mode code paths.
  *
@@ -51,10 +52,7 @@ describe.each(getMatrixConfigs())("API Manager File Validation > Config: '$name'
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	// ─── File extension validation ───────────────────────────────────────────────
@@ -77,10 +75,7 @@ describe.each(getMatrixConfigs({ mode: "eager" }))("API Manager File Validation 
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	describe("debug.api = true: syncWrapper debug blocks", () => {

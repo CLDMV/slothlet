@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:30-08:00 (1795869090)
+ *	@Last modified time: 2026-12-29T13:51:00-08:00 (1798581060)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The functions slothlet patches keep the original's `name` and `length`, and `node:timers` keeps
  * exporting the very functions the globals are.
@@ -88,8 +89,7 @@ describe.each([
 	});
 
 	afterAll(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("keeps each original's name and length", () => {

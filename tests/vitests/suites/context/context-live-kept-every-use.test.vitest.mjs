@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:25-08:00 (1795869085)
+ *	@Last modified time: 2026-12-29T13:50:53-08:00 (1798581053)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Live runtime: every use of a module's kept node — reading, listing, describing, serializing,
  * spreading, calling — from a callback slothlet does not patch, after calling a kept async function (#661).
@@ -35,8 +36,7 @@ describe.each([{ mode: "eager" }, { mode: "lazy" }])(
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

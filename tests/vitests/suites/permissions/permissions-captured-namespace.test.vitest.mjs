@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:22-08:00 (1795869142)
+ *	@Last modified time: 2026-12-29T13:52:13-08:00 (1798581133)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A captured identity travels down the path, not just onto the leaf that was read.
  *
@@ -37,8 +38,7 @@ describe.each(getMatrixConfigs())("Permissions > captured namespace > $name", ({
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("enforces a leaf read through a namespace captured earlier", async () => {

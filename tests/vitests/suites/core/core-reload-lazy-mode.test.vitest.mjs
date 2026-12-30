@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:36-08:00 (1795869096)
+ *	@Last modified time: 2026-12-29T13:51:10-08:00 (1798581070)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests for lazy-mode-aware reload behavior
  *
@@ -66,10 +67,7 @@ for (const { config, name } of lazyConfigs) {
 		});
 
 		afterEach(async () => {
-			if (api) {
-				await api.shutdown();
-				api = null;
-			}
+			api = await shutdownTestApi(api);
 		});
 
 		// ─── Helper: get wrapper state for a subdirectory path ───

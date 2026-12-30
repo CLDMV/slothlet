@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:18-08:00 (1795869138)
+ *	@Last modified time: 2026-12-29T13:52:07-08:00 (1798581127)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A rule target's suffix names an access level or a hook type: a target ending in any other suffix is
  * refused with `PERMISSION_RULE_INVALID`, from every place a rule comes in.
@@ -54,8 +55,7 @@ describe.each(getMatrixConfigs())("Permissions > a rule target with an unknown s
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("rules.add refuses it, and accepts every level, hook type and target with no suffix", async () => {

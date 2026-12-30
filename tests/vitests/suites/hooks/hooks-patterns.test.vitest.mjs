@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:55-08:00 (1795869115)
+ *	@Last modified time: 2026-12-29T13:51:31-08:00 (1798581091)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests for hook system pattern matching functionality.
  * Original test: tests/test-hooks-patterns.mjs
@@ -76,10 +77,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hook Pattern Match
 	});
 
 	afterEach(async () => {
-		if (api?.shutdown) {
-			await api.shutdown();
-		}
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("Single-level wildcard (*) matches one level", async () => {
@@ -443,10 +441,7 @@ describe("Hook Pattern Edge Cases", () => {
 	});
 
 	afterEach(async () => {
-		if (api?.shutdown) {
-			await api.shutdown();
-		}
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("Pattern matching with limited API depth", async () => {

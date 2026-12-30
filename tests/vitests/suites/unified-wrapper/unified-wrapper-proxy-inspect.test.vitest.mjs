@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:14-08:00 (1795869194)
+ *	@Last modified time: 2026-12-29T13:53:23-08:00 (1798581203)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests targeting specific uncovered proxy and inspect paths in unified-wrapper.mjs.
  *
@@ -70,10 +71,7 @@ describe("unified-wrapper: background materialization (lines 304, 307-308)", () 
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 50));
 	});
 
@@ -139,10 +137,7 @@ describe("unified-wrapper: util.inspect.custom proxy handler (lines 2135-2165)",
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -211,10 +206,7 @@ describe("unified-wrapper: debug.wrapper=true access to power/add (lines 2314, 2
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -272,10 +264,7 @@ describe("unified-wrapper: in-flight lazy get trap (lines 2362-2389)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -329,10 +318,7 @@ describe("unified-wrapper: has trap for lazy wrapper (lines 2743, 2778)", () => 
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 

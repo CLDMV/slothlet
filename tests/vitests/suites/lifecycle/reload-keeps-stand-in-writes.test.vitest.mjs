@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T02:38:55-08:00 (1796467135)
+ *	@Last modified time: 2026-12-29T13:51:43-08:00 (1798581103)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview What a reload keeps when the tree changed after the last reload (#1136): the writes a stand-in makes
  * on an unloaded lazy node, kept across reloads of the node's module and of other paths.
@@ -59,8 +60,7 @@ describe.each(lazyConfigs)("a reload keeps what a stand-in wrote > $name", ({ mo
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

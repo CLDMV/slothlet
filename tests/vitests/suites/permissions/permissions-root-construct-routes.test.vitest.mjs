@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:39-08:00 (1795869159)
+ *	@Last modified time: 2026-12-29T13:52:33-08:00 (1798581153)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The routes that construct the api root through `self` (#803): `new self()` makes an instance of a
  * function root, so its `constructor` reads the root's own member under the reader's rules, as every other route does.
@@ -71,8 +72,7 @@ describe.each(CONFIGS)("constructing the api root through self > $mode / $runtim
 		}, 60000);
 
 		afterAll(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		}, 60000);
 
 		it.each(CONSTRUCTING)("%s answers as the direct read rules", async (route) => {

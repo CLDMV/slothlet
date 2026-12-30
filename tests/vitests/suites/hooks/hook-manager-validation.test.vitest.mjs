@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:53-08:00 (1795869113)
+ *	@Last modified time: 2026-12-29T13:51:29-08:00 (1798581089)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Vitest tests for HookManager validation, error paths, and utility methods.
  * @module tests/vitests/suites/hooks/hook-manager-validation.test.vitest
@@ -60,8 +61,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("HookManager > on()
 	});
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	test("on() with non-string typePattern throws HOOK_PATTERN_INVALID (line 626)", async () => {
@@ -130,8 +130,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("HookManager > off(
 	});
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	test("off({ pattern }) removes hooks matching that pattern (lines 227-231)", () => {
@@ -158,8 +157,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("HookManager > disa
 	});
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	test("disable(string) normalises to { pattern: string } (line 283)", () => {
@@ -191,8 +189,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("HookManager > list
 	});
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	test("list(string) that is not a valid type is treated as pattern (lines 312-313)", () => {
@@ -274,8 +271,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 		});
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		test("disable({ id }) disables a specific hook by ID (lines 852-857)", () => {
@@ -323,8 +319,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 		});
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		test("reload() exports hooks then re-imports them after fresh load (lines 944-951)", async () => {
@@ -354,8 +349,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 		});
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		test("hooks execute correctly, confirming getHooksForPath is reachable (lines 374+)", async () => {
@@ -386,8 +380,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 		});
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		test("before hook that returns a Promise throws HOOK_BEFORE_RETURNED_PROMISE (line 445)", async () => {
@@ -421,8 +414,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("HookManager > erro
 	});
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	test("an error hook that throws internally logs but does not propagate (line 611)", async () => {
@@ -456,8 +448,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 		});
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		test("pattern with unmatched { is treated as literal (line 733)", () => {

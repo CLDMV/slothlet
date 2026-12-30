@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T22:16:53-08:00 (1796624213)
+ *	@Last modified time: 2026-12-29T13:51:06-08:00 (1798581066)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A value a node holds that was frozen before a `run()` answers frozen through the
  * run's view (#1166).
@@ -281,10 +282,7 @@ describe.each(CONFIGS)("a value frozen before a run answers frozen through the r
 	let api = null;
 
 	afterEach(async () => {
-		if (api) {
-			await api.slothlet.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("answers isFrozen, isSealed, isExtensible and the descriptors as the plain value does", async () => {

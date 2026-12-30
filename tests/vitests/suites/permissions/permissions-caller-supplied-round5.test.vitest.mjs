@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:22-08:00 (1795869142)
+ *	@Last modified time: 2026-12-29T13:52:12-08:00 (1798581132)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #597 — code runs as the module that made it: a constructor body, a Proxy export's traps however they
  * are touched, code nested anywhere in what a module's functions return, and code a module hands out, which runs as
@@ -83,8 +84,7 @@ describe.each(getMatrixConfigs())("Permissions > caller-supplied code, fifth rou
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

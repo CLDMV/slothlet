@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:13-08:00 (1795869133)
+ *	@Last modified time: 2026-12-29T13:52:00-08:00 (1798581120)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A module's own code stays its own by every route its values cross to another module.
  *
@@ -72,8 +73,7 @@ describe.each(matrix)("crossing guard routes > $mode / $runtime / $attribution",
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("refuses a reader with no write rule every change to the owner's code, by every route", async () => {

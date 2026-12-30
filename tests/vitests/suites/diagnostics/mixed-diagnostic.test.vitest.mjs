@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:43-08:00 (1795869103)
+ *	@Last modified time: 2026-12-29T13:51:17-08:00 (1798581077)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Mixed mode diagnostics test - validates API structure and reload availability
  * @module tests/vitests/processed/diagnostics/mixed-diagnostic.test.vitest
@@ -34,10 +35,7 @@ describe.each(getMatrixConfigs({}))("Mixed Diagnostic > Config: '$name'", ({ con
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("should have correct API type and structure", () => {

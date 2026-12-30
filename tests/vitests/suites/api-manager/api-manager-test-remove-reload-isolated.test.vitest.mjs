@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:14-08:00 (1795869074)
+ *	@Last modified time: 2026-12-29T13:50:26-08:00 (1798581026)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * Isolated test for "does not restore removed APIs after reload"
  * Uses the SAME MATRIX as hot-reload-basic to reproduce the issue
@@ -40,10 +41,7 @@ describe.each(HOT_RELOAD_MATRIX)("Isolated: does not restore removed APIs - $nam
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) {
-			await api.shutdown();
-		}
-		api = null;
+		api = await shutdownTestApi(api);
 		// Allow any pending module operations to complete
 		await new Promise((resolve) => setTimeout(resolve, 100));
 	});

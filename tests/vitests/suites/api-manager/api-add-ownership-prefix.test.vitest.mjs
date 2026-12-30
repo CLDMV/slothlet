@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:08-08:00 (1795869068)
+ *	@Last modified time: 2026-12-29T13:50:19-08:00 (1798581019)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `api.add(mountPath, dir)` ownership records must stay under the mount prefix.
  * @module tests/vitests/suites/api-manager/api-add-ownership-prefix
@@ -57,8 +58,7 @@ describe.each(["eager", "lazy"])("ApiManager > api.add ownership stays under the
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("registers every owned path under the mount, never at a bare top-level path", async () => {
@@ -93,8 +93,7 @@ describe("ApiManager > api.add ownership prefix — base load is unaffected", ()
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("registers base-load paths bare, since there is no mount prefix", async () => {

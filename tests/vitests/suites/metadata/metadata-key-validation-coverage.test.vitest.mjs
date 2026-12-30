@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:05-08:00 (1795869125)
+ *	@Last modified time: 2026-12-29T13:51:48-08:00 (1798581108)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for prototype-pollution guards in metadata.mjs:
  *   - #assertSafeMetadataKeySegment early return for non-string / empty-string keys
@@ -34,9 +35,7 @@ describe("metadata.mjs key-validation coverage", () => {
 	});
 
 	afterAll(async () => {
-		if (api?.slothlet?.shutdown) {
-			await api.slothlet.shutdown();
-		}
+		await shutdownTestApi(api);
 	});
 
 	it("set silently accepts an empty-string key (length-zero early return)", () => {

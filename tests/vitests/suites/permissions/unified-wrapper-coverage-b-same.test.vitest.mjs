@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:48-08:00 (1795869168)
+ *	@Last modified time: 2026-12-29T13:52:45-08:00 (1798581165)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `slothlet.same()` tells the same object apart from another through every layer slothlet hands out:
  * a node, a class instance, a promise a module made, and a full-isolation run's view.
@@ -45,8 +46,7 @@ describe.each(MATRIX)("slothlet.same() > $mode / $runtime / $name", ({ mode, run
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("a module tells its handed values apart as plain JS identity would", async () => {

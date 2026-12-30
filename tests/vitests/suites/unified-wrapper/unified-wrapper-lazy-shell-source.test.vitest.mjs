@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T06:08:27-08:00 (1796047707)
+ *	@Last modified time: 2026-12-29T13:53:23-08:00 (1798581203)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A lazy node's stand-in, kept from before the node loaded, never reads as module source.
  * @description
@@ -29,8 +30,7 @@ import { moduleMakerCount } from "#handlers/unified-wrapper";
 
 let api;
 afterEach(async () => {
-	await api?.shutdown?.();
-	api = null;
+	api = await shutdownTestApi(api);
 });
 
 describe("lazy stand-in source", () => {

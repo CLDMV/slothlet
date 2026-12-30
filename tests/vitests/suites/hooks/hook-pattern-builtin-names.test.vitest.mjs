@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:53-08:00 (1795869113)
+ *	@Last modified time: 2026-12-29T13:51:29-08:00 (1798581089)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Hook patterns that share a name with a built-in object member (`toString`, `valueOf` and
  * `hasOwnProperty`) are stored, listed and removed like any other pattern.
@@ -39,8 +40,7 @@ describe.each(getMatrixConfigs())("hook patterns named like built-in members > $
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(NAMES)("pattern %j registers, lists and removes by id", async (name) => {

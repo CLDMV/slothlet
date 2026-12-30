@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:22-08:00 (1795869142)
+ *	@Last modified time: 2026-12-29T13:52:13-08:00 (1798581133)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview With `capability:code` opened for a leaf, compiling under the name of a real file outside the leaf's
  * own folder is still refused.
@@ -104,8 +105,7 @@ describe.each(getMatrixConfigs())("Permissions > capability:code and the file na
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

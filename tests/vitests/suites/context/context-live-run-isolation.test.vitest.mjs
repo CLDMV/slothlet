@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:25-08:00 (1795869085)
+ *	@Last modified time: 2026-12-29T13:50:54-08:00 (1798581054)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Concurrent `context.run()` flows are isolated from each other in every permission mode, on both runtimes.
  *
@@ -114,8 +115,7 @@ describe.each(MATRIX)("concurrent context.run() flows are isolated > $runtime / 
 	});
 
 	afterAll(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

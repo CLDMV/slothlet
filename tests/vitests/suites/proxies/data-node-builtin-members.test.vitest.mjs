@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T13:01:36-08:00 (1796072496)
+ *	@Last modified time: 2026-12-29T13:52:51-08:00 (1798581171)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A built-in member a module changes on the language's prototypes answers for another module's data node
  * as the language's own member does.
@@ -39,8 +40,7 @@ describe.each(configs)("built-in members of another module's data node > $name",
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

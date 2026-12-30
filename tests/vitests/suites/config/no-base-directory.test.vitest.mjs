@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:21-08:00 (1795869081)
+ *	@Last modified time: 2026-12-29T13:50:47-08:00 (1798581047)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #471 — an instance (node or browser mode) needs no base directory: with `base` (or its `dir`
  * alias) absent or `null`, the instance composes an empty root with no warning and is built
@@ -48,8 +49,7 @@ describe.each(getMatrixConfigs())("No base directory (#471) > $name", ({ config 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

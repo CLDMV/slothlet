@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-07T19:38:52-08:00 (1796701132)
+ *	@Last modified time: 2026-12-29T13:50:16-08:00 (1798581016)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A function leaf added onto a namespace another module created takes the slot (#1159).
  *
@@ -87,8 +88,7 @@ for (const { config, name } of getMatrixConfigs()) {
 		let api;
 
 		afterEach(async () => {
-			if (api?.shutdown) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**
@@ -152,8 +152,7 @@ for (const { config, name } of getMatrixConfigs()) {
 		let api;
 
 		afterEach(async () => {
-			if (api?.shutdown) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

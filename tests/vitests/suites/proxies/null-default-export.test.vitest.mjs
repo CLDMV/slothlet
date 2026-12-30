@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:55-08:00 (1795869175)
+ *	@Last modified time: 2026-12-29T13:52:53-08:00 (1798581173)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A file whose default export is `null` or `undefined` reads as that value at every node, as the plain
  * module's `default` does (#792).
@@ -131,8 +132,7 @@ describe.each(configs)("a null or undefined default export > $mode / $runtime / 
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("reads, awaits and is described as the plain module's default export", async () => {
@@ -245,8 +245,7 @@ describe.each(["off", "disabled"])("a null or undefined default export with perm
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(MODES)("reads as the plain value to every reader: %s", async (mode) => {

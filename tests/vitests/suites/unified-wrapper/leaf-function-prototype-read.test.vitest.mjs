@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:10-08:00 (1795869190)
+ *	@Last modified time: 2026-12-29T13:53:18-08:00 (1798581198)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Reading a Function.prototype member off a callable leaf must not mutate its record (#304).
  *
@@ -58,8 +59,7 @@ describe.each(MODES)("Function.prototype reads on a callable leaf leave the reco
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("does not turn a function leaf into a namespace or grow phantom children", async () => {

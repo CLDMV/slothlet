@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:43-08:00 (1795869163)
+ *	@Last modified time: 2026-12-29T13:52:39-08:00 (1798581159)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #726 — a `self` call whose caller cannot be determined is refused with `PERMISSION_DENIED`, whatever
  * its definer may do. It never runs as the host, and never as one of the calls it could be.
@@ -70,8 +71,7 @@ describe.each(MATRIX)("Permissions > a caller that cannot be determined is refus
 	let api = null;
 
 	afterEach(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

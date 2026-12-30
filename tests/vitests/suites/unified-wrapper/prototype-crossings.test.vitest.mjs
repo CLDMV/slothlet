@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:11-08:00 (1795869191)
+ *	@Last modified time: 2026-12-29T13:53:19-08:00 (1798581199)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A module's class prototype reaches another module, by whatever route it crosses, as reading it at its
  * path would give it (#667).
@@ -145,8 +146,7 @@ describe.each(
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	describe.each(["self", "local"])("read by the owner from %s", (source) => {
@@ -181,8 +181,7 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.map((runtime) => ({ mode, runtime
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("keeps a deny beneath a write grant, whoever reads it", async () => {

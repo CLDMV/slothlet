@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:27-08:00 (1795869087)
+ *	@Last modified time: 2026-12-29T13:50:56-08:00 (1798581056)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Ordinary EventEmitter semantics must survive slothlet's listener wrapping.
  *
@@ -48,8 +49,7 @@ describe.each(getMatrixConfigs())("EventEmitter listener semantics > $name", ({ 
 	});
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("passes every argument through unchanged, including undefined and objects", async () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:18-08:00 (1795869078)
+ *	@Last modified time: 2026-12-29T13:50:34-08:00 (1798581034)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for modes-processor.mjs debug-logging branches and
  * folder/folder.mjs special-case paths.
@@ -76,10 +77,7 @@ describe("modes-processor – debug.modes=true logging branches", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("creates slothlet with debug.modes=true and basic subdirectory (covers line 96 CATEGORY_WRAPPER_CREATED)", async () => {
@@ -125,10 +123,7 @@ describe("modes-processor – Case1: folder/folder.mjs single object export", ()
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("processes string/string.mjs Case1 pattern (single object-valued named export matching folder name)", async () => {
@@ -173,10 +168,7 @@ describe("modes-processor – Case2: folder/folder.mjs default function export",
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("processes logger/logger.mjs Case2 pattern (default function + named export)", async () => {
@@ -232,10 +224,7 @@ describe("modes-processor – lazy mode with debug.modes=true", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("lazy mode with debug.modes triggers same debug paths during materialization", async () => {
@@ -262,10 +251,7 @@ describe("modes-processor – multiple-roots reuse existing wrapper (lines 89-96
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("api.slothlet.api.add() of a second dir with shared category names reuses existing wrapper (line 89-96)", async () => {

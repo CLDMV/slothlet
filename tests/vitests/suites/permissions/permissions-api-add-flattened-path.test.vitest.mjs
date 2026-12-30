@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:18-08:00 (1795869138)
+ *	@Last modified time: 2026-12-29T13:52:08-08:00 (1798581128)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,6 +17,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
 import path from "node:path";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const BASE = TEST_DIRS.API_TEST_PERMISSIONS;
 const MOUNT = path.join(path.dirname(BASE), "smart_flatten", "api_smart_flatten_folder_config");
@@ -36,8 +37,7 @@ describe.each(getMatrixConfigs())("Permissions > api.add flattened target path >
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

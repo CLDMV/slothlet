@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:37-08:00 (1795869097)
+ *	@Last modified time: 2026-12-29T13:51:11-08:00 (1798581071)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `slothlet({ import })` — route leaf loading through a consumer's importer (#235).
  *
@@ -42,8 +43,7 @@ describe("Core > injectable leaf importer (#235)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("routes every leaf load through the importer with the exact cache-busted URL", async () => {

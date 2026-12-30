@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:07-08:00 (1795869067)
+ *	@Last modified time: 2026-12-29T13:50:17-08:00 (1798581017)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Removing the module that created a shared namespace keeps the children other modules
  * merged into it (#555).
@@ -97,8 +98,7 @@ for (const { config, name } of getMatrixConfigs()) {
 			let api;
 
 			afterEach(async () => {
-				if (api?.shutdown) await api.shutdown();
-				api = null;
+				api = await shutdownTestApi(api);
 			});
 
 			/**
@@ -181,8 +181,7 @@ describe("invalidateSpeculativeWrappers with a live-kept list (#555)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("invalidates detached wrappers and plain values' wrappers, but keeps and reports live ones", async () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:00-08:00 (1795869120)
+ *	@Last modified time: 2026-12-29T13:51:37-08:00 (1798581097)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A lazy folder that loads as a namespace lists the keys it lists in eager mode: its members, and no
  * `length` or `name` of a function (#794).
@@ -62,8 +63,7 @@ describe.each(configs)("a lazy namespace folder's own keys once loaded > $runtim
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each([undefined, "fn", "obj"])("are the eager node's: %s", async (key) => {

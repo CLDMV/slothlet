@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:53-08:00 (1795869113)
+ *	@Last modified time: 2026-12-29T13:51:30-08:00 (1798581090)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Hook subset system comprehensive test coverage using vitest matrix.
  *
@@ -39,10 +40,7 @@ describe.each(HOOK_SUBSET_MATRIX)("Hook Subsets - $name", ({ config }) => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) {
-			await api.shutdown();
-		}
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("debug: check hook configuration", async () => {

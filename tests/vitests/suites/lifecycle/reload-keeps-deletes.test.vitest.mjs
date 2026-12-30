@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T08:57:47-08:00 (1796144267)
+ *	@Last modified time: 2026-12-29T13:51:41-08:00 (1798581101)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A reload keeps a deletion and a change to an array made at runtime, as it keeps an assignment (#1132).
  *
@@ -161,8 +162,7 @@ describe.each(configs)("a reload keeps deletions and array changes > $name", ({ 
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	describe.each(reloads)("$name", (reload) => {

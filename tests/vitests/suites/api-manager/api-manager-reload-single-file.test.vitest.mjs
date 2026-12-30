@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:11-08:00 (1795869071)
+ *	@Last modified time: 2026-12-29T13:50:24-08:00 (1798581024)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { rmTree, shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A scoped reload of an add whose source is a single file.
  *
@@ -129,9 +130,8 @@ describe.each(TEST_MATRIX)("scoped reload of a single-file add > $name", ({ conf
 	let root;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
-		if (root) fs.rmSync(root, { recursive: true, force: true });
+		api = await shutdownTestApi(api);
+		if (root) rmTree(root);
 		root = null;
 	});
 
@@ -260,9 +260,8 @@ describe.each(TEST_MATRIX)("scoped reload of an add at the api root > $name", ({
 	let root;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
-		if (root) fs.rmSync(root, { recursive: true, force: true });
+		api = await shutdownTestApi(api);
+		if (root) rmTree(root);
 		root = null;
 	});
 

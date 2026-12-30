@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:35-08:00 (1795869095)
+ *	@Last modified time: 2026-12-29T13:51:09-08:00 (1798581069)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A leaf's thrown value propagates untouched regardless of the leaf's sync-ness (#252).
  *
@@ -86,8 +87,7 @@ describe.each(getMatrixConfigs())("Context > leaf throws propagate untouched (#2
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("propagates a sync leaf's structured payload with identity intact", async () => {
@@ -288,8 +288,7 @@ describe("Context > error hooks unwrap an application-thrown SlothletError (#252
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("hands the error hook the root cause a module packed into its own SlothletError", async () => {

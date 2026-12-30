@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:28-08:00 (1795869148)
+ *	@Last modified time: 2026-12-29T13:52:20-08:00 (1798581140)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `permissions.global.rules.path()` lists every rule whose target reaches the path, whatever access level
  * or hook type the target names.
@@ -49,8 +50,7 @@ describe.each(getMatrixConfigs())("Permissions > global.rules.path with level an
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("lists every rule whose target pattern reaches the path, and none on another path", async () => {

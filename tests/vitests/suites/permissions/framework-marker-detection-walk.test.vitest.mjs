@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:15-08:00 (1795869135)
+ *	@Last modified time: 2026-12-29T13:52:02-08:00 (1798581122)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Framework dispatcher-detection walk under the module-private host gate (#287).
  *
@@ -46,8 +47,7 @@ describe.each(["eager", "lazy"])("Permissions > framework marker-detection walk 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("mounting an ext whose manifest.activationEvents is a plain array does not deny the detection walk", async () => {

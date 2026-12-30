@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-05T05:43:54-08:00 (1796478234)
+ *	@Last modified time: 2026-12-29T13:51:46-08:00 (1798581106)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview How calls made through stand-ins of unloaded lazy nodes order against each other (#1132): a call that
  * waits on a call made after it, a call that runs a reload, calls across two runs, a call that rejects, and a shutdown
@@ -40,8 +41,7 @@ describe.each(lazyConfigs)("calls through stand-ins order as they were made > $n
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

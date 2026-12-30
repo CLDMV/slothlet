@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:26-08:00 (1795869086)
+ *	@Last modified time: 2026-12-29T13:50:55-08:00 (1798581055)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Live runtime: a suspended module call is attributed to its module wherever its code
  * lives — under a symlinked base, or in a file outside the module's folder — and never to the host
@@ -114,8 +115,7 @@ describe.each([{ mode: "eager" }, { mode: "lazy" }])(
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

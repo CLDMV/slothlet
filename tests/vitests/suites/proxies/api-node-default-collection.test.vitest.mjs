@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:49-08:00 (1795869169)
+ *	@Last modified time: 2026-12-29T13:52:46-08:00 (1798581166)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A node of a file whose default export is a `Map` or a `Set` fronts the value as data: it iterates,
  * answers `instanceof` and runs the value's own methods as the value does, and those methods are no api paths of their
@@ -112,8 +113,7 @@ describe.each(configs)("a node of a file's default Map or Set > $mode / $runtime
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(COLLECTIONS)("answers the host and a module reading it through self as the value does: %s", async (key) => {
@@ -163,8 +163,7 @@ describe.each(guarded)("rules on a node of a file's default Map or Set > $mode /
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	const build = (rules) => mount({ mode, runtime, permissions: { ...permissions, rules } });

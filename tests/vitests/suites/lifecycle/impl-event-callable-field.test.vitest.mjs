@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:02-08:00 (1795869122)
+ *	@Last modified time: 2026-12-29T13:51:39-08:00 (1798581099)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #433 — the PUBLIC `impl:created` / `impl:changed` events expose the leaf's callable on
  * a stable `impl` field again, and no longer re-expose the reserved internal `wrapper.____impl` handle.
@@ -41,8 +42,7 @@ describe.each(getMatrixConfigs())("Lifecycle > public impl event callable field 
 	});
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("impl:created exposes the wrapped callable on a stable public `impl` field", async () => {

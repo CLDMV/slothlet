@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:58-08:00 (1795869178)
+ *	@Last modified time: 2026-12-29T13:53:02-08:00 (1798581182)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Data a module hands back comes back as itself, at any depth and width (#726).
  * @description
@@ -237,7 +238,7 @@ describe.each(MATRIX)("returned data, $label, $mode/$runtime (#726)", ({ config,
 	});
 
 	afterAll(async () => {
-		await api?.shutdown();
+		await shutdownTestApi(api);
 	});
 
 	it("hands back the issue's message shape with the caller's array as itself", async () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:31-08:00 (1795869091)
+ *	@Last modified time: 2026-12-29T13:51:03-08:00 (1798581063)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A large value a module keeps and hands out again in each new run's window is not copied again while it
  * has not changed: the version saved for the runs open already is the content the new run reads, so handing it out
@@ -84,8 +85,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("a cached value hande
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it(`handing out an unchanged ${MEMBERS}-member value in ${WINDOWS} new windows copies nothing again`, async () => {

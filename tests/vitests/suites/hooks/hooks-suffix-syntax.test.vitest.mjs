@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:56-08:00 (1795869116)
+ *	@Last modified time: 2026-12-29T13:51:32-08:00 (1798581092)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Hook registration syntax (#118): the suffix form `pattern:type` (e.g. `"math.add:before"`)
  * is the only form. A type-first string (`"before:math.add"`) names no hook type at its end and is
@@ -31,8 +32,7 @@ describe.each(getMatrixConfigs())("Hooks > suffix syntax (#118) > $name", ({ con
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("suffix `pattern:type` registers and fires", async () => {

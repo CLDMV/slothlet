@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:01-08:00 (1795869121)
+ *	@Last modified time: 2026-12-29T13:51:37-08:00 (1798581097)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Regression coverage (#543): a value assigned to a lazy namespace while its materialization is
  * in flight must survive once the materialization settles, alongside the module's own children — whether the
@@ -42,8 +43,7 @@ describe.each(getMatrixConfigs())("values set on a lazy namespace during its mat
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each([

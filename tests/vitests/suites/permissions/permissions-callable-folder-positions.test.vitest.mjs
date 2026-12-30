@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:20-08:00 (1795869140)
+ *	@Last modified time: 2026-12-29T13:52:10-08:00 (1798581130)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A callable folder's code is answered by the rules of the export it was written in, and a module's
  * first call of the folder (while it is still unloaded in lazy mode) answers as the same call does in eager mode. The
@@ -167,8 +168,7 @@ describe("indexing a lazy callable folder's file leaves the folder as it was bui
 
 	let api = null;
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("guards the cold first call of a lazy async callable folder behind an async before hook, then hands back a plain Promise", async () => {

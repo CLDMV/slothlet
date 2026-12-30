@@ -26,6 +26,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import slothlet from "@cldmv/slothlet";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const ROOT = resolve("api_tests/api_test_self_json");
 
@@ -33,8 +34,7 @@ const matrix = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtim
 
 let api;
 afterEach(async () => {
-	await api?.shutdown?.();
-	api = null;
+	api = await shutdownTestApi(api);
 });
 
 /**

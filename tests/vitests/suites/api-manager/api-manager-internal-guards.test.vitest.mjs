@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:10-08:00 (1795869070)
+ *	@Last modified time: 2026-12-29T13:50:22-08:00 (1798581022)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests for api-manager.mjs internal defensive guards that are unreachable
  * from the public API but must be exercised to verify correct error handling.
@@ -51,8 +52,7 @@ describe("reloadApiComponent — isLoaded=false guard", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("throws INSTANCE_NOT_LOADED when isLoaded is false before reload (apiPath variant)", async () => {
@@ -91,8 +91,7 @@ describe("reloadApiComponent — empty params guard", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("throws INVALID_ARGUMENT when called with empty object {}", async () => {
@@ -127,8 +126,7 @@ describe("_reloadByModuleID — cacheManager null guard", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("throws CACHE_MANAGER_NOT_AVAILABLE when apiCacheManager is null", async () => {
@@ -166,8 +164,7 @@ describe("_reloadByModuleID — CACHE_NOT_FOUND guard", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("throws CACHE_NOT_FOUND for a moduleID that was never registered", async () => {
@@ -203,8 +200,7 @@ describe("_restoreApiTree — no-wrapper else branch", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("recreates wrapper when a plain object has been placed at the endpoint", async () => {
@@ -266,8 +262,7 @@ describe("_restoreApiTree — dedup-mirror non-wrapper dup-key guard", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	// The dedup mirror hoists keys only when the dup value (the own key of freshApi matching the
@@ -335,8 +330,7 @@ describe("removeApiComponent — apiPath+moduleID delete branch, hasDispatcher T
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("tears down a live dispatcher when the deleted path's owner has no version key (teardownDispatcher arm)", async () => {
@@ -404,8 +398,7 @@ describe("invalidateSpeculativeWrappers — recursively invalidates every wrappe
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("invalidates a top-level wrapper and one nested under a plain object", async () => {
@@ -483,8 +476,7 @@ describe("deletePath — permanently invalidates a removed wrapper's still-in-fl
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("blocks a stale background-materialization result from applying after the module is removed", async () => {

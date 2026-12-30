@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:51-08:00 (1795869171)
+ *	@Last modified time: 2026-12-29T13:52:48-08:00 (1798581168)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A rule denying a module the exact path of an object member of another module's data hides that member
  * from it, as a rule on the path and everything beneath it does; a more specific allow still lets what it names through.
@@ -85,8 +86,7 @@ describe.each(guarded)("an exact deny on an object member's path > $mode / $runt
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	const build = (rules) => mount({ mode, runtime, permissions: { policy: "allow", caller: { attribution }, rules } });

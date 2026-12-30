@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:35-08:00 (1795869095)
+ *	@Last modified time: 2026-12-29T13:51:08-08:00 (1798581068)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `run()` / `scope()` isolate `self` fully unless told otherwise: with no `isolation` given (per call or in
  * the config), a `self` write made in a run stays in that run, never reaching the instance or another run. That holds
@@ -74,8 +75,7 @@ describe.each([
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

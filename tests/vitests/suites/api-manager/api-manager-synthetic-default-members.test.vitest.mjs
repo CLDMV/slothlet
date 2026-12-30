@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:13-08:00 (1795869073)
+ *	@Last modified time: 2026-12-29T13:50:26-08:00 (1798581026)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An in-memory module whose default export is a function keeps its other exports as members.
  *
@@ -163,7 +164,7 @@ describe.each(SHAPE_CONFIGS)("in-memory default function + named exports — $mo
 	}, HOOK_TIMEOUT);
 
 	afterAll(async () => {
-		await api?.slothlet.shutdown();
+		await shutdownTestApi(api);
 	});
 
 	describe.each(SHAPES)("a $kind default", (shape) => {
@@ -337,7 +338,7 @@ describe.each(PERMISSION_CONFIGS)(
 		}, HOOK_TIMEOUT);
 
 		afterAll(async () => {
-			await api?.slothlet.shutdown();
+			await shutdownTestApi(api);
 		});
 
 		it("runs the member's own code as the member's path, as the file twin's runs as its own", async () => {

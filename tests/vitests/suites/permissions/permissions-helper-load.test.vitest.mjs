@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:29-08:00 (1795869149)
+ *	@Last modified time: 2026-12-29T13:52:21-08:00 (1798581141)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview What a helper file starts when it loads (a timer, a job queue): who it runs as when several api files
  * import the helper.
@@ -126,7 +127,7 @@ describe.each(MATRIX)("Permissions > what a helper file starts when it loads > $
 		});
 
 		afterAll(async () => {
-			await api?.shutdown();
+			await shutdownTestApi(api);
 		});
 
 		it.each(ROUTES)("$leaf is held to $heldTo", async (route) => {
@@ -149,7 +150,7 @@ describe.each([
 		});
 
 		afterAll(async () => {
-			await api?.shutdown();
+			await shutdownTestApi(api);
 		});
 
 		it.each(ROUTES)("$leaf is not refused", async (route) => {

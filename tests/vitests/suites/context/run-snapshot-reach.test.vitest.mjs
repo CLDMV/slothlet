@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:33-08:00 (1795869093)
+ *	@Last modified time: 2026-12-29T13:51:05-08:00 (1798581065)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The edges of a run's snapshot: a write made through a stand-in for a node not loaded yet, a change at
  * the api's root, a prototype or extensibility change, a value a leaf hands back through a promise, an outer run's
@@ -214,8 +215,7 @@ describe.each(CONFIGS)("a run's snapshot at its edges — $mode / $runtime / per
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

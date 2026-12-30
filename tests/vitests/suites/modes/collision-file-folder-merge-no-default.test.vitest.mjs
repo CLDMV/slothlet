@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:08-08:00 (1795869128)
+ *	@Last modified time: 2026-12-29T13:51:51-08:00 (1798581111)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A file and a same-named folder, neither with a default export, composed under the
  * documented collision table in every mode.
@@ -95,8 +96,7 @@ describe("Modes > file + same-named folder with no default export", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	describe.each(CONFIGS)("$name", ({ config }) => {

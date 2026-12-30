@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:17-08:00 (1795869197)
+ *	@Last modified time: 2026-12-29T13:53:26-08:00 (1798581206)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Versioning state is part of a run's own copy: `versioning.default()` and `versioning.metadata.set()`
  * in a run change the run's copy only, the run starts from the instance's versioning state as it is when the run
@@ -40,8 +41,7 @@ describe.each(CONFIGS)("versioning in a run is the run's own — $mode / $runtim
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

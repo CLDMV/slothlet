@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:48-08:00 (1795869168)
+ *	@Last modified time: 2026-12-29T13:52:44-08:00 (1798581164)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A module lists and inspects `self.slothlet` as a plain object: only the members it may read, without
  * an error, and `util.inspect` shows exactly those.
@@ -92,8 +93,7 @@ describe.each(Object.keys(SETUPS))("self.slothlet as a module lists and inspects
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

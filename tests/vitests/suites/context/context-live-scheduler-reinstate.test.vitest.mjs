@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T11:55:56-08:00 (1796068556)
+ *	@Last modified time: 2026-12-29T13:50:54-08:00 (1798581054)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A scheduler written back with the function the live patch wraps gets the patch back.
  *
@@ -64,8 +65,7 @@ describe("live runtime: a scheduler written back over the patch", () => {
 	});
 
 	afterAll(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

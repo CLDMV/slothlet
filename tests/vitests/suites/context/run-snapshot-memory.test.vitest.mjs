@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:32-08:00 (1795869092)
+ *	@Last modified time: 2026-12-29T13:51:05-08:00 (1798581065)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Values the instance hands out while a `run()` is open are saved for that run, and what the host drops
  * is still collected: a run that stays open does not keep alive every object the instance made and handed out since it
@@ -106,8 +107,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 		let api;
 
 		afterEach(async () => {
-			await api?.slothlet.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it(`objects made and dropped after the run started are collected, and the run still reads the instance as of its start`, async () => {

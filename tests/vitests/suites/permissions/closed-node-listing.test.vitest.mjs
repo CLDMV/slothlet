@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:12-08:00 (1795869132)
+ *	@Last modified time: 2026-12-29T13:51:58-08:00 (1798581118)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Listing a closed (frozen, sealed or non-extensible) function node or api root from a module refused one
  * of its members never throws (#825).
@@ -80,8 +81,7 @@ describe.each(configs)("closed node listing (#825) > $mode / $runtime", ({ mode,
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	describe("a function node, listed by a module that may not call it", () => {

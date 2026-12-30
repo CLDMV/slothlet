@@ -44,6 +44,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import slothlet from "@cldmv/slothlet";
 import { asHost } from "../../setup/eval-host.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_live_load_ambiguous/api");
 const SECRET = "SECRET";
@@ -80,8 +81,7 @@ describe.each([
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	// The listener's identity is the load that evaluated the helper (a's import reaches it first): it runs with
@@ -241,8 +241,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it.each(Object.entries(COLD_WRITES))(

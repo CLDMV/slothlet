@@ -28,6 +28,7 @@ import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "lazy-reload-keeps-writes");
 const BASE = path.join(ROOT, "api");
@@ -67,8 +68,7 @@ describe.each(configs)("a reload keeps runtime writes > $name", ({ mode, runtime
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	describe.each(reloads)("$name", ({ run }) => {

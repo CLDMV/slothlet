@@ -45,6 +45,7 @@ import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
 import { makeFileWriter } from "../../setup/file-writer.mjs";
 import { gate } from "../../setup/gate.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const ROOT = path.join(process.cwd(), "tmp", "context-live-after-run");
 
@@ -120,8 +121,7 @@ describe.each(MATRIX)("work a run() schedules keeps its context after the run re
 	});
 
 	afterAll(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	afterEach(async () => {
@@ -511,8 +511,7 @@ describe.each(MATRIX)("work a run() leaves behind keeps its context across a rel
 	});
 
 	afterAll(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	afterEach(() => {

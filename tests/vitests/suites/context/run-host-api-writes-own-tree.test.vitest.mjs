@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:19:48-08:00 (1796113188)
+ *	@Last modified time: 2026-12-29T13:51:02-08:00 (1798581062)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The host's member writes through `api` in a run that has a tree of its own reach the instance (#1111).
  * @description
@@ -119,8 +120,7 @@ describe.each(CONFIGS)(
 		let api;
 
 		afterEach(async () => {
-			await api?.slothlet?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

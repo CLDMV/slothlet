@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-07T04:27:38-08:00 (1796646458)
+ *	@Last modified time: 2026-12-29T13:52:27-08:00 (1798581147)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A module's data objects — its `Map`s, `Set`s, `Date`s, buffers, typed arrays, and `RegExp`s — are
  * held to the same rule as the rest of its data (#625).
@@ -73,8 +74,7 @@ describe.each(CONFIGS)("a module's data objects (#625) — $mode / $runtime", ({
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

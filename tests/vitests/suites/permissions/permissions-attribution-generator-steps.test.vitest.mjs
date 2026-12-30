@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:19-08:00 (1795869139)
+ *	@Last modified time: 2026-12-29T13:52:08-08:00 (1798581128)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A generator leaf's body runs when whoever holds the generator steps it, not when the leaf is called.
  * Under either `permissions.caller.attribution` its steps are code the leaf handed out, run by the stepper: the
@@ -64,8 +65,7 @@ describe.each(getMatrixConfigs())("Permissions > attribution > a generator leaf'
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -118,8 +118,7 @@ describe.each(getMatrixConfigs())("Permissions > attribution fast > code the cal
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

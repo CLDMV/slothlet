@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:13-08:00 (1795869073)
+ *	@Last modified time: 2026-12-29T13:50:25-08:00 (1798581025)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for normalizeApiPath reserved-name guard (api-manager.mjs line 186)
  * and misc addApiComponent validation paths (lines 1082, 1095).
@@ -49,10 +50,7 @@ describe.each(CONFIGS)("normalizeApiPath reserved names — $name", ({ config })
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("throws API_PATH_INVALID when apiPath top-level segment is 'slothlet'", async () => {
@@ -110,10 +108,7 @@ describe.each(CONFIGS)("normalizeApiPath prototype-pollution guard — $name", (
 		// Fail loudly if any assertion below leaked a write onto Object.prototype.
 		delete Object.prototype.x;
 		delete Object.prototype.pwn;
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	const UNSAFE = [

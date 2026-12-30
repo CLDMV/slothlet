@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:46-08:00 (1795869106)
+ *	@Last modified time: 2026-12-29T13:51:21-08:00 (1798581081)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests that built-in object types (Map, Set, Date, RegExp, etc.) exported from
  * an API module are returned directly by the getTrap without being wrapped in a child proxy.
@@ -53,8 +54,7 @@ describe.each(getMatrixConfigs())(
 		});
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		test("Map instance is returned directly (instanceof Map)", () => {

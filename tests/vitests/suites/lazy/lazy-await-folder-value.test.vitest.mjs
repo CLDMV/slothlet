@@ -27,6 +27,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const API = resolve("api_tests/api_test_lazy_await_value/api");
 
@@ -47,8 +48,7 @@ const VALUES = [
 
 let api;
 afterEach(async () => {
-	await api?.shutdown?.();
-	api = null;
+	api = await shutdownTestApi(api);
 });
 
 describe.each(matrix)("awaiting a folder that holds a value ($mode, $runtime, $name)", ({ mode, runtime, permissions }) => {

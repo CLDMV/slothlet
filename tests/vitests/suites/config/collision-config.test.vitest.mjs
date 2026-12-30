@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:19-08:00 (1795869079)
+ *	@Last modified time: 2026-12-29T13:50:46-08:00 (1798581046)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Comprehensive tests for unified collision configuration system
  *
@@ -67,10 +68,7 @@ describe.each(MATRIX_CONFIGS)("Collision Config - $name", ({ config }) => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) {
-			await api.shutdown();
-		}
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	});
 

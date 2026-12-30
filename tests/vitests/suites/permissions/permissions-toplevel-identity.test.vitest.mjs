@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:43-08:00 (1795869163)
+ *	@Last modified time: 2026-12-29T13:52:38-08:00 (1798581158)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Code outside every export of a file has its own permission path: the path of the file's module. A rule
  * has to name that path itself. A rule on the module's leaves (`m.*`) does not reach it, and a rule on the module path
@@ -199,7 +200,7 @@ describe.each(MATRIX)("Permissions > file-level code has its own path > $name", 
 		});
 
 		afterAll(async () => {
-			await api?.shutdown();
+			await shutdownTestApi(api);
 		});
 
 		it.each(FORMS)("$form ($file): the file's own timer runs as $module", async ({ module, reach }) => {

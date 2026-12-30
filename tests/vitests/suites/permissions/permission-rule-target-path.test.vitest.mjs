@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:18-08:00 (1795869138)
+ *	@Last modified time: 2026-12-29T13:52:07-08:00 (1798581127)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A rule target's path names an api path: one that holds a `:` of its own is refused with
  * `PERMISSION_RULE_INVALID`, and so is an `api.add` `permissions` option that is not `{ allow, deny }`.
@@ -43,8 +44,7 @@ describe.each(getMatrixConfigs())("Permissions > a rule target whose path names 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("rules.add refuses it and keeps every target with a real path", async () => {

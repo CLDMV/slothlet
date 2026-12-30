@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T08:53:28-08:00 (1796057608)
+ *	@Last modified time: 2026-12-29T13:52:46-08:00 (1798581166)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The platform's cloning functions refuse a module's Proxy held inside an exported object (#1096).
  * @description
@@ -71,8 +72,7 @@ const errorShape = (result) =>
 
 let api;
 afterEach(async () => {
-	await api?.shutdown?.();
-	api = null;
+	api = await shutdownTestApi(api);
 });
 
 describe.each(matrix)("cloning a Proxy nested in an exported object ($mode, $runtime, $name)", ({ mode, runtime, permissions }) => {

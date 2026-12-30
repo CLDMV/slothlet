@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:30-08:00 (1795869090)
+ *	@Last modified time: 2026-12-29T13:51:00-08:00 (1798581060)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests for per-request context feature (.run() and .scope() methods)
  * @module tests/vitests/processed/context/per-request-context.test.vitest
@@ -50,10 +51,7 @@ describe.each(ALL_CONFIGS)("Per-Request Context (.run/.scope) > Config: '$name'"
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("should support .run() with shallow merge", async () => {
@@ -283,14 +281,8 @@ describe.each(ALL_CONFIGS)("Per-Request Context Multi-Instance > Config: '$name'
 	});
 
 	afterEach(async () => {
-		if (api1) {
-			await api1.shutdown();
-			api1 = null;
-		}
-		if (api2) {
-			await api2.shutdown();
-			api2 = null;
-		}
+		api1 = await shutdownTestApi(api1);
+		api2 = await shutdownTestApi(api2);
 	});
 
 	it("should isolate context between multiple slothlet instances", async () => {
@@ -770,10 +762,7 @@ describe("Per-Request Context Error Handling", () => {
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("should throw error when scope is disabled", async () => {

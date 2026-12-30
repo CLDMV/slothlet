@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:15-08:00 (1795869135)
+ *	@Last modified time: 2026-12-29T13:52:03-08:00 (1798581123)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Module code the host runs inside a flow it opened answers as the module, across runtimes, modes,
  * permission settings, isolation modes and the routes that code reaches the host by.
@@ -157,8 +158,7 @@ describe.each(CONFIGS)("Permissions > module code in a host flow ($runtime, $mod
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	describe.each(["vault", "ns"])("writing %s", (target) => {

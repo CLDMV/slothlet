@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:05-08:00 (1795869185)
+ *	@Last modified time: 2026-12-29T13:53:11-08:00 (1798581191)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A class-instance default composes as a namespace whose prototype methods and getters
  * see the instance's own state, in eager and lazy mode, on every path that builds a module's content,
@@ -55,8 +56,7 @@ describe.each(getMatrixConfigs({}))("class-instance default > Config: $name", ({
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(["addapi", "store", "mounted", "tools.counter", "solo", "counter"])(

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:10-08:00 (1795869070)
+ *	@Last modified time: 2026-12-29T13:50:22-08:00 (1798581022)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Regression coverage: `syncWrapper()` (api-manager.mjs) decides whether a colliding
  * child key already exists on the EXISTING side via `Object.prototype.hasOwnProperty.call(existingWrapper, key)`,
@@ -56,8 +57,7 @@ describe("syncWrapper — lazy collision against an untouched existing wrapper",
 	let restoreDebugOutput;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		restoreDebugOutput?.();
 		restoreDebugOutput = undefined;
 	});

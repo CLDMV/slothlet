@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:10-08:00 (1795869130)
+ *	@Last modified time: 2026-12-29T13:51:54-08:00 (1798581114)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Regression coverage (#524): after `api.slothlet.api.add(path, dir, { moduleID, forceOverwrite: true })`
  * the overwriting module's implementation is the live one at every path it overwrote, so the ownership registry
@@ -80,8 +81,7 @@ describe.each(getMatrixConfigs())("ownership after a forceOverwrite add (#524) >
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("records the overwriting module as current owner of every overwritten path of another added module", async () => {
@@ -140,8 +140,7 @@ describe.each(getMatrixConfigs().filter(({ name }) => name === "EAGER" || name =
 		let api;
 
 		afterEach(async () => {
-			if (api?.shutdown) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it.each(["skip", "warn"])("a %s-rejected re-add keeps the placement the live content was added under", async (collisionMode) => {

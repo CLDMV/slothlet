@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:47-08:00 (1795869107)
+ *	@Last modified time: 2026-12-29T13:51:22-08:00 (1798581082)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Regression coverage for #495 — object- and function-valued writes through a live
  * view (a wrap-on-set graft, including one hung off an `api.slothlet.api.add()`-mounted leaf) must
@@ -69,8 +70,7 @@ describe.each(["eager", "lazy"])("UnifiedWrapper > live view object/function wri
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	describe.each(Object.keys(ROUTES))("%s", (routeName) => {
@@ -238,8 +238,7 @@ describe("UnifiedWrapper > live view object/function writes (#495) — permissio
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("read gating still applies to a value that was written through the view", async () => {

@@ -28,6 +28,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { makeTwinImporter } from "../../setup/twin-import.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const FIXTURE = resolve("api_tests/api_test_node_shape_plain_js");
 
@@ -132,8 +133,7 @@ function writtenHidden(value) {
 describe("node key listings answer as plain JavaScript (#971)", () => {
 	let api;
 	afterEach(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	for (const options of matrix) {

@@ -31,6 +31,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import path from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS, withSuppressedSlothletErrorOutputSync } from "../../setup/vitest-helper.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const FIXTURE = TEST_DIRS.API_TEST_WRITE_CREATED;
 const BASE = path.join(TEST_DIRS.API_TEST_SELF_WRITE_REACH, "api");
@@ -61,8 +62,7 @@ describe.each(CONFIGS)("writes beneath data, and members a module creates — $m
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

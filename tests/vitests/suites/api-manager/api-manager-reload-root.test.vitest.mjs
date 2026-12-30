@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:11-08:00 (1795869071)
+ *	@Last modified time: 2026-12-29T13:50:24-08:00 (1798581024)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { rmTree, shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for _restoreApiTree root-endpoint path, _findAffectedCaches
  * bestMatch fallback, sort comparator execution, and not-loaded guards in api-manager.mjs.
@@ -45,7 +46,7 @@
 process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
@@ -59,8 +60,7 @@ describe("root endpoint reload via '.' — _restoreApiTree root path", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -129,8 +129,7 @@ describe("_findAffectedCaches bestMatch fallback — null ownership", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -193,8 +192,7 @@ describe("_reloadByApiPath sort comparator — two modules for same path", () =>
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -245,8 +243,7 @@ describe("not-loaded guards via internal state mutation", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -306,9 +303,8 @@ describe("reload('.') applies changed root-level leaf code (#91)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
-		rmSync(DIR, { recursive: true, force: true });
+		api = await shutdownTestApi(api);
+		rmTree(DIR);
 	});
 
 	it.each([["eager"], ["lazy"]])("picks up a mutated root leaf after reload('.') in %s mode", async (mode) => {

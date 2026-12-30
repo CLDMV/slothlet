@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:21-08:00 (1795869141)
+ *	@Last modified time: 2026-12-29T13:52:11-08:00 (1798581131)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #597 — code a caller hands a leaf gains nothing of the leaf's, whichever way it gets there.
  *
@@ -90,8 +91,7 @@ describe.each(getMatrixConfigs())("Permissions > caller-supplied code, second ro
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -277,8 +277,7 @@ describe.each(getMatrixConfigs())("Permissions > caller-supplied code on a versi
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

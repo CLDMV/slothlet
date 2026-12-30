@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:26-08:00 (1795869146)
+ *	@Last modified time: 2026-12-29T13:52:18-08:00 (1798581138)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Who lifts the built-in write rules (#625).
  *
@@ -59,8 +60,7 @@ describe.each(CONFIGS)("lifting the built-in write rules (#625) — $mode / $run
 		let api;
 
 		afterEach(async () => {
-			if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**
@@ -137,8 +137,7 @@ describe.each(CONFIGS)("the built-in write rules with the permission system off 
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -183,8 +182,7 @@ describe.each([
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

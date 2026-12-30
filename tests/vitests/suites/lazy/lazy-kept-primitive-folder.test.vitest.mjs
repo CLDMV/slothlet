@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:00-08:00 (1795869120)
+ *	@Last modified time: 2026-12-29T13:51:36-08:00 (1798581096)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A lazy folder's node kept before the folder loads, where the folder turns out to be a primitive (its
  * only file, named like it, exports one by default), answers as that value once loaded: `await` gives the value, and
@@ -75,8 +76,7 @@ describe.each(configs)("a kept lazy folder node that loads as a primitive > $mod
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:04-08:00 (1795869184)
+ *	@Last modified time: 2026-12-29T13:53:10-08:00 (1798581190)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A setter on an object default runs on a write through the api, as it would on the
  * object itself, and keeps running when a file/folder collision moves the member (#585 review).
@@ -42,8 +43,7 @@ describe.each(getMatrixConfigs({}))("setters on an object default > Config: $nam
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("runs a getter and setter pair on a write through the api", async () => {

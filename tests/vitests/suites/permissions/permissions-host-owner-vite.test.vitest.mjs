@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:30-08:00 (1795869150)
+ *	@Last modified time: 2026-12-29T13:52:23-08:00 (1798581143)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The host's own files, transformed by vite under vitest, run inside a module's call as that call (#714).
  * @description
@@ -107,8 +108,7 @@ describe.each(getMatrixConfigs())(
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

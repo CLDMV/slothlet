@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:06-08:00 (1795869066)
+ *	@Last modified time: 2026-12-29T13:50:16-08:00 (1798581016)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { rmTree, shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A plain namespace becomes callable when a later module supplies its function (#533).
  *
@@ -113,9 +114,8 @@ for (const { config, name } of getMatrixConfigs()) {
 		let scratchDir;
 
 		afterEach(async () => {
-			if (api?.shutdown) await api.shutdown();
-			api = null;
-			if (scratchDir) rmSync(scratchDir, { recursive: true, force: true });
+			api = await shutdownTestApi(api);
+			if (scratchDir) rmTree(scratchDir);
 			scratchDir = null;
 		});
 
@@ -302,8 +302,7 @@ for (const { config, name } of getMatrixConfigs()) {
 			let api;
 
 			afterEach(async () => {
-				if (api?.shutdown) await api.shutdown();
-				api = null;
+				api = await shutdownTestApi(api);
 			});
 
 			/**
@@ -379,8 +378,7 @@ describe("UnifiedWrapper callable-impl helpers (#533)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("_isCallableImpl recognizes a function and a default-exported function, and nothing else", async () => {

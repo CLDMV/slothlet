@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:45-08:00 (1795869165)
+ *	@Last modified time: 2026-12-29T13:52:40-08:00 (1798581160)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A copy of a module's file, compiled or loaded again by another module under the file's own name, is
  * that other module's code (#691).
@@ -89,8 +90,7 @@ describe.each(getMatrixConfigs())("Permissions > a copy of a module's file is it
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**
@@ -175,8 +175,7 @@ describe.each(getMatrixConfigs())(
 
 			afterEach(async () => {
 				delete globalThis.__slothletVmPlantedEsm;
-				if (api) await api.shutdown();
-				api = null;
+				api = await shutdownTestApi(api);
 			});
 
 			/**
@@ -223,8 +222,7 @@ describe.each(getMatrixConfigs())("Permissions > a helper's code run by the host
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("control: the trusted module reaches the secret through its helper", async () => {

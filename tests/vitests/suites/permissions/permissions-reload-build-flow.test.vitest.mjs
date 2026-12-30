@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:38-08:00 (1795869158)
+ *	@Last modified time: 2026-12-29T13:52:32-08:00 (1798581152)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A full reload builds the instance's new copy as the first build did: a module's code that runs while the
  * build loads it (its top level, a Proxy's traps) is no module's call and has none of the host's standing, whichever
@@ -47,8 +48,7 @@ describe.each(getMatrixConfigs())("Permissions > a reload's build gives module c
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("a module's top level is refused at its first build and again when a reload builds it", async () => {

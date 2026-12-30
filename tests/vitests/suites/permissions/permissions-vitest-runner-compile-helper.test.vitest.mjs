@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:45-08:00 (1795869165)
+ *	@Last modified time: 2026-12-29T13:52:40-08:00 (1798581160)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Copies of a lib file under an instance's tag, imported by a module's call once the instance has loaded,
  * under vitest with the `@cldmv/slothlet/vite` plugin and the permission system on: vitest's compile of the code its
@@ -38,8 +39,7 @@ describe.each(CONFIGS)("vitest runner compile of a lib file's copy — $mode / $
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("loads the copy the server sent, and refuses other code under a copy's name once the instance has loaded", async () => {

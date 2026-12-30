@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T08:31:59-08:00 (1796142719)
+ *	@Last modified time: 2026-12-29T13:50:39-08:00 (1798581039)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `Atomics` statics and the typed-array and `DataView` constructors, called with a typed array or a buffer
  * another module handed over, or with an instance of a class extending `Int32Array`, `ArrayBuffer` or
@@ -77,8 +78,7 @@ describe.each(CONFIGS)("Atomics and constructors over handed values ($mode, $run
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

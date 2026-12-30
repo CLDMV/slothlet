@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:12-08:00 (1795869192)
+ *	@Last modified time: 2026-12-29T13:53:20-08:00 (1798581200)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A Proxy a module makes and hands out answers every operation the caller makes on it as the same Proxy
  * does in plain JS: reads, method calls, getters, writes, definitions, deletions, listings, descriptions, prototype
@@ -84,8 +85,7 @@ describe.each(CONFIGS)("a Proxy a module hands out — $mode / $runtime / permis
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("answers every operation as the same Proxy does", async () => {

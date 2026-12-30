@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:01-08:00 (1795869121)
+ *	@Last modified time: 2026-12-29T13:51:38-08:00 (1798581098)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A lazy folder that has not loaded yet is listed to a module as it is once it has loaded, whatever the
  * rules say of its path: a folder stays listed, and a file's primitive default export the rules deny is left out.
@@ -80,8 +81,7 @@ describe.each(configs)(
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it.each(Object.keys(RULE_SETS))("%s", async (name) => {
@@ -112,8 +112,7 @@ describe.each(["off", "disabled"])(
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("lists every member", async () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:27-08:00 (1795869147)
+ *	@Last modified time: 2026-12-29T13:52:19-08:00 (1798581139)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `api.slothlet.permissions.global.check.call(callerPath, targetPath, args)` (#508) — the
  * host-only call-gate query, the call-side twin of `event.level`: would a SUPPLIED caller
@@ -53,8 +54,7 @@ describe.each(getMatrixConfigs())("Permissions > global.check.call (#508) > $nam
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -405,8 +405,7 @@ describe("PermissionManager > checkCall enforcement options (#508)", () => {
 	let manager = null;
 
 	afterEach(async () => {
-		if (manager) await manager.shutdown();
-		manager = null;
+		manager = await shutdownTestApi(manager);
 	});
 
 	/**

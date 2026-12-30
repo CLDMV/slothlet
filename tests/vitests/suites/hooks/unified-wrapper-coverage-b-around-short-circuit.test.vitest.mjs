@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:56-08:00 (1795869116)
+ *	@Last modified time: 2026-12-29T13:51:32-08:00 (1798581092)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A call on a path with an `around` hook: a `before` hook's short-circuit, sync or async, and a lazy
  * node called before it has loaded.
@@ -40,8 +41,7 @@ describe.each([["eager"], ["lazy"]])("around hook pipeline (%s)", (mode) => {
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("runs a folder's function through the around hook, loading it first when lazy", async () => {

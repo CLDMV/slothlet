@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:32-08:00 (1795869092)
+ *	@Last modified time: 2026-12-29T13:51:04-08:00 (1798581064)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A built-in data object a file exports (a `Map`, `Set`, `Date`, typed array, `ArrayBuffer` or
  * `DataView`), as its default export or by name, reads in a run as it was when the run started, when the file's own code
@@ -173,8 +174,7 @@ describe.each(CONFIGS)(
 		let api;
 
 		afterEach(async () => {
-			await api?.slothlet.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

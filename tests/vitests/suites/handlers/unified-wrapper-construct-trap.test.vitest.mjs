@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:46-08:00 (1795869106)
+ *	@Last modified time: 2026-12-29T13:51:21-08:00 (1798581081)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests for the `construct` proxy trap added to UnifiedWrapper.
  *
@@ -43,8 +44,7 @@ describe.each(getMatrixConfigs({ mode: "eager" }))("UnifiedWrapper > constructTr
 	});
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	test("constructor body runs — own property is set on the instance", () => {
@@ -99,8 +99,7 @@ describe.each(getMatrixConfigs({ mode: "lazy" }))("UnifiedWrapper > constructTra
 	});
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	test("constructor body runs — own property is set on the instance", async () => {
@@ -155,8 +154,7 @@ describe("UnifiedWrapper > constructTrap > lazy in-flight Promise path (lines 34
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	test("resolves with constructed function instance when lazy impl is a function (line 3432)", async () => {
@@ -214,8 +212,7 @@ describe("UnifiedWrapper > constructTrap > materialized lazy wrapper — eager f
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	test("constructs via impl.default when materialised impl is {default: fn} (line 3487)", async () => {
@@ -271,8 +268,7 @@ describe.each(getMatrixConfigs({ mode: "eager" }))(
 		});
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		test("derived class instance has correct prototype and own properties (line 3477 false branch)", () => {
@@ -309,8 +305,7 @@ describe("UnifiedWrapper > constructTrap > derived-class subclassing CJS impl.de
 	});
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	test("derived class instance from CJS impl.default has correct prototype (line 3482 false branch)", () => {
@@ -337,8 +332,7 @@ describe("UnifiedWrapper > constructTrap > invalid wrapper throws TypeError (lin
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	test("new on invalidated wrapper throws TypeError (line 3403 true branch)", async () => {

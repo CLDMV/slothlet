@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:52-08:00 (1795869112)
+ *	@Last modified time: 2026-12-29T13:51:29-08:00 (1798581089)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage tests for HookManager uncovered branches (lines 377, 949).
  *
@@ -42,10 +43,7 @@ import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
 let api;
 
 afterEach(async () => {
-	if (api) {
-		await api.slothlet.shutdown();
-		api = null;
-	}
+	api = await shutdownTestApi(api);
 });
 
 // ─── Line 377: getHooksForPath fast-path — hooks globally disabled ────────────

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:25-08:00 (1795869145)
+ *	@Last modified time: 2026-12-29T13:52:17-08:00 (1798581137)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #475 — a module export whose name collides with a property the wrapper answers
  * itself (`name`, `length`, …) must resolve to the export and be read-gated like any other export.
@@ -40,8 +41,7 @@ describe.each(getMatrixConfigs())("Permissions > exports shadowed by wrapper-own
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("an export named `name` / `length` resolves to the export", async () => {

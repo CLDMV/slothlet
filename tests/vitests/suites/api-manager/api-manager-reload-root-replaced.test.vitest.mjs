@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:11-08:00 (1795869071)
+ *	@Last modified time: 2026-12-29T13:50:24-08:00 (1798581024)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { rmTree, shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A scoped reload of the base, or of an add at the api root, keeps what a later add replaced in one of
  * its namespaces replaced, as a scoped reload of an add one level down does, and the members that add hid come back
@@ -31,7 +32,6 @@
  */
 
 import { describe, it, expect, afterEach } from "vitest";
-import fs from "node:fs";
 import path from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { TEST_MATRIX } from "../../setup/vitest-helper.mjs";
@@ -77,9 +77,8 @@ describe.each(TEST_MATRIX)("a scoped reload of the module a later add replaced p
 	let root;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
-		if (root) fs.rmSync(root, { recursive: true, force: true });
+		api = await shutdownTestApi(api);
+		if (root) rmTree(root);
 		root = null;
 	});
 

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:30-08:00 (1795869090)
+ *	@Last modified time: 2026-12-29T13:51:02-08:00 (1798581062)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The view `run.self()` / `scope({ self: true })` hands a callback opened by module code is that module's
  * own `self` binding, whichever runtime entry the module's file imported (`@cldmv/slothlet/runtime`, `/runtime/async`
@@ -66,8 +67,7 @@ describe.each([
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(Object.keys(ENTRIES))("a module whose file imports the %s entry gets its own self", async (name) => {

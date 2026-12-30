@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:52-08:00 (1795869112)
+ *	@Last modified time: 2026-12-29T13:51:29-08:00 (1798581089)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview HookManager arms the hook suites do not reach: every write on a run's copy, hooks re-imported from a
  * snapshot that names no owner, a hook registered under a ceiling call with no path, the failure-record helpers
@@ -191,8 +192,7 @@ describe.each(getMatrixConfigs({ mode: "eager" }).slice(0, 2))("async around hoo
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("answers the call with what the hook returned", async () => {

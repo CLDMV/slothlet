@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T06:26:44-08:00 (1796048804)
+ *	@Last modified time: 2026-12-29T13:52:46-08:00 (1798581166)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The platform's cloning functions on a view a module keeps across a permission mode switch, and on a
  * function a module reads in a run.
@@ -45,8 +46,7 @@ const matrix = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtim
 
 let api;
 afterEach(async () => {
-	await api?.shutdown?.();
-	api = null;
+	api = await shutdownTestApi(api);
 });
 
 describe.each(matrix)("cloning views a module holds ($mode, $runtime)", ({ mode, runtime }) => {

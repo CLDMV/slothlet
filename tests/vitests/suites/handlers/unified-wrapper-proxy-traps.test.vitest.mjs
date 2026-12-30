@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:47-08:00 (1795869107)
+ *	@Last modified time: 2026-12-29T13:51:22-08:00 (1798581082)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Vitest tests for UnifiedWrapper proxy trap edge cases.
  * @module tests/vitests/suites/handlers/unified-wrapper-proxy-traps.test.vitest
@@ -44,8 +45,7 @@ describe.each(getMatrixConfigs({ mode: "lazy" }))(
 		});
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		test("Object.getOwnPropertyDescriptor on lazy proxy materialises it first (line 2772)", () => {
@@ -82,8 +82,7 @@ describe.each(getMatrixConfigs({ mode: "eager" }))(
 		});
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		test("assigning to proxy.___materialize writes directly to target (line 2942)", () => {
@@ -118,8 +117,7 @@ describe.each(getMatrixConfigs({ mode: "eager" }))(
 		});
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		test("delete on a proxy property that exists in impl removes it from impl (line 3017)", () => {

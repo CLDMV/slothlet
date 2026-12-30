@@ -31,6 +31,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import util from "node:util";
 import { resolve, join } from "node:path";
 import slothlet from "@cldmv/slothlet";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const FIXTURE = resolve("api_tests/api_test_api_root_integrity");
 
@@ -62,8 +63,7 @@ describe.each(ROOTS)("util.inspect of the api root > %s", (root) => {
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

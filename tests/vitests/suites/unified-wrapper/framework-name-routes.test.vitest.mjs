@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:10-08:00 (1795869190)
+ *	@Last modified time: 2026-12-29T13:53:17-08:00 (1798581197)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview No route gives a node (or the api root) a member under a name with the framework's prefix.
  *
@@ -103,8 +104,7 @@ describe.each(CONFIGS)("Framework name routes > $mode / $runtime / permissions $
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	const build = () => slothlet({ mode, runtime, base: BASE, silent: true, ...(permissions ? { permissions: {} } : {}) });

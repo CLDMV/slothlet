@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:24-08:00 (1795869144)
+ *	@Last modified time: 2026-12-29T13:52:15-08:00 (1798581135)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview While the permission system is on, a member defined read-only and non-configurable holding an object
  * or function in one step is refused (`PERMISSION_MEMBER_FIXED_OBJECT`), on the api root and on any node, by the host and by
@@ -98,8 +99,7 @@ describe.each(matrix)(
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		const on = permissionMode === "on";

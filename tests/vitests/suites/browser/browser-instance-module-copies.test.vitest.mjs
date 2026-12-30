@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:16-08:00 (1795869076)
+ *	@Last modified time: 2026-12-29T13:50:30-08:00 (1798581030)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { rmTree } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Browser mode imports each instance's, mount's and reload's own copy of a leaf (#598).
  *
@@ -55,7 +56,7 @@ describe.each(getBrowserMatrixConfigs())(
 
 		afterEach(async () => {
 			while (instances.length) await instances.pop().shutdown();
-			if (scratchDir) rmSync(scratchDir, { recursive: true, force: true });
+			if (scratchDir) rmTree(scratchDir);
 			scratchDir = null;
 		});
 

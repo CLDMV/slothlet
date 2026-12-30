@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:00-08:00 (1795869180)
+ *	@Last modified time: 2026-12-29T13:53:04-08:00 (1798581184)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Stage 2 tests for owner-scoped `self.X = …` writes.
  *
@@ -34,9 +35,7 @@ describe("self.X = ... (Stage 2: ownership)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) {
-			await api.slothlet.shutdown();
-		}
+		await shutdownTestApi(api);
 	});
 
 	it("allows external code (no currentWrapper) to write at the root", async () => {

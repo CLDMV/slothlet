@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:30-08:00 (1795869150)
+ *	@Last modified time: 2026-12-29T13:52:23-08:00 (1798581143)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #717 — a leaf the host adds as an object is its own entity at its path, and only code its caller handed
  * in runs as the caller.
@@ -253,7 +254,7 @@ describe.each(CONFIGS)("Permissions > a host record leaf is its own entity at it
 		});
 
 		afterAll(async () => {
-			await api?.slothlet.shutdown();
+			await shutdownTestApi(api);
 		});
 
 		// docs/PERMISSIONS.md, "Under vite's module runner": which module loaded a package is not recorded, so a package's

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:31-08:00 (1795869151)
+ *	@Last modified time: 2026-12-29T13:52:24-08:00 (1798581144)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A write through a reference to a node taken before its folder loaded is held to the same rules, and
  * has the same effect, as one made once it has (lazy == eager).
@@ -53,8 +54,7 @@ describe.each(getMatrixConfigs())("Permissions > writes through a held reference
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

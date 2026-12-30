@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:11-08:00 (1795869191)
+ *	@Last modified time: 2026-12-29T13:53:20-08:00 (1798581200)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A prototype the host gives an api node, as another module reads it through `self`: a view that
  * describes the prototype's members as the prototype does (accessors included), lets an object inheriting from it keep
@@ -136,8 +137,7 @@ describe.each(CONFIGS)("a given prototype read through self — $mode / $runtime
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

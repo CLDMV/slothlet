@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-07T20:38:43-08:00 (1796704723)
+ *	@Last modified time: 2026-12-29T13:51:48-08:00 (1798581108)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview metadata.caller() inside a kept callback names the leaf running it (#1157).
  *
@@ -128,8 +129,7 @@ for (const { config, name } of getMatrixConfigs()) {
 		let api;
 
 		afterEach(async () => {
-			if (api?.shutdown) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

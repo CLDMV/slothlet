@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:12-08:00 (1795869072)
+ *	@Last modified time: 2026-12-29T13:50:25-08:00 (1798581025)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Removing an add that took over a path holding module-private members restores the path as it was
  * before the add (#815).
@@ -47,8 +48,7 @@ describe.each(configs)("removing a takeover of private members > $mode / $runtim
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("removes the add and restores the base module's members, readers and answers", async () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:17-08:00 (1795869197)
+ *	@Last modified time: 2026-12-29T13:53:26-08:00 (1798581206)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Remove a version — verify dispatcher falls back to remaining version
  * after one is removed, and the removed versioned namespace is gone. Also covers the
@@ -38,8 +39,7 @@ describe.each(getMatrixConfigs())("Versioning > Remove > $name", ({ config }) =>
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("after removing v2, dispatcher falls back to v1 and api.v2.auth is gone", async () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:40-08:00 (1795869160)
+ *	@Last modified time: 2026-12-29T13:52:34-08:00 (1798581154)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview H2 — opt-in control-surface seal. `permissions.control.seal()` is a one-way lock:
  * after sealing, enable/disable, rules.add/rules.remove, and readGating throw PERMISSION_SEALED, while
@@ -30,8 +31,7 @@ describe.each(getMatrixConfigs())("Permissions > Control-surface seal (H2) > $na
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("after seal(), policy-mutating methods throw PERMISSION_SEALED; sealed === true", async () => {

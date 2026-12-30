@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:56-08:00 (1795869176)
+ *	@Last modified time: 2026-12-29T13:52:54-08:00 (1798581174)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * Comprehensive Rule 12 test using matrix testing approach
  * Tests Rule 12 (Module Ownership and Selective API Overwriting) across all
@@ -45,10 +46,7 @@ describe.each(OWNERSHIP_CONFIGS)("Rule 12 Ownership Tracking - $name", ({ name: 
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("should allow module to register and update its own APIs", async () => {
@@ -143,10 +141,7 @@ describe.each(BASIC_CONFIGS)("Rule 12 Configuration Validation - $name", ({ name
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("should gate a forceOverwrite add on api.mutations.add, not api.mutations.reload", async () => {
@@ -232,10 +227,7 @@ describe.each(REPLACE_CONFIGS)("Rule 12 cross-module replace - $name", ({ name: 
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("should replace the path wholesale when a different module adds at an owned path", async () => {

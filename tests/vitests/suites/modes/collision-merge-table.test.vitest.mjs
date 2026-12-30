@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:08-08:00 (1795869128)
+ *	@Last modified time: 2026-12-29T13:51:51-08:00 (1798581111)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview The documented collision table, pinned against real file+directory collisions.
  *
@@ -58,8 +59,7 @@ describe("Modes > documented collision table (merge: first loaded wins, both sou
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("eager composes the single-file collision per the table", async () => {

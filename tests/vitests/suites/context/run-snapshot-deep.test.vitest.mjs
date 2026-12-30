@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:31-08:00 (1795869091)
+ *	@Last modified time: 2026-12-29T13:51:04-08:00 (1798581064)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A value the instance hands out while a `run()` is open is saved for the run however deep it is: a call
  * returning a linked list tens of thousands of nodes long works the same with a run open as without one, and the run
@@ -99,8 +100,7 @@ describe.each(CONFIGS)("a deep value handed out while a run is open — $mode / 
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("a host call returning a deep linked list works with a run open, and the run reads it as of its start", async () => {

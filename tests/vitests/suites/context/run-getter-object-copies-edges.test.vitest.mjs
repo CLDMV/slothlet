@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-03T04:38:00-08:00 (1796301480)
+ *	@Last modified time: 2026-12-29T13:51:01-08:00 (1798581061)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Edges of a plain object a member getter answers as the run's own (#1143): a chained getter that reads
  * the member it answers off its receiver holds the same copy, an array a getter answers is the run's own copy like a
@@ -48,8 +49,7 @@ describe.each(MODES)("a chained getter's answer in a full-isolation run (%s)", (
 	describe.each(RUNTIMES)("%s runtime, permissions off", (runtime) => {
 		let api;
 		afterEach(async () => {
-			await api?.slothlet?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("through api it answers the same copy the getter it reads answers", async () => {
@@ -76,8 +76,7 @@ describe.each(MODES)("a chained getter's answer in a full-isolation run (%s)", (
 	describe.each(RUNTIMES)("%s runtime, permissions on", (runtime) => {
 		let api;
 		afterEach(async () => {
-			await api?.slothlet?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("through api it answers the same copy the getter it reads answers", async () => {
@@ -96,8 +95,7 @@ describe.each(MODES)("an array a getter answers in a full-isolation run (%s)", (
 	describe.each(RUNTIMES)("%s runtime, permissions off", (runtime) => {
 		let api;
 		afterEach(async () => {
-			await api?.slothlet?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("a write through api stays in the run, and the instance keeps its own array", async () => {
@@ -126,8 +124,7 @@ describe.each(MODES)("a scope inside a full-isolation run (%s)", (mode) => {
 	describe.each(RUNTIMES)("%s runtime, permissions off", (runtime) => {
 		let api;
 		afterEach(async () => {
-			await api?.slothlet?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("a module's write inside the scope reaches the instance, and api reads it too", async () => {
@@ -145,8 +142,7 @@ describe.each(MODES)("a scope inside a full-isolation run (%s)", (mode) => {
 	describe.each(RUNTIMES)("%s runtime, permissions on", (runtime) => {
 		let api;
 		afterEach(async () => {
-			await api?.slothlet?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("a module's write inside the scope reaches the instance, and api reads it too", async () => {
@@ -166,8 +162,7 @@ describe.each(MODES)("edges that hold as they did (%s)", (mode) => {
 	describe.each(RUNTIMES)("%s runtime, permissions off", (runtime) => {
 		let api;
 		afterEach(async () => {
-			await api?.slothlet?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("a partial scope outside any run reaches the instance through a module's self", async () => {

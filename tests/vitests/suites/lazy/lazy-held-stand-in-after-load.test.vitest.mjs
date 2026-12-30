@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:00-08:00 (1795869120)
+ *	@Last modified time: 2026-12-29T13:51:36-08:00 (1798581096)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A member read before its lazy folder loads, and kept, answers as the member does once the folder has
  * loaded: a default-export Map is `instanceof Map` and its methods work, an object lists its keys, a string reads as
@@ -144,8 +145,7 @@ describe.each(configs)(
 		let api;
 
 		afterEach(async () => {
-			await api?.shutdown?.();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		const build = (rules = []) =>
@@ -191,8 +191,7 @@ describe.each(["off", "disabled"])("a member kept from before its lazy folder lo
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(KEYS)("answers the host and a module as the value does: %s", async (key) => {

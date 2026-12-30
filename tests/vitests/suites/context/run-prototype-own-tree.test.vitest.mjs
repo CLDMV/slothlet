@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-30T20:32:33-08:00 (1796099553)
+ *	@Last modified time: 2026-12-29T13:51:02-08:00 (1798581062)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A class's prototype in a run stays the run's, also once the run has a tree of its own (#1111), and an
  * array on it reads as an array (#1112).
@@ -35,8 +36,7 @@ const matrix = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtim
 
 let api;
 afterEach(async () => {
-	await api?.shutdown?.();
-	api = null;
+	api = await shutdownTestApi(api);
 });
 
 const mount = makeMounter(ROOT);

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:26-08:00 (1795869146)
+ *	@Last modified time: 2026-12-29T13:52:17-08:00 (1798581137)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview H3 — fail closed on absent caller identity. Permission enforcement now denies a
  * call/read that occurs inside an active context with no resolvable (or forged) caller identity.
@@ -39,8 +40,7 @@ describe.each(getMatrixConfigs())("Permissions > Fail Closed (H3) > $name", ({ c
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("host-initiated call is allowed under defaultPolicy:deny (trusted root)", async () => {
@@ -94,8 +94,7 @@ describe.each(getMatrixConfigs({ runtime: "async" }))("Permissions > Fail Closed
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("a stripped-context caller (active context, no caller, not trusted root) is denied", async () => {

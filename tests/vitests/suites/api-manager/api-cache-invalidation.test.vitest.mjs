@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:08-08:00 (1795869068)
+ *	@Last modified time: 2026-12-29T13:50:20-08:00 (1798581020)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `apiCacheManager` is invalidated when a module is removed.
  *
@@ -30,9 +31,7 @@ describe("apiCacheManager invalidation on removal", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) {
-			await api.slothlet.shutdown();
-		}
+		await shutdownTestApi(api);
 	});
 
 	it("api.remove(apiPath) drops the removed module's cache entry (no orphan)", async () => {

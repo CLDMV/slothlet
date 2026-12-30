@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:06-08:00 (1795869066)
+ *	@Last modified time: 2026-12-29T13:50:16-08:00 (1798581016)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A per-call `collision` mode on `api.add` is checked against the same modes the instance config takes
  * (#985).
@@ -31,8 +32,7 @@ describe.each(getMatrixConfigs())("api.add per-call collision mode validation (#
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	const make = () => slothlet({ ...config, base: TEST_DIRS.API_TEST, silent: true, api: { collision: { override: true } } });

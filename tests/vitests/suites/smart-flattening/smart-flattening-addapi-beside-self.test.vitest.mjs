@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:04-08:00 (1795869184)
+ *	@Last modified time: 2026-12-29T13:53:10-08:00 (1798581190)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An addapi file beside its folder's self-named file contributes what plain JavaScript
  * would, and an explicit `export default undefined` is a default (#585 review).
@@ -61,8 +62,7 @@ describe.each(getMatrixConfigs({}))("addapi beside a self-named file > Config: $
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("keeps an addapi object default's getter live on the merged node", async () => {

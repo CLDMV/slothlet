@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:58-08:00 (1795869178)
+ *	@Last modified time: 2026-12-29T13:53:01-08:00 (1798581181)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview More of Node's stream-based objects a module hands out (#708): http's requests and responses on both
  * sides, a TLS socket, a child process and its stdio, a UDP socket, a socket with an idle timer and a server's side of
@@ -214,8 +215,7 @@ describe.each(CONFIGS)(
 		let api = null;
 
 		afterEach(async () => {
-			await api?.slothlet.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**

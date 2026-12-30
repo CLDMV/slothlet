@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:06-08:00 (1795869066)
+ *	@Last modified time: 2026-12-29T13:50:16-08:00 (1798581016)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A lazy add into an existing namespace loads only what the merge inspects (#548).
  *
@@ -94,8 +95,7 @@ describe.each(getMatrixConfigs())("api.add into an existing namespace: materiali
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

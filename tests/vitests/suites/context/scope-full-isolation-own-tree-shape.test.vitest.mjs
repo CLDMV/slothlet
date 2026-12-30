@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T00:19:54-08:00 (1796113194)
+ *	@Last modified time: 2026-12-29T13:51:07-08:00 (1798581067)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Once a full-isolation run has a tree of its own, setting a node's prototype or closing it
  * (`preventExtensions`, `seal`, `freeze`) changes the node in the run's tree only: the run's tree is built from the
@@ -97,8 +98,7 @@ describe.each(CONFIGS)("full-isolation run with a tree of its own: node shape ch
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

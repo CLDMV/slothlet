@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-08T03:19:21-08:00 (1796728761)
+ *	@Last modified time: 2026-12-29T13:52:52-08:00 (1798581172)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A function node describes its `prototype` as the function does, and a class node as the
  * class-prototype rules record.
@@ -125,8 +126,7 @@ async function closedKinds(options, close) {
 describe("a function node describes its prototype as the function does, a class node as the class-prototype rules record", () => {
 	let api;
 	afterEach(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	for (const options of matrix) {

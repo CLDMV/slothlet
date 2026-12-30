@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:25-08:00 (1795869085)
+ *	@Last modified time: 2026-12-29T13:50:54-08:00 (1798581054)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Promises of unusual shapes returned by a module's pinned callback on the live runtime.
  *
@@ -63,7 +64,7 @@ describe("Context > live runtime > promises a pinned callback returns", () => {
 	});
 
 	afterAll(async () => {
-		await api?.shutdown();
+		await shutdownTestApi(api);
 	});
 
 	it.each(KINDS)("runs the callback and resolves the call for a %s promise", async (kind) => {

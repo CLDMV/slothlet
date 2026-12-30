@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:14-08:00 (1795869134)
+ *	@Last modified time: 2026-12-29T13:52:02-08:00 (1798581122)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for the #407 event-rule paths in PermissionManager (and the
  * `api.slothlet.event.rules.remove` wiring in api_builder) that the main event-system suite
@@ -32,8 +33,7 @@ describe("PermissionManager event rules (#407) — runtime removal + validation"
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("rules.remove removes a runtime-added rule (true), then returns false for a gone/unknown id", async () => {

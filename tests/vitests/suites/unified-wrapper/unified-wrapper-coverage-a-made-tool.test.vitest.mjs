@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:12-08:00 (1795869192)
+ *	@Last modified time: 2026-12-29T13:53:20-08:00 (1798581200)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An object holding code that a module makes and hands out reaches the caller as the same object reads in
  * plain JS: its methods, getters, setters, a getter-less accessor, a fixed getter and its data, described and written
@@ -97,8 +98,7 @@ describe.each(CONFIGS)("an object holding code a module hands out — $mode / $r
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(["open", "closed"])("reads, describes and writes a %s tool as plain JS does", async (how) => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:16-08:00 (1795869196)
+ *	@Last modified time: 2026-12-29T13:53:25-08:00 (1798581205)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Default version auto-selection — no explicit default set,
  * semver algorithm should pick the highest version.
@@ -30,8 +31,7 @@ describe.each(getMatrixConfigs())("Versioning > Default Auto > $name", ({ config
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("selects v2 as default when no explicit default is set (v2 > v1)", async () => {

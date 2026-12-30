@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:46-08:00 (1795869106)
+ *	@Last modified time: 2026-12-29T13:51:21-08:00 (1798581081)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests that exercise the three defensive guards in UnifiedWrapper
  *               that are unreachable through normal slothlet API usage.
@@ -89,7 +90,7 @@ describe.each(getMatrixConfigs())(
 		});
 
 		afterEach(async () => {
-			await api?.shutdown?.();
+			await shutdownTestApi(api);
 		});
 
 		test("util.inspect on a proxy does not throw (exercises prototype getter indirectly)", () => {

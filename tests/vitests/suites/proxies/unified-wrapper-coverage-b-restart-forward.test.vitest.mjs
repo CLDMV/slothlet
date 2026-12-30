@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:56-08:00 (1795869176)
+ *	@Last modified time: 2026-12-29T13:52:54-08:00 (1798581174)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview References held across `restart()` forward to the live nodes and keep the shape they were closed in;
  * a definition repeating a member's value keeps its node.
@@ -45,8 +46,7 @@ describe.each([["eager"], ["lazy"]])("references held across restart (%s)", (mod
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("answer definitions, deletions and key listings as the plain values would", async () => {

@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:15-08:00 (1795869195)
+ *	@Last modified time: 2026-12-29T13:53:25-08:00 (1798581205)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Versioning basics — verify versioned namespaces and dispatcher creation.
  *
@@ -33,8 +34,7 @@ describe.each(getMatrixConfigs())("Versioning > Basics > $name", ({ config }) =>
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("mounts versioned namespaces and creates dispatcher", async () => {

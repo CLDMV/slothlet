@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:41-08:00 (1795869161)
+ *	@Last modified time: 2026-12-29T13:52:35-08:00 (1798581155)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Each access of a member expression is checked as the code making it. `self.a.b()` is three accesses
  * (the `self` read, the member read, the call), and the identity one of them was checked under is never the answer
@@ -80,7 +81,7 @@ describe.each(MATRIX)("Permissions > who makes each access of a member expressio
 	});
 
 	afterAll(async () => {
-		await api?.shutdown();
+		await shutdownTestApi(api);
 	});
 
 	it("checks the allowed module's own expressions as that module, every time", async () => {

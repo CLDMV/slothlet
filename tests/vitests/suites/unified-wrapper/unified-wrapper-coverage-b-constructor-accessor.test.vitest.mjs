@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:13-08:00 (1795869193)
+ *	@Last modified time: 2026-12-29T13:53:21-08:00 (1798581201)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A `constructor` an object's prototype answers through a getter reads as the getter answers it.
  *
@@ -39,8 +40,7 @@ describe.each(MATRIX)("constructor getter on a prototype > $mode / $name", ({ mo
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("reads what the getter answers", async () => {

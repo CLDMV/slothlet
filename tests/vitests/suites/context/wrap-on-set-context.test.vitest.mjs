@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:36-08:00 (1795869096)
+ *	@Last modified time: 2026-12-29T13:51:09-08:00 (1798581069)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Writable `self.X = <object>` (wrap-on-set) gives the assigned object's methods
  * the same working `self`/context that `api.slothlet.api.add()` does (#329).
@@ -91,8 +92,7 @@ describe.each(getMatrixConfigs({ runtime: "async" }))("Context > writable self.X
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("an object assigned via self.X = {…} gets methods with working self, like add() does", async () => {
@@ -220,8 +220,7 @@ describe.each(getMatrixConfigs())("Context > wrap-on-set data read-gating parity
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("a pure-data object assigned via self.X = {…} is read-gated exactly like the same object mounted via add()", async () => {

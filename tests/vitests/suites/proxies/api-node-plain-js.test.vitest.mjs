@@ -37,6 +37,7 @@ import { isFunctionSourcePatch, isFunctionSourcePatched } from "#helpers/functio
 import { functionSource } from "#helpers/intrinsics";
 import { described } from "../../setup/object-describe.mjs";
 import { answerThrewName as answer } from "../../setup/attempt.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 /** `Function.prototype.toString` as the language provides it: taken before any instance is built. */
 const nativeToString = Function.prototype.toString;
@@ -332,8 +333,7 @@ describe.each(matrix)("api node, plain-JS answers > $mode / $runtime / $name", (
 	const start = async () => (api = await build({ mode, runtime, ...(permissions ? { permissions } : {}) }));
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	describe("a member is described as the module's own object describes it (#749)", () => {
@@ -518,8 +518,7 @@ describe.each(guarded)("api node writes, permission system on > $mode / $runtime
 	};
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("refuses every change by a module with no right to write, and leaves the module's object as it was", async () => {

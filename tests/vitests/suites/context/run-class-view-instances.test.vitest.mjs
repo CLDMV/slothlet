@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-01T02:03:07-08:00 (1796119387)
+ *	@Last modified time: 2026-12-29T13:51:01-08:00 (1798581061)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An object a run constructs through its view of a class is a real instance of the class, handed out as
  * the run's view of it (#1111).
@@ -170,8 +171,7 @@ const HELD_PERMISSIONS = [
 
 let api;
 afterEach(async () => {
-	await api?.shutdown?.();
-	api = null;
+	api = await shutdownTestApi(api);
 });
 
 /**

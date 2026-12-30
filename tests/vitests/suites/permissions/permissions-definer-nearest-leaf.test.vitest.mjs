@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:24-08:00 (1795869144)
+ *	@Last modified time: 2026-12-29T13:52:15-08:00 (1798581135)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #726 — the definer of a `self` call is the nearest leaf on the stack: walking out from the call, the
  * first frame of the same file that lies inside an export's source range names the leaf. Only when no frame of that file
@@ -67,8 +68,7 @@ describe.each(MATRIX)("Permissions > definer is the nearest leaf frame > $name (
 	let api = null;
 
 	afterEach(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -197,8 +197,7 @@ describe.each(MATRIX)("Permissions > refused handed-out code, node not loaded ye
 
 	afterEach(async () => {
 		process.off("unhandledRejection", record);
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		unhandled = [];
 	});
 

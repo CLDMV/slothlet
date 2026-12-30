@@ -29,6 +29,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import path from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { TEST_DIRS, withSuppressedSlothletErrorOutput, withSuppressedSlothletErrorOutputSync } from "../../setup/vitest-helper.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const FIXTURE = TEST_DIRS.API_TEST_WRITE_NOT_EASIER;
 const BASE = path.join(TEST_DIRS.API_TEST_SELF_WRITE_REACH, "api");
@@ -52,8 +53,7 @@ describe.each(CONFIGS)("writing is never easier than accessing — $mode / $runt
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

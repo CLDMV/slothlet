@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:32-08:00 (1795869092)
+ *	@Last modified time: 2026-12-29T13:51:05-08:00 (1798581065)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A run's snapshot of prototypes, closed nodes and getters: a module's own prototype object (an
  * `Object.create()` parent, a class's prototype) changed or replaced by the instance after the run started, a prototype
@@ -248,8 +249,7 @@ describe.each(CONFIGS)("a run's snapshot of prototypes and getters — $mode / $
 	let api;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

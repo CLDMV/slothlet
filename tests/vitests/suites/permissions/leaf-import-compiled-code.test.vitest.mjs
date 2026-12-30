@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:16-08:00 (1795869136)
+ *	@Last modified time: 2026-12-29T13:52:04-08:00 (1798581124)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Code a module compiles from a string imports a leaf file no more than the module's own code does.
  *
@@ -117,8 +118,7 @@ describe.each(MATRIX)("Permissions > code a module compiles cannot import a leaf
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 		delete globalThis.__slothletCompiledLeafImport;
 	});
 

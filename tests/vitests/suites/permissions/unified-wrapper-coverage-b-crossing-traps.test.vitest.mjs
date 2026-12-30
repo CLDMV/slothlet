@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:48-08:00 (1795869168)
+ *	@Last modified time: 2026-12-29T13:52:44-08:00 (1798581164)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Another module's values used through `self` answer as plain JavaScript answers, with the permission
  * system on as with it off; only a change to the owner's code is refused while it is on.
@@ -48,8 +49,7 @@ describe.each(MATRIX)("crossing view traps > $mode / $name", ({ mode, permission
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("a constructor's throw and an async step's rejection reach the reader as thrown", async () => {

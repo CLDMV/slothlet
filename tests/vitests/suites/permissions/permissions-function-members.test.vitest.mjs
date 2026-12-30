@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:27-08:00 (1795869147)
+ *	@Last modified time: 2026-12-29T13:52:19-08:00 (1798581139)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #632 — members of an api function that hold the module's code (a static method or accessor, a
  * function's own `prototype` and its methods, a member defined non-enumerable on the function, a static `toString` /
@@ -105,8 +106,7 @@ describe.each(getMatrixConfigs())("Permissions > members of an api function (#63
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

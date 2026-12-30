@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:45-08:00 (1795869165)
+ *	@Last modified time: 2026-12-29T13:52:41-08:00 (1798581161)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Rules a module registers: for its own subtree by default, beyond it once allowed; and what a
  * manifest declares (#625).
@@ -63,8 +64,7 @@ describe.each(CONFIGS)("module write rules (#625) — $mode / $runtime", ({ mode
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**

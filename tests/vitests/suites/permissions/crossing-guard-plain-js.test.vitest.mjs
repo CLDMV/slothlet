@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:13-08:00 (1795869133)
+ *	@Last modified time: 2026-12-29T13:51:59-08:00 (1798581119)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Values that cross between modules answer ordinary code as they do in plain JavaScript.
  *
@@ -77,8 +78,7 @@ describe.each(matrix)("crossing guard, plain-JS answers > $mode / $runtime / $na
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("gives the reader the answers plain JavaScript gives", async () => {

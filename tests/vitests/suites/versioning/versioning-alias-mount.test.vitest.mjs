@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-06T23:18:02-08:00 (1796627882)
+ *	@Last modified time: 2026-12-29T13:53:24-08:00 (1798581204)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A versioned add at a path that already holds a node answers through its version path (#1188).
  *
@@ -33,8 +34,7 @@ describe.each(getMatrixConfigs())("Versioning > a versioned add at an occupied o
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	const make = async () => {

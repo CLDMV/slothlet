@@ -7,12 +7,13 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:01-08:00 (1795869181)
+ *	@Last modified time: 2026-12-29T13:53:06-08:00 (1798581186)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview What is on the global object besides the realm's own intrinsics never counts as one (#625).
  *
@@ -40,8 +41,7 @@ describe.each(CONFIGS)("a Proxy on the global object (#625) — $mode / $runtime
 
 	afterEach(async () => {
 		delete globalThis[GLOBAL_KEY];
-		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("is never asked for its members while modules read and write", async () => {
