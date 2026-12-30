@@ -1936,6 +1936,33 @@ function asOwnRun(record, access) {
 }
 
 /**
+ * Whether the answering set is the instance's tree as it is: the code running now reads the instance's api, not a tree
+ * a run has of its own — a copy it owns, or one it kept when the instance changed its tree (a reload's swap, a mount
+ * outside the run).
+ * @param {object} slothlet - The instance.
+ * @returns {boolean} True when the instance's tree is what answers.
+ * @internal
+ */
+function answersInstanceTree(slothlet) {
+	return slothlet[INSTANCE_FIELD]("api") === slothlet.api;
+}
+
+/**
+ * Which tree a node a host's change reaches is of (see `hostChangeNode` in the rules layer, which classifies the
+ * change): 1 for a node of the instance's tree, 2 for one of a tree a run answers of its own. A run that answers a tree
+ * it kept — a reload's swap, a mount outside the run — can hold one whose epochs coincide with the instance's, so the
+ * node is the instance's only when the instance's own walk holds it at its path (#1423).
+ * @param {object} slothlet - The instance.
+ * @param {object} wrapper - The node's wrapper.
+ * @returns {number} 1 for a node of the instance's tree, 2 for one of the run's.
+ * @private
+ */
+function hostChangeKind(slothlet, wrapper) {
+	const live = resolveWrapper(asInstance(slothlet, () => nodeAtPath(slothlet, splitText(wrapper.____slothletInternal.apiPath, "."))));
+	return live === wrapper ? 1 : 2;
+}
+
+/**
  * Whether the code running now is the host's, in a run that has a tree of its own, reaching the api root or a node of
  * the instance's tree: the host's `api` is the instance's api in a run, and a host that uses it there chooses not to be
  * isolated, so what it reads and changes through it is the instance's (see {@link asInstance}). Module code, a run's
@@ -1954,7 +1981,13 @@ function hostOnInstance(slothlet, gate) {
 	// run's tree would pass for the host's change, and its writes would reach the instance.
 	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi) || slothlet[IN_BUILD]?.() === true) return false;
 	const record = runningRecord(slothlet);
-	if (record === null || record.values === null || record.values === undefined) return false;
+	if (record === null) return false;
+	// A run that reads the instance as it is has the host's change reach it through the host's own access (see
+	// asHostInstanceChange). A run that answers a tree of its own — a copy it owns, or one it kept when the instance
+	// changed its tree (a reload's swap, a mount outside the run) — makes the host's change through `api` the host's on
+	// the instance still (#1423): the answering tree is the run's for this ask, and the change is classified (see
+	// hostChangeNode) so it reaches the instance as well.
+	if (answersInstanceTree(slothlet)) return false;
 	// The framework's own operations in the run (an add, a remove, a reload) read and change the run's tree through the
 	// root, as `api.slothlet.api.add()` does (see asFrameworkOp).
 	if (record.frameworkOps > 0) return false;
@@ -9749,6 +9782,8 @@ export function RunLayer(Base) {
 					makeRunSelf,
 					RUN_VIEW_ACCESS,
 					hostOnInstance,
+					answersInstanceTree,
+					hostChangeKind,
 					hostChange,
 					hostFront,
 					asHostInstanceChange,
