@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-30T14:44:18-08:00 (1798670658)
+ *	@Last modified time: 2026-12-30T14:49:57-08:00 (1798670997)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -120,9 +120,9 @@ import {
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
-import { readStack, stackText, unreadError } from "#helpers/stack-read";
+import { readStack, stackSites, stackText, unreadError } from "#helpers/stack-read";
 import { fromQueryTag, queryTag } from "#helpers/query-tag";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
+import { checkFrameworkScript, frameworkHashList, frameworkSourceTransformed } from "#helpers/framework-hashes";
 import { selfToJSONProxy } from "#helpers/self-tojson";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -3379,6 +3379,19 @@ const OWN_CODE = mapList(
 );
 
 /**
+ * The package folder this copy of slothlet is in, as {@link toSlashPath} gives it: the code folder {@link OWN_CODE}
+ * names is `src/` or `dist/` inside it. A frame naming either tree of this folder runs code of this copy's package,
+ * and answers from the hashes the build holds (#1923); a frame of another copy's folder answers by its path, as
+ * frame identity reads it (see {@link checkFrameworkScript}).
+ * @type {string|null}
+ * @private
+ */
+const OWN_PACKAGE =
+	StringMethods.endsWith(OWN_CODE[0], "/src/") || StringMethods.endsWith(OWN_CODE[0], "/dist/")
+		? StringMethods.slice(OWN_CODE[0], 0, -5)
+		: null;
+
+/**
  * A stack line of a built-in function, which has no location of its own (`Array.map`, `new Promise`, `Promise.all`):
  * it runs code on behalf of the frame further out, which decides. V8 writes the line's tail as `(native)` or
  * `(<anonymous>)`; WebKit writes its built-ins with a bare `[native code]` after the `@` (#690) — a form the location
@@ -4281,9 +4294,50 @@ function calledBySlothlet(callee) {
 		if (location === null) return false;
 		const path = toSlashPath(location);
 		if (typeof PristineError.captureStackTrace !== "function" && (path === THIS_FILE || path === STACK_READ_FILE)) continue;
-		return isOwnCodeLocation(location) && !isModuleCodeLocation(location);
+		if (!isOwnCodeLocation(location) || isModuleCodeLocation(location)) return false;
+		// The frame names a file of slothlet's own, and so passes the path check whatever code runs in it (#1923): a
+		// frame of this copy's tree is slothlet's only when its script is one the build hashed for that file (#1756).
+		// The frames of another copy of slothlet answer by their path, as frame identity reads them (see
+		// {@link checkFrameworkScript}), and so does every frame when a loader transformed the source of slothlet's
+		// own (see {@link frameworkSourceTransformed}) or on an engine that reads no hash for a frame.
+		if (frameworkSourceTransformed() || typeof PristineError.captureStackTrace !== "function") return true;
+		return ownCallerScript(location, callee);
 	}
 	return false;
+}
+
+/**
+ * Whether the script of the frame that called `callee` hashes as the file of this copy its location names (#1923):
+ * the pinned comparison of frame identity (see {@link checkFrameworkScript}), read for a caller
+ * {@link calledBySlothlet} already placed under a file of this copy of slothlet. A frame naming either tree of this
+ * copy's package folder answers from the hashes the build holds for the file its path names — the comparison reads
+ * both trees of the folder, or code compiled under the sibling tree's name would pass by its path (#1923). A frame
+ * of another copy's folder answers by its path, as frame identity reads it; so does a frame whose hash cannot be
+ * read, the way the pinned comparison reads one; and a frame whose file the build holds no hashes for is foreign for
+ * its own frames (#1756).
+ * @param {string} location - The caller's location, as the stack line gives it.
+ * @param {Function} callee - The function whose caller is asked about.
+ * @returns {boolean} True when the script is the file's.
+ * @private
+ */
+function ownCallerScript(location, callee) {
+	const list = frameworkHashList();
+	if (list.size === 0) return true;
+	const path = toSlashPath(location);
+	if (OWN_PACKAGE === null || !StringMethods.startsWith(path, `${OWN_PACKAGE}/`)) return true;
+	const inside = slothletCodePath(location);
+	const relative = inside === null ? null : StringMethods.slice(inside, StringMethods.indexOf(inside, "/") + 1);
+	const hashes = MapMethods.get(list, relative);
+	if (hashes === undefined || hashes === null) return false;
+	let site;
+	try {
+		site = readStack(stackSites, { limit: 1, skip: callee })?.value?.[0] ?? null;
+	} catch {
+		site = null;
+	}
+	const hash = typeof site?.getScriptHash === "function" ? site.getScriptHash() : null;
+	if (typeof hash !== "string") return true;
+	return ArrayMethods.includes(hashes, hash);
 }
 
 /**
