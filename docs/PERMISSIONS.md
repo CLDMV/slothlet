@@ -401,7 +401,7 @@ A function a module writes into the api — alone, or inside an object it assign
 ```javascript
 // rules: { caller: "m.**", target: "t.**", effect: "deny" }
 // in a file of the base load (the base module owns the whole tree, so its code may write at the root).
-// `self` does not resolve at a file's top level (see [`self` requires an executing module](#self-requires-an-executing-module)),
+// `self` does not resolve at a file's top level, on a reload either (see [`self` requires an executing module](#self-requires-an-executing-module)),
 // so the write sits in an exported function the host calls — a lifecycle routine (see [Routines](./LIFECYCLE.md#routines)) does the same:
 export function plant() {
 	self.xa = { cb: () => self.t.get() }; // allowed: nothing stops m writing at xa
@@ -1113,7 +1113,7 @@ Principals are independent: invalidating `billing(O)` never discards `roles(U)`.
 | Full `api.slothlet.reload()`     | Host registrations replay as recorded. Module registrations are reserved for their owner, dormant, until the reloaded module registers again. Unregistrations replay.                                                                                                             |
 | `control.seal()`                 | `register` / `unregister` throw `PERMISSION_SEALED`; `invalidate` keeps working.                                                                                                                                                                                                  |
 
-Principals are registered from code the host calls — an `initialize` [routine](./LIFECYCLE.md#routines) is the natural place — not from a module's top level, where `self` has no active context.
+Principals are registered from code the host calls — an `initialize` [routine](./LIFECYCLE.md#routines) is the natural place — not from a module's top level, where `self` has no active context, on a reload either.
 
 ### Trust boundary
 

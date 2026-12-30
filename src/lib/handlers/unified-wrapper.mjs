@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T14:52:46-08:00 (1798411966)
+ *	@Last modified time: 2026-12-28T11:52:37-08:00 (1798487557)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -122,6 +122,7 @@ const {
 	hostStartedByNames,
 	readNearStack,
 	runtime_codeWritersOnStack,
+	runtime_readAtLoadingTopLevel,
 	isLeafFileFunction,
 	leafOfCopy,
 	outerCallerCeiling,
@@ -1372,6 +1373,7 @@ class UnifiedWrapper extends TrapsLayer(
 			hostStartedByNames,
 			readNearStack,
 			runtime_codeWritersOnStack,
+			runtime_readAtLoadingTopLevel,
 			leafOfCopy,
 			outerCallerCeiling,
 			markFrameworkInternal,

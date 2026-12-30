@@ -4046,6 +4046,29 @@ class Slothlet {
 	}
 
 	/**
+	 * Every loader the instance holds now: the instance's own, the one the running code reads, the one a full reload
+	 * under way builds with, and those of the trees built for runs (see {@link Slothlet#buildCopy}). A file a run's
+	 * reload loads is loaded by its tree's loader, which code that reads the instance's fields from outside that run
+	 * (the file's own top level, in its load's store) is not answered with.
+	 * @returns {Array<object>} The loaders, each once.
+	 * @internal
+	 *
+	 * @example
+	 * slothlet._loaders().some((loader) => loader.isLoading());
+	 */
+	_loaders() {
+		const loaders = new Set();
+		const add = (loader) => {
+			if (loader) SetMethods.add(loaders, loader);
+		};
+		add((this.#fields ?? this).processors?.loader);
+		add(this.processors?.loader);
+		add(this.#reloadWindow?.next?.processors?.loader);
+		for (const entry of mapEntries(this.#treeSets)) add(entry[1].values?.processors?.loader);
+		return setToArray(loaders);
+	}
+
+	/**
 	 * Whether the tree of the epoch a node carries was let go of torn: the copy that held it was released with its run
 	 * or token, so nothing reads through the tree but what the host kept, and a node of it stands for the instance's
 	 * object at its path (#1141). A tree a copy replaced by a newer one of its own — a restart, a reload, a copy of a

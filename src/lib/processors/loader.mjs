@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-28T11:52:37-08:00 (1798487557)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,6 +25,7 @@
  * @internal
  */
 import { segmentsOf } from "#helpers/segments";
+import { loadsInFlight } from "#helpers/loads-in-flight";
 import { ownThen } from "#helpers/promise-context";
 import { ComponentBase } from "#factories/component-base";
 import { DEFAULT_API_DEPTH } from "#helpers/defaults";
@@ -610,15 +611,19 @@ export class Loader extends ComponentBase {
 			moduleID: moduleID ?? null,
 			paths: paths ? Objects.freeze(copyList(paths)) : null,
 			stamp: cacheBust ? String(cacheBust) : null,
-			url: null
+			url: null,
+			evaluating: false
 		};
 		SetMethods.add(this.#loadingFiles, entry);
 		// Every file's load is noted, an add()'s and an eager reload's too, not only a lazy node's: a teardown waits for it (#2351).
 		const loadEnded = this.slothlet._loadStarted();
+		// A file is being imported now: the top-level-self check counts it (see loads-in-flight).
+		loadsInFlight.count++;
 		try {
 			return await this.#loadModuleTracked(filePath, instanceID, moduleID, cacheBust, entry);
 		} finally {
 			loadEnded();
+			loadsInFlight.count--;
 			SetMethods.delete(this.#loadingFiles, entry);
 		}
 	}
@@ -661,6 +666,21 @@ export class Loader extends ComponentBase {
 	 */
 	isLoading() {
 		return SetMethods.size(this.#loadingFiles) > 0;
+	}
+
+	/**
+	 * Whether this loader is importing a file under a URL that carries an instance tag now.
+	 * @param {string} tag - The tag.
+	 * @returns {boolean} True when it is.
+	 * @public
+	 * @example
+	 * loader.loadsUnderTag("slothlet_1"); // false
+	 */
+	loadsUnderTag(tag) {
+		for (const entry of setValues(this.#loadingFiles)) {
+			if (entry.url !== null && RegExpMethods.exec(/[?&]slothlet_instance=([^&#]+)/, entry.url)?.[1] === tag) return true;
+		}
+		return false;
 	}
 
 	/**
@@ -717,9 +737,14 @@ export class Loader extends ComponentBase {
 		// A copy's file imported under the stamp of a reload the copied tree came after takes that stamp in its URL (see #loadModuleFile):
 		// the load records the stamp its import carries.
 		const copiedStamp = copyFrom?.reloadStampOf?.(filePath, moduleID ?? null) ?? null;
-		return contextManager.runModuleLoad(createModuleLoad(this.slothlet, filePath, moduleID, cacheBust ?? copiedStamp), () =>
-			this.#loadModuleFile(filePath, instanceID, moduleID, cacheBust, copyFrom, load)
-		);
+		const loading = createModuleLoad(this.slothlet, filePath, moduleID, cacheBust ?? copiedStamp);
+		try {
+			return await contextManager.runModuleLoad(loading, () =>
+				this.#loadModuleFile(filePath, instanceID, moduleID, cacheBust, copyFrom, load)
+			);
+		} finally {
+			loading.evaluating = false;
+		}
 	}
 
 	/**
@@ -738,7 +763,7 @@ export class Loader extends ComponentBase {
 			// Browser mode: filesystem paths and pathToFileURL are not available.
 			// Delegate to the callback the user supplied via config.loader.resolve.
 			if (this.slothlet.envTarget === "browser") {
-				return this.#loadModuleBrowser(filePath, instanceID, moduleID, cacheBust);
+				return this.#loadModuleBrowser(filePath, instanceID, moduleID, cacheBust, load);
 			}
 
 			// CJS files must bypass the shared require() cache; query-param cache-busting
@@ -754,7 +779,12 @@ export class Loader extends ComponentBase {
 					MapMethods.set(this.#commonJSLoaded, `${filePath}\u0000${moduleID ?? ""}`, copied);
 					return copied;
 				}
-				return this.#loadCJSIsolated(filePath, instanceID, moduleID);
+				if (load) load.evaluating = true;
+				try {
+					return this.#loadCJSIsolated(filePath, instanceID, moduleID);
+				} finally {
+					if (load) load.evaluating = false;
+				}
 			}
 
 			// Relative helpers a leaf imports must follow the leaf's per-instance query (#518): the
@@ -1708,7 +1738,7 @@ export class Loader extends ComponentBase {
 	 * // config.loader.resolve = ({ path }) => `https://cdn.example.com/api/${path}`;
 	 * await this.#loadModuleBrowser("auth.mjs");
 	 */
-	async #loadModuleBrowser(filePath, instanceID, moduleID, cacheBust = null) {
+	async #loadModuleBrowser(filePath, instanceID, moduleID, cacheBust = null, load = null) {
 		// The manifest says which files each api file imports (see `generateManifest`), and a browser has no resolve
 		// hook to record the imports itself: feed the instance's import graph the file's edges, before any of its code
 		// runs — a copy its imports evaluate runs with them recorded (#1233).
@@ -1725,6 +1755,7 @@ export class Loader extends ComponentBase {
 		this.#rememberImportedURL(filePath, String(imported));
 		// The helper files a leaf imports carry no tag in a browser: the folder the leaf came from tells them a module's.
 		noteModuleRoot(String(specifier), filePath);
+		if (load) load.url = String(imported);
 		const module = await import(imported);
 		// The browser counterpart of the Node site's record check (#571 review, #1301): the resolution
 		// of a module whose own `then` is callable goes through that `then`, and what it hands back is
