@@ -157,6 +157,7 @@ let trustedRootOwn,
 	PROTOTYPE_HANDLE_READER,
 	SELF_MEMBER_VIEWS,
 	NODE_MEMBER,
+	dataNodeHandout,
 	nodeWrapperOf,
 	sameLookup,
 	resolveEnforcedCaller,
@@ -1139,7 +1140,7 @@ function holdsDataKind(value) {
  * [...api.single.dmap]; // [["one", { n: 1 }]]
  * api.single.dmap.get("one"); // { n: 1 }, run on the map: `single.dmap.get` is no api path
  */
-function frontedDataMember(wrapper, prop) {
+function frontedDataMember(wrapper, prop, access = null) {
 	if (prop === "then" || prop === "constructor") return NODE_MEMBER;
 	const impl = wrapper.____slothletInternal.impl;
 	if (!holdsDataKind(impl)) return NODE_MEMBER;
@@ -1148,6 +1149,11 @@ function frontedDataMember(wrapper, prop) {
 	if (holder === null || holder === impl || holder === Objects.prototype || !isEngineMember(impl, prop)) return NODE_MEMBER;
 	const member = engineMemberValue(impl, prop);
 	if (typeof member !== "function") return member;
+	// The reader held to a write decision at the node's path gets the view's member, which `self` gives the same node
+	// (selfDataMember): it runs the object's own member through the view's gates, so what it changes is decided when it
+	// is made. A reader that may write the path, and the host, get it as on next, on the object itself (#2367).
+	const handed = dataNodeHandout(wrapper, null, access);
+	if (handed !== impl) return Reflect.get(handed, prop, handed);
 	let byObject = WeakMapMethods.get(SELF_DATA_METHODS, impl);
 	if (!byObject) {
 		byObject = new Map();
@@ -4840,6 +4846,7 @@ export function ValuesLayer(Base) {
 					capturedViewChildren = methods.captured.viewChildren;
 					hasOwn = methods.has.own;
 					NODE_MEMBER = methods.views.NODE_MEMBER;
+					dataNodeHandout = methods.views.dataNodeHandout;
 					PROTOTYPE_HANDLE_READER = methods.views.PROTOTYPE_HANDLE_READER;
 					functionOf = methods.function.of;
 					SELF_MEMBER_VIEWS = methods.views.SELF_MEMBER_VIEWS;

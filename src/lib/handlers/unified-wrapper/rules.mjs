@@ -938,6 +938,39 @@ function assertOwnedWriteAt(wrapper, parts, by = null, on = null, takesOverNode 
 }
 
 /**
+ * The plain write's own decision at `parts`, for a view a refused hand-out is made for ({@link RUNNING_READER} in
+ * views, #2367): the module executing, its ceilings and the calls it acts for, the host with none running — the same
+ * answer a plain write of the path gets, wherever the view reached the writer from.
+ * @param {object} slothlet - The instance.
+ * @param {string[]} parts - Segments of the api path the write is made at.
+ * @returns {void}
+ * @throws {SlothletError} `LOOSE_SET_NOT_OWNED`, `LOOSE_SET_UNATTRIBUTED`, or `PERMISSION_DENIED`, as
+ *   {@link assertOwnedWriteAt}.
+ * @private
+ */
+function assertOwnedWriteRunning(slothlet, parts) {
+	// The view's write decision answers for the module executing now. A module's code the host called, whose read
+	// carried the view across a tick, names no caller to the call context — the frames say whose code the write is
+	// (#2367), the same answer the hand-out decision took for the reader.
+	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	const caller = identity?.currentWrapper ?? (identity?.unresolved ? null : runningModuleReader(slothlet));
+	if (!caller) {
+		assertOwnedWriteAt(rootGate(slothlet), parts, null);
+		return;
+	}
+	// The executing module's own answer first, on its own standing: its denial is the plain write's, and no ceiling's
+	// covering grant defers it (#2379) into an answer the plain write would not have given.
+	assertOwnedWriteAt(rootGate(slothlet), parts, { identity: { currentWrapper: caller } });
+	// Code that owns the path may still run for a call that may not (#597): every module the code acts for has to be
+	// allowed the write too. A ceiling's refusal stands; its own covering grant defers its own write, not this one.
+	if (identity?.currentWrapper === caller) {
+		for (let ofIndex = 0, ofList = identityCeilings(identity); ofIndex < ofList.length; ofIndex++) {
+			slothlet.handlers.apiManager.assertOwnedWrite(parts, ofList[ofIndex]);
+		}
+	}
+}
+
+/**
  * The access a node a module kept is making into the node it stands for, while it makes it: that node, and the
  * module the kept node reads for. Read once, by the check of that node it is making (see
  * {@link resolveEnforcedCaller}).
@@ -1908,6 +1941,27 @@ function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = r
 	// every other module importing the helper.
 	if (held && definer.callers?.length) held.ceiling = Reflect.apply(combineCeilings, undefined, definer.callers);
 	return leaf;
+}
+
+/**
+ * The module whose code reads right now, from the frames alone: the leaf whose file defines the code on the stack
+ * ({@link frameDefiner}), for a read a module makes through the api it holds rather than through a view — the call
+ * context names no caller there (the host started it), and the hand-out decision still asks for the reader's own
+ * write standing at the path (#2367). The host's own code and code no leaf of this instance defines read for no
+ * module: null, and the value crosses as itself. Ambiguous code (a helper several modules import, shared or foreign
+ * code) reads for no module either, as the write walk answers for it (see {@link hostRunDefiner}).
+ * @param {object} slothlet - The instance.
+ * @returns {object|null} The module's wrapper, or null when no module's code is running.
+ * @private
+ */
+function runningModuleReader(slothlet) {
+	const contextManager = slothlet?.contextManager;
+	if (!contextManager?.runInContext || !slothlet.handlers?.permissionManager?.isEnabled?.()) return null;
+	const stack = readNearStack();
+	const definer = frameDefiner(slothlet.instanceID, stack);
+	if (!definer || definer.shared || definer.foreign || definer.several) return null;
+	const leaf = definer.wrapper;
+	return leaf && leaf.____slothlet === slothlet ? leaf : null;
 }
 
 /**
@@ -3615,10 +3669,12 @@ export function RulesLayer(Base) {
 					placingTrap,
 					assertOwnedWrite,
 					assertOwnedWriteAt,
+					assertOwnedWriteRunning,
 					enforceCallAtPath,
 					enforceUnloadedCall,
 					rulesShared,
 					takeCapturedAccess,
+					runningModuleReader,
 					withKeptAccessorRead,
 					beginAccess,
 					endAccess,
