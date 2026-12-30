@@ -118,7 +118,6 @@ import {
 	RECORD_OPERATION,
 	SILENT_BUILD,
 	IN_BUILD,
-	HOST_IN_RELOAD,
 	TREE_WRITE,
 	untrackRunStores,
 	whenIdle,
@@ -4147,17 +4146,6 @@ class Slothlet {
 	[IN_BUILD]() {
 		const mark = currentBuildMark(this);
 		return mark !== undefined && mark !== null && typeof mark === "object" && mark.copyOf === this;
-	}
-
-	/**
-	 * [HOST_IN_RELOAD] - Whether a full reload is building its new copy and the calling code is not one of its builds.
-	 * @returns {boolean} True for such code.
-	 * @internal
-	 */
-	[HOST_IN_RELOAD]() {
-		return (
-			this.#reloadWindow !== null && !this.#reloadWindow.closed && markOf(this, BUILD_MARK) !== this.#reloadWindow.mark && !this[IN_BUILD]()
-		);
 	}
 
 	/**

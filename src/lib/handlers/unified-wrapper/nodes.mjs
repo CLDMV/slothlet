@@ -16,7 +16,7 @@
 /**
  * @fileoverview Nodes layer of the wrapper: node identity, versions and reports, module objects and what a module made, instance-class nodes and prototype handles.
  *
- * Upward services (from layers above this one, reached through the method table): FRAMEWORK_WRITES (rules),
+ * Upward services (from layers above this one, reached through the method table): frameworkWriteOpen (rules),
  *  HOST_READER (views), PROTOTYPE_HANDLE_READER (views), PROTOTYPE_PATHS (views), SELF_MEMBER_VIEWS (views),
  *  SELF_VIEW_NODES (views), SELF_VIEW_READERS (views), STAND_INS (views), capturedViewChildren (views),
  *  capturedViewTargets (views), defineAdoptedAccessor (materialize), emitterOwnPrototype (views),
@@ -83,7 +83,7 @@ const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/nodes")
 let trustedRootOwn,
 	dropLeafFileRefs,
 	hasOwn,
-	FRAMEWORK_WRITES,
+	frameworkWriteOpen,
 	frameworkWrite,
 	SELF_VIEW_NODES,
 	SELF_VIEW_READERS,
@@ -1596,13 +1596,7 @@ function followModuleObject(wrapper, target, prop, integrity = true) {
 	if (internal.moduleObject === null || internal.moduleObject === undefined) return;
 	// A node of a run's tree holds what the run reads: the tree as of the run's start and what the run wrote since.
 	if (inRunTree(wrapper)) return;
-	if (
-		internal.followingModule ||
-		internal.integritySyncing ||
-		wrapper.____slothlet.____buildDepth > 0 ||
-		MapMethods.has(FRAMEWORK_WRITES, wrapper)
-	)
-		return;
+	if (internal.followingModule || internal.integritySyncing || frameworkWriteOpen(wrapper)) return;
 	if (!Reflect.isExtensible(target)) return;
 	const object = moduleObjectOf(wrapper);
 	if (object === null) return;
@@ -2714,7 +2708,7 @@ export function NodesLayer(Base) {
 					isRestartStale = methods.is.restartStale;
 					isSharedValue = methods.is.sharedValue;
 					ownsPrototype = methods.values.ownsPrototype;
-					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
+					frameworkWriteOpen = methods.rules.frameworkWriteOpen;
 					enforceNodeReportRead = methods.rules.enforceNodeReportRead;
 					frameworkWrite = methods.framework.write;
 					implDefault = methods.impl.default;
@@ -2931,13 +2925,7 @@ export function NodesLayer(Base) {
 				const wrapper = this;
 				const internal = wrapper.____slothletInternal;
 				if (internal.moduleObject === null || internal.moduleObject === undefined || inRunTree(wrapper)) return;
-				if (
-					internal.followingModule ||
-					internal.integritySyncing ||
-					wrapper.____slothlet.____buildDepth > 0 ||
-					MapMethods.has(FRAMEWORK_WRITES, wrapper)
-				)
-					return;
+				if (internal.followingModule || internal.integritySyncing || frameworkWriteOpen(wrapper)) return;
 				if (!Reflect.isExtensible(target)) return;
 				const object = moduleObjectOf(wrapper);
 				if (object === null || Reflect.isExtensible(object)) return;

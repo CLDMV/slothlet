@@ -157,6 +157,7 @@ let trustedRootOwn,
 	INSPECT_CUSTOM,
 	PROTOTYPE_HANDLE_READER,
 	SELF_MEMBER_VIEWS,
+	frameworkWriteOpen,
 	NODE_MEMBER,
 	dataNodeHandout,
 	nodeWrapperOf,
@@ -4855,6 +4856,7 @@ export function ValuesLayer(Base) {
 					resolveEnforcedCaller = methods.rules.resolveEnforcedCaller;
 					enforceCodeMember = methods.rules.enforceCodeMember;
 					enforceRead = methods.rules.enforceRead;
+					frameworkWriteOpen = methods.rules.frameworkWriteOpen;
 					hostRunDefiner = methods.rules.hostRunDefiner;
 					hasOwnMember = methods.has.ownMember;
 					memberHoldsCode = methods.rules.memberHoldsCode;
@@ -4992,7 +4994,7 @@ export function ValuesLayer(Base) {
 			___markAssignedData(value) {
 				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
 				const wrapper = this;
-				if (value === null || typeof value !== "object" || wrapper.____slothlet?.____buildDepth > 0) return;
+				if (value === null || typeof value !== "object" || frameworkWriteOpen(wrapper)) return;
 				if (util.types.isProxy(value) || resolveWrapper(value) !== null || isTerminalData(value)) return;
 				WeakSetMethods.add(ASSIGNED_DATA, value);
 			}
