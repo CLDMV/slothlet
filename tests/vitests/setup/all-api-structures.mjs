@@ -216,15 +216,16 @@ export function describeApiStructures(part) {
 					stderr += data.toString();
 				});
 
-				// Timeout after 20 seconds per test
+				// One of these files took 564s on a hosted runner, so the budget per child is sized from
+				// that measurement (10 minutes), not from the local box
 				const timeout = setTimeout(() => {
 					childProcess.kill();
 					resolve({
 						success: false,
 						output: stdout,
-						error: "Process timeout after 20 seconds"
+						error: "Process timeout after 600 seconds"
 					});
-				}, 20000);
+				}, 600000);
 
 				childProcess.on("close", (code) => {
 					clearTimeout(timeout);
