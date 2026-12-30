@@ -3103,6 +3103,84 @@ function answersWithModuleCode(value) {
  * @private
  */
 function isReadRedacted(wrapper, prop, kept = null, access = null, listing = false) {
+	// While a description is being answered (see readRedactedWalkBegin), each (member, listing, kept reader) question
+	// of a node answers once. A node's gate decision asks the member's description through the node it fronts, and
+	// the fronted node's own trap asks it back while answering, so every ask re-walks the whole chain below the node
+	// asked: a member a chain of nodes fronts would be decided anew at every level, exponentially in the chain's
+	// depth (#1728 — an 80-deep chain under permissions on never finishes the answer). Within one description nothing
+	// runs that could change the answer between two asks of the same question: a description runs no accessor, gate
+	// reads resolve callers and read stacks, a lazy folder's materialize fires fire-and-forget, and the caller the
+	// gates resolve is the operation's own all through it (the frames the walk adds are slothlet's own, skipped by
+	// the caller walk). The access a read is part of is not part of the answer: it names the operation, which the
+	// description already fixes, and it is taken fresh per ask, so keying on it would miss.
+	if (redactionWalk === null) return isReadRedactedWalk(wrapper, prop, kept, access, listing);
+	let byListing = WeakMapMethods.get(redactionWalk, wrapper);
+	if (byListing === undefined) {
+		byListing = new Map();
+		WeakMapMethods.set(redactionWalk, wrapper, byListing);
+	}
+	let byKept = MapMethods.get(byListing, prop);
+	if (byKept === undefined) {
+		byKept = new Map();
+		MapMethods.set(byListing, prop, byKept);
+	}
+	let known = MapMethods.get(byKept, listing);
+	if (known === undefined) {
+		known = new Map();
+		MapMethods.set(byKept, listing, known);
+	}
+	const answered = MapMethods.get(known, kept);
+	if (answered !== undefined) return answered;
+	const verdict = isReadRedactedWalk(wrapper, prop, kept, access, listing);
+	MapMethods.set(known, kept, verdict);
+	return verdict;
+}
+
+/**
+ * How many descriptor traps of the description in flight ({@link isReadRedacted}) are running.
+ * @type {number}
+ * @private
+ */
+let redactionDepth = 0;
+
+/**
+ * The answers of the description in flight, keyed by wrapper (see {@link isReadRedacted}).
+ * @type {WeakMap<object, Map<string|symbol, Map<boolean, Map<object|null, boolean>>>>|null}
+ * @private
+ */
+let redactionWalk = null;
+
+/**
+ * Open the answer cache of a description being answered: the descriptor traps the description runs decide each of
+ * its questions once (see {@link isReadRedacted} for why). Nested traps extend the description; the cache lives
+ * until the outermost one closes (see {@link readRedactedWalkEnd}).
+ * @returns {void}
+ * @internal
+ */
+function readRedactedWalkBegin() {
+	if (redactionDepth++ === 0) redactionWalk = new WeakMap();
+}
+
+/**
+ * Close the answer cache of a description being answered (see {@link readRedactedWalkBegin}).
+ * @returns {void}
+ * @internal
+ */
+function readRedactedWalkEnd() {
+	if (--redactionDepth === 0) redactionWalk = null;
+}
+
+/**
+ * Decide a member's redaction, uncached (see {@link isReadRedacted} for the description-scoped answers).
+ * @param {object} wrapper - The UnifiedWrapper asked.
+ * @param {string|symbol} prop - The member asked of.
+ * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making.
+ * @param {object|null} access - The access the read is part of.
+ * @param {boolean} listing - Whether the key is being listed (`ownKeys`).
+ * @returns {boolean} True when the key must be withheld.
+ * @private
+ */
+function isReadRedactedWalk(wrapper, prop, kept, access, listing) {
 	const pm = wrapper.____slothlet.handlers?.permissionManager;
 	if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return false;
 	// A function's own `name` and `length` are never withheld (see isBuiltinFunctionMember).
@@ -4685,6 +4763,8 @@ export function ValuesLayer(Base) {
 					stepResult: isStepResult,
 					arrayMember: isArrayMember,
 					readRedacted: isReadRedacted,
+					readRedactedWalkBegin,
+					readRedactedWalkEnd,
 					heldPrimitive: isHeldPrimitive,
 					rootFunctionAnswer: isRootFunctionAnswer,
 					hostRead: isHostRead,

@@ -749,7 +749,6 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		}
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 		const writer = identity && !identity.unresolved ? (identity.currentWrapper ?? null) : null;
-		if (writer === null) return FunctionMethods.apply(trap, undefined, args);
 		const stored = valueOf(args);
 		// A definition that names no value and no accessor (`{ enumerable: false }`) holds no member to own. An
 		// accessor defined on the node stores no value, but it is a member the writer creates, so it is the
@@ -757,6 +756,29 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		if (stored === NO_STORED_VALUE && !("get" in args[2] || "set" in args[2])) return FunctionMethods.apply(trap, undefined, args);
 		// The node loads first, as the trap would load it, so what it already holds is known and adopted as its own.
 		if (internal.mode === "lazy" && !internal.state.materialized && !internal.state.inFlight) wrapper.___materialize();
+		if (writer === null) {
+			// A host write below the top is a placement only where the host's own delete holds the member absent
+			// (#1710): the write-back stands above the tombstone, so removing what was added over it unwinds to
+			// the write-back, not to the delete. A plain host creation at a nested path records nothing, as the
+			// loaded tree reads: the base module owns what it loaded by ancestry, and a created entry here would
+			// answer the nearest-registered-ancestor walk for the paths beneath, refusing the module mounted over
+			// that subtree the writes that are its own — the module a merge-replace brought writing the carried
+			// member it carries (#1732). The top level keeps its own rule: an assignment on self places itself
+			// (see ApiManager#hostWriteOwnerOf's callers at the root).
+			const ownership = slothlet.handlers.ownership;
+			if (!ownership?.isHostAbsent?.(ArrayMethods.join(parts, "."))) return FunctionMethods.apply(trap, undefined, args);
+			const placed = apiManager.hostWriteOwnerOf(parts);
+			if (placed === null) return FunctionMethods.apply(trap, undefined, args);
+			ownership?.beginRealPlacement?.();
+			let written;
+			try {
+				written = FunctionMethods.apply(trap, undefined, args);
+				if (written) apiManager.recordCreated(parts, placed.owner, stored);
+			} finally {
+				ownership?.endRealPlacement?.();
+			}
+			return written;
+		}
 		const placed = apiManager.writeOwnerOf(parts, writer);
 		if (placed === null) return FunctionMethods.apply(trap, undefined, args);
 		if (forRun && placed.created) runShared.RUN_WRITE.created = placed.owner;

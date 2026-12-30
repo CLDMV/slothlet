@@ -105,7 +105,7 @@ import {
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { GENERATION_EPOCH, GENERATION_REPLACED, IN_BUILD } from "#helpers/flow-stores";
-import { CREATED_SOURCE } from "./ownership.mjs";
+import { CREATED_SOURCE, beneathMarkOf } from "./ownership.mjs";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -1165,56 +1165,64 @@ export class ApiManager extends ComponentBase {
 			return runSink({ op: "set", parts, value: stored, created: placed?.created ? placed.owner : null });
 		}
 		// Walk to the parent container, creating namespace wrappers as needed.
-		const root = this.slothlet.boundApi;
-		const parent = this.ensureParentPath(root, parts, {
-			moduleID: callerModuleID,
-			sourceFolder: callerSourceFolder
-		});
-		// The parent answers the write as an object does: a closed parent or a read-only member refuses it with false, which
-		// the set trap hands back, rather than a TypeError from this (strict) code whatever the caller's mode (#960).
-		// What the path holds before a node is put back, to tell a change from a write of the node over itself, and whether
-		// it holds anything: a node put back where a delete left nothing creates the member again, as on a plain object.
-		// Only a member the parent holds itself stands there: at a name a plain object inherits (`toString`), a put-back
-		// after a delete creates the member again, as on a plain object. At the top of the api this is what the root's
-		// placement reads; below it, what the node itself holds, read past its proxy.
-		let priorStood = false;
-		if (isOwnNode) {
-			const held = parts.length === 1 ? null : this.#rawMember(parent, finalKey);
-			priorStood = held === null ? Objects.hasOwn(this.slothlet.api, finalKey) : held.found || held.accessor;
-		}
-		const priorHeld = priorStood ? resolveWrapper(Reflect.get(parent, finalKey)) : null;
-		// A write at the top of the api reaches the root's placement (see ApiManager#placeRootMember), which leaves the owner
-		// of what it creates to this write: the writing module, recorded below, or no one for host code.
-		const previous = this.#ownedWrite;
-		// A node put back at its own path at the top of the api is announced by the placement, once, as any write there is.
-		this.#ownedWrite = parts.length === 1 ? { key: finalKey, writer: callerWrapper } : null;
-		let written;
+		// A write that sticks here is a real placement (#1710): it stacks above a host-absent entry standing
+		// over the path, whoever writes it — the api holds what the write placed.
+		const rootOwnership = this.slothlet.handlers.ownership;
+		rootOwnership?.beginRealPlacement?.();
 		try {
-			written = Reflect.set(parent, finalKey, stored);
-		} finally {
-			this.#ownedWrite = previous;
-		}
-		// A node put back where another value stood changes what the path holds, as a new value stored there does; put back
-		// where a delete left nothing, it creates the member again, as on a plain object.
-		if (written && isOwnNode && (!priorStood || priorHeld !== own) && this.slothlet.handlers?.lifecycle) {
-			const metadata = this.slothlet.handlers.metadata.getSystemMetadata(own);
-			this.slothlet.handlers.lifecycle.emitInternal(priorStood ? "impl:changed" : "impl:created", {
-				apiPath: own.____slothletInternal.apiPath,
-				wrapper: Objects.freeze({ ____impl: own.____slothletInternal.impl }),
-				____wrapperRef: own,
-				source: "hot-reload",
-				// At the top of the api the root's placement announces the put-back (see placeRootMember): the public
-				// re-emit of this change or creation is left to it.
-				announced: parts.length === 1,
-				moduleID: callerModuleID || metadata?.baseModuleID || null,
-				filePath: metadata?.filePath,
-				exportPath: own.____slothletInternal.exportPath ?? null,
-				memberExportPaths: own.____slothletInternal.memberExportPaths ?? null,
-				sourceFolder: metadata?.sourceFolder
+			const root = this.slothlet.boundApi;
+			const parent = this.ensureParentPath(root, parts, {
+				moduleID: callerModuleID,
+				sourceFolder: callerSourceFolder
 			});
+			// The parent answers the write as an object does: a closed parent or a read-only member refuses it with false, which
+			// the set trap hands back, rather than a TypeError from this (strict) code whatever the caller's mode (#960).
+			// What the path holds before a node is put back, to tell a change from a write of the node over itself, and whether
+			// it holds anything: a node put back where a delete left nothing creates the member again, as on a plain object.
+			// Only a member the parent holds itself stands there: at a name a plain object inherits (`toString`), a put-back
+			// after a delete creates the member again, as on a plain object. At the top of the api this is what the root's
+			// placement reads; below it, what the node itself holds, read past its proxy.
+			let priorStood = false;
+			if (isOwnNode) {
+				const held = parts.length === 1 ? null : this.#rawMember(parent, finalKey);
+				priorStood = held === null ? Objects.hasOwn(this.slothlet.api, finalKey) : held.found || held.accessor;
+			}
+			const priorHeld = priorStood ? resolveWrapper(Reflect.get(parent, finalKey)) : null;
+			// A write at the top of the api reaches the root's placement (see ApiManager#placeRootMember), which leaves the owner
+			// of what it creates to this write: the writing module, recorded below, or no one for host code.
+			const previous = this.#ownedWrite;
+			// A node put back at its own path at the top of the api is announced by the placement, once, as any write there is.
+			this.#ownedWrite = parts.length === 1 ? { key: finalKey, writer: callerWrapper } : null;
+			let written;
+			try {
+				written = Reflect.set(parent, finalKey, stored);
+			} finally {
+				this.#ownedWrite = previous;
+			}
+			// A node put back where another value stood changes what the path holds, as a new value stored there does; put back
+			// where a delete left nothing, it creates the member again, as on a plain object.
+			if (written && isOwnNode && (!priorStood || priorHeld !== own) && this.slothlet.handlers?.lifecycle) {
+				const metadata = this.slothlet.handlers.metadata.getSystemMetadata(own);
+				this.slothlet.handlers.lifecycle.emitInternal(priorStood ? "impl:changed" : "impl:created", {
+					apiPath: own.____slothletInternal.apiPath,
+					wrapper: Objects.freeze({ ____impl: own.____slothletInternal.impl }),
+					____wrapperRef: own,
+					source: "hot-reload",
+					// At the top of the api the root's placement announces the put-back (see placeRootMember): the public
+					// re-emit of this change or creation is left to it.
+					announced: parts.length === 1,
+					moduleID: callerModuleID || metadata?.baseModuleID || null,
+					filePath: metadata?.filePath,
+					exportPath: own.____slothletInternal.exportPath ?? null,
+					memberExportPaths: own.____slothletInternal.memberExportPaths ?? null,
+					sourceFolder: metadata?.sourceFolder
+				});
+			}
+			if (written && placed?.created) this.recordCreated(parts, placed.owner, value);
+			return written;
+		} finally {
+			rootOwnership?.endRealPlacement?.();
 		}
-		if (written && placed?.created) this.recordCreated(parts, placed.owner, value);
-		return written;
 	}
 
 	/**
@@ -1260,7 +1268,15 @@ export class ApiManager extends ComponentBase {
 	 */
 	placeRootMember(prop, change) {
 		// The root is built on the instance's first load, and its traps are the callers: it is always there.
-		return this.slothlet.____rootPlacement(prop, change);
+		// A change that sticks here is a real placement (#1710): a host or module write the api holds, or a
+		// reload's kept write re-placed — it stacks above a host-absent entry standing over the path.
+		const ownership = this.slothlet.handlers.ownership;
+		ownership?.beginRealPlacement?.();
+		try {
+			return this.slothlet.____rootPlacement(prop, change);
+		} finally {
+			ownership?.endRealPlacement?.();
+		}
 	}
 
 	/**
@@ -2579,6 +2595,13 @@ export class ApiManager extends ComponentBase {
 		const owner = this.slothlet.baseModuleID ?? null;
 		if (!ownership || owner === null || parts.length === 0 || SetMethods.has(FRAMEWORK_ROOT_SEGMENTS, parts[0])) return null;
 		if (ownership.getCurrentOwner(ArrayMethods.join(parts, ".")) !== null || this.#memberAt(parts).exists) return null;
+		// A write inside a module's owned subtree places the member for that subtree's module: the ancestor's
+		// module keeps owning what is created beneath it, so the host records no owner of its own here — an
+		// entry at the placed member would refuse the subtree's module its own writes beneath it (#1710).
+		for (let depth = 1; depth < parts.length; depth++) {
+			const ancestor = ownership.getCurrentOwner(ArrayMethods.join(copyList(parts, 0, depth), "."));
+			if (ancestor !== null && ancestor.moduleID !== owner) return null;
+		}
 		return { owner, created: true };
 	}
 
@@ -2700,7 +2723,7 @@ export class ApiManager extends ComponentBase {
 				}
 				// What the replaced tree's record showed BELOW the creation: the carried record goes above the topmost of
 				// those the reloaded stack holds, beneath everything above them (#1736).
-				const beneath = at > 0 ? mapList(copyList(history, 0, at), (below) => `${below.moduleID}/${below.source}`) : [];
+				const beneath = at > 0 ? mapList(copyList(history, 0, at), beneathMarkOf) : [];
 				const carried = ownership.register({
 					moduleID: entry.moduleID,
 					apiPath,
@@ -3135,6 +3158,9 @@ export class ApiManager extends ComponentBase {
 				ownership.getPathHistory(at),
 				(entry) =>
 					(!entry.shadowedBy || ArrayMethods.every(entry.shadowedBy, (id) => id === inFlight?.moduleID)) &&
+					// A host-absent entry (a tombstone, #1710) is nobody's and holds nothing: it is no registration,
+					// so the walk climbs past its path to the ancestor that answers for it, as for an empty stack.
+					entry.absent !== true &&
 					(inFlight === null || String(entry.moduleID) !== inFlight.moduleID || MapMethods.has(inFlight.prior, at))
 			);
 			if (length < parts.length) {
@@ -6182,13 +6208,21 @@ export class ApiManager extends ComponentBase {
 	 * });
 	 */
 	async addApiComponent(params) {
+		// An add mounts its content as a real placement (#1710): what it registers stacks above a
+		// host-absent entry standing over the path, whoever the add puts there.
+		const addOwnership = this.slothlet.handlers.ownership;
+		addOwnership?.beginRealPlacement?.();
 		try {
-			// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
-			return await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#addApiComponentNow(params));
+			try {
+				// The framework's own operation: in a run, it reads and changes the run's tree through the api root.
+				return await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#addApiComponentNow(params));
+			} finally {
+				// The tree changed in place, or a copy still reading it got one: the host's fronts cache what they stand for
+				// by the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run).
+				this.slothlet?._bumpFrontEpoch();
+			}
 		} finally {
-			// The tree changed in place, or a copy still reading it got one: the host's fronts cache what they stand for
-			// by the tree and the structure version (see `pathPlace` in handlers/unified-wrapper/run).
-			this.slothlet?._bumpFrontEpoch();
+			addOwnership?.endRealPlacement?.();
 		}
 	}
 
@@ -8839,8 +8873,16 @@ export class ApiManager extends ComponentBase {
 					// What was recorded below the creation has nothing to stand on either.
 					if (lostHere) this.slothlet.handlers.ownership.removeSubtree(path);
 					listPush(pathsToDelete, path);
-				} else if (!spotGone && currentOwner && currentOwner.moduleID !== moduleIDKey) {
-					// Has different owner → rollback to current owner
+				} else if (
+					!spotGone &&
+					currentOwner &&
+					currentOwner.moduleID !== moduleIDKey &&
+					this.slothlet.handlers.ownership?.isHostAbsent?.(path) !== true
+				) {
+					// Has different owner → rollback to current owner — and what it records is still live: a host
+					// delete standing over the path retired it (#1710), and the path stays absent (its tree member is
+					// already gone, or goes with the deletions below) instead of restoring to the delete. The
+					// ownership stacks keep the tombstone and the retired entries for later adds.
 					listPush(pathsToRollback, {
 						apiPath: path,
 						restoredTo: currentOwner.moduleID,

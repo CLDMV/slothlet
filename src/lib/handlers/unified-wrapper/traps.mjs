@@ -147,6 +147,11 @@ const enforceModuleReadGate = (wrapper, prop, resolvedValue, kept, access, extra
 let delegationDepth = 0;
 const DELEGATION_DEPTH_LIMIT = 64;
 
+/** The description-answer cache of the values layer, opened and closed around a descriptor trap's answer. @private */
+let redactionWalkBegin;
+/** The description-answer cache of the values layer, opened and closed around a descriptor trap's answer. @private */
+let redactionWalkEnd;
+
 /**
  * Delegate a change to the node the impl fronts (see the traps' delegation, #1394), refused past
  * the depth bound: a cycle of nodes holding one another cannot be answered.
@@ -1958,6 +1963,8 @@ export function TrapsLayer(Base) {
 					isPastFixedLength = methods.is.pastFixedLength;
 					isPosition = methods.is.position;
 					isReadRedacted = methods.is.readRedacted;
+					redactionWalkBegin = methods.is.readRedactedWalkBegin;
+					redactionWalkEnd = methods.is.readRedactedWalkEnd;
 					isUnchangingDefinition = methods.is.unchangingDefinition;
 					ownsPrototype = methods.values.ownsPrototype;
 					valueHoldsName = methods.values.valueHoldsName;
@@ -4371,7 +4378,7 @@ export function TrapsLayer(Base) {
 				 * @description
 				 * Provides descriptors for target (wrapper), impl properties, filtering internals.
 				 */
-				const getOwnPropertyDescriptorTrap = (target, prop, redact = true, access = null) => {
+				const getOwnPropertyDescriptorTrapAnswer = (target, prop, redact = true, access = null) => {
 					// The engine's check of a definition a view just made reads the node's fixed members ungated (#625).
 					const engineCheck = takeInvariantRead(wrapper, prop);
 					// A node a module kept, describing a member through this one, says who it reads for: taken first, before
@@ -4834,6 +4841,17 @@ export function TrapsLayer(Base) {
 					}
 
 					return undefined;
+				};
+				const getOwnPropertyDescriptorTrap = (target, prop, redact = true, access = null) => {
+					// One answer per description: while this answer's descriptor traps run, each (member, listing, kept
+					// reader) question answers once (see isReadRedacted) — the asks a fronted node's trap makes back
+					// would otherwise re-walk the whole chain below it, exponentially in the fronting depth (#1728).
+					redactionWalkBegin();
+					try {
+						return getOwnPropertyDescriptorTrapAnswer(target, prop, redact, access);
+					} finally {
+						redactionWalkEnd();
+					}
 				};
 
 				/**
@@ -5975,6 +5993,33 @@ export function TrapsLayer(Base) {
 							delete wrapper[prop];
 						}
 						dropAdoptedRecord(wrapper, prop);
+					}
+
+					// The host's delete leaves the member absent on the ownership stack (#1710): an absent entry (a
+					// tombstone) stacks over what the delete retired, so a removal unwinding to it leaves the path
+					// absent instead of restoring the retired entries, and a re-add or a host write-back stacks above
+					// it. A delete a permission refused was thrown out above; the framework's own removals (a mount
+					// taken off the node, the build's) and a run's tree leave the stack alone. A removal the
+					// framework makes through the root proxy holds the proxy, not this node (see noteRootWrite), so
+					// the root proxy's own record is checked with the node's. A member the node holds only on its
+					// backing (a primitive export) is the member all the same: what was deleted from the backing is
+					// recorded like what was deleted from the shell.
+					const backingHeld =
+						!isInternal &&
+						deleteFrom !== null &&
+						deleteFrom !== undefined &&
+						(typeof deleteFrom === "object" || typeof deleteFrom === "function") &&
+						prop in deleteFrom;
+					if (
+						(isOwnMember || backingHeld) &&
+						typeof prop === "string" &&
+						wrapper.____slothlet.____buildDepth === 0 &&
+						!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
+						!MapMethods.has(FRAMEWORK_WRITES, wrapper.____slothlet.boundApi) &&
+						!inRunTree(wrapper)
+					) {
+						const nodePath = String(wrapper.____slothletInternal.apiPath ?? "");
+						wrapper.____slothlet.handlers?.ownership?.recordHostDelete?.(nodePath === "" ? String(prop) : `${nodePath}.${String(prop)}`);
 					}
 
 					// A function impl's own fixed property (a function's `prototype`, a class's `prototype`) cannot

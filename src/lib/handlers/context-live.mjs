@@ -2671,6 +2671,15 @@ export class LiveContextManager {
 					recordRegisteredOwner(listener, loading.record()?.wrapper ?? null);
 					return pinLoad(listener, loading);
 				});
+			// The active flow is a lazy node's load running apart from every flow (#776): the code registering is the
+			// load's own — its machinery, or the file's top level it evaluates (#726) — and is never the family store's
+			// suspended call, which asked for the load and waits elsewhere. That call's identity is not lent to what the
+			// load registers: pinning the load's machinery to it would put a call entry on the family store that outlives
+			// the load, and once a reload has swapped the instance, that stale entry mixes its family with the new one and
+			// a permitted read is refused as unresolvable. The callbacks run in the load's flow instead, as the load's own
+			// code does (see #loadApartEntry), and put no call of their own anywhere.
+			if (active && WeakMapMethods.has(this.#loadAparts, active))
+				return mapList(listeners, (listener) => (typeof listener === "function" ? carryFlow(listener, active) : listener));
 			// Registered by the host with nothing in flight: no identity to pin. Unattributable module code: not handed the
 			// host's standing either. Either way the callback still runs in the flow it was registered in, so it never
 			// sees the context of a run() / scope() flow open when it fires.

@@ -146,6 +146,7 @@ let trustedRootOwn,
 	registerProxy,
 	captureFile,
 	runTreeHides,
+	inRunTree,
 	heldMemberDescriptor,
 	memberUnchanged,
 	circular,
@@ -1499,6 +1500,7 @@ export function MaterializeLayer(Base) {
 					circular = methods.values.circular;
 					captureFile = methods.run.captureFile;
 					runTreeHides = methods.run.treeHides;
+					inRunTree = methods.run.inRunTree;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
 					memberUnchanged = methods.traps.memberUnchanged;
 					noteRuntimeChange = methods.traps.noteRuntimeChange;
@@ -3635,21 +3637,36 @@ export function MaterializeLayer(Base) {
 						Reflect.defineProperty(this, key, member);
 						continue;
 					}
+					let takenOff = false;
 					if (current !== undefined) {
 						const child = "value" in current ? resolveWrapper(current.value) : null;
 						if (child !== null && child.____slothlet === this.____slothlet) child.___invalidate();
 						delete this[key];
+						takenOff = true;
 					}
 					if (
 						impl !== null &&
 						(typeof impl === "object" || typeof impl === "function") &&
 						!util.types.isProxy(impl) &&
 						Objects.hasOwn(impl, key)
-					)
+					) {
 						Reflect.deleteProperty(impl, key);
+						takenOff = true;
+					}
 					// A function node's shell holds a stand-in `name` and `length` of its own, which a deletion takes off too.
 					const shell = WeakMapMethods.get(NODE_TARGETS, this);
 					if (typeof shell === "function") Reflect.deleteProperty(shell, key);
+					// A kept delete that took the member off again is the host's delete made again (#1710): the absent
+					// entry (a tombstone) goes back on the member path's stack, above what the rebuild registered, so
+					// the member stays as the host left it and a later removal unwinds to the delete. The delete
+					// bypassed the node's own traps (the replay defines and deletes directly, as eager mode keeps kept
+					// writes on the reused nodes), so the record is made here. A node of a run's tree is the run's,
+					// and leaves the instance's stack alone. A kept delete that found the member already absent
+					// records nothing: the tombstone the delete first pushed is still on the stack.
+					if (takenOff && !inRunTree(this)) {
+						const absentPath = String(this.____slothletInternal.apiPath ?? "");
+						this.____slothlet.handlers?.ownership?.recordHostDelete?.(absentPath === "" ? String(key) : `${absentPath}.${String(key)}`);
+					}
 				}
 				if (length !== undefined && length !== null) Reflect.defineProperty(array, "length", length);
 			}
