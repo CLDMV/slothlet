@@ -262,12 +262,44 @@ function frontsUserProxy(value) {
 }
 
 /**
+ * Whether the walk's read of a member through the api would be refused, so the walk does not make it (#2383).
+ *
+ * @param {object|null} inner - The wrapper behind the member's node (from `resolveWrapper`).
+ * @param {string} key - The member's key.
+ * @param {string} parentPath - The api path of the node holding the member ("" at the top).
+ * @returns {boolean} True when module privacy refuses the host the member, so the walk reads nothing of it.
+ * @internal
+ *
+ * @description
+ * The walk is the host's bookkeeping: it records who owns the members and hands nothing out, but the
+ * read it makes goes through the api, where a private member is refused a host read (secure default
+ * deny, #260) and would refuse the mount itself. This asks the host read's verdict where the gate is
+ * consulted (a private terminal value or a private function), silently, so a member the gate allows is
+ * still walked through the api as it always was.
+ */
+function readRefusedToWalk(inner, key, parentPath) {
+	if (typeof key !== "string" || !inner) return false;
+	const targetPath = parentPath ? `${parentPath}.${key}` : key;
+	const permissionManager = inner.____slothlet?.handlers?.permissionManager;
+	if (!permissionManager?.isEnabled() || !permissionManager.isReadGatingEnabled()) return false;
+	if (!permissionManager.isPrivateTarget?.(targetPath)) return false;
+	return (
+		permissionManager.enforceAccess(null, targetPath, null, inner.____slothletInternal?.filePath ?? null, null, null, {
+			report: "none"
+		}) === false
+	);
+}
+
+/**
  * Read `proxy[key]` for a bookkeeping walk without starting a lazy child's materialization (#462).
  *
  * @param {object} proxy - The wrapper proxy being walked.
  * @param {object} inner - The wrapper behind it (from `resolveWrapper`).
  * @param {string} key - Child key.
- * @returns {*} Exactly what `proxy[key]` returns, or `undefined` for a getter, which the walk does not run.
+ * @param {string} [parentPath=""] - The api path of the node holding the member ("" at the top), for the
+ *   privacy verdict the walk's read would meet (#2383).
+ * @returns {*} Exactly what `proxy[key]` returns, or `undefined` for a getter, which the walk does not run,
+ *   or for a member the gate would refuse the walk's read of.
  * @internal
  *
  * @description
@@ -277,12 +309,26 @@ function frontsUserProxy(value) {
  * unchanged, and its only other effect is to start a fire-and-forget `___materialize()`. That child
  * is read from the wrapper directly, so observing the tree never loads it.
  */
-function readWithoutMaterializing(proxy, inner, key) {
+function readWithoutMaterializing(proxy, inner, key, parentPath = "") {
 	let stored;
 	const own = Objects.getOwnPropertyDescriptor(inner, key);
 	// A member that is a getter is read only when the program reads it, as in plain JavaScript; running
 	// it here would run user code at load, and a getter that throws would fail the load.
 	if (own && typeof own.get === "function") return undefined;
+	// A private member is not read through the api (#2383): the walk is the host's bookkeeping, and
+	// module privacy refuses the host a private member (secure default deny, #260), so the read would
+	// refuse the mount itself. The walk hands nothing out — it records who owns the member — so a read
+	// the gate would refuse is simply not made: an accessor is registered by its descriptor below, and
+	// a value member is recorded by nobody. A private member is walked by no one now, on a sealed node
+	// as on an open one — there the listing withholds a private terminal value or a private function
+	// from the walk, while a private plain object it lists and its read was ungated, so those were
+	// registered before and are not now. This is how a private member reaches the walk at all: a sealed
+	// node's listing cannot withhold its members (the engine's invariant asks a sealed target's keys
+	// exactly), and a setter-only one is listed where a getter-less accessor is not (see
+	// isReadRedactedWalk, whose accessor arm asks a getter). The check is the host read's own, asked
+	// silently — one answer for the walk and the read alike — and the member's own read stands whenever
+	// the gate would allow it.
+	if (readRefusedToWalk(inner, key, parentPath)) return undefined;
 	if (own) {
 		stored = inner[key];
 	} else {
@@ -2490,7 +2536,9 @@ export class OwnershipManager extends ComponentBase {
 		// `api.slothlet.api.add()` resolved and made what add() returned depend on timing (#462). Such a
 		// child registers its own descendants when it materializes.
 		const inner = resolveWrapper(api);
-		const entries = inner ? mapList(Objects.keys(api), (key) => [key, readWithoutMaterializing(api, inner, key)]) : Objects.entries(api);
+		const entries = inner
+			? mapList(Objects.keys(api), (key) => [key, readWithoutMaterializing(api, inner, key, path)])
+			: Objects.entries(api);
 		for (let ofIndex = 0, ofList = entries; ofIndex < ofList.length; ofIndex++) {
 			const ofEntry = ofList[ofIndex],
 				key = ofEntry[0],
