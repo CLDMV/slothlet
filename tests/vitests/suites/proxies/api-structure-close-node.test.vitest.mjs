@@ -198,6 +198,13 @@ const CASES = [
 		name: "R1 a member of a value a module wrote, closed by the host",
 		setup: async (v, api) => {
 			await api.slothlet.api.add("w", WRITER, { id: "w1" });
+			// The module's write takes the folder and every member it holds over, and each member's own access is
+			// asked (#2379): a member that has not loaded waits for the load to answer, so the row loads the folder
+			// and its members first, as eager has them. What the row judges — the kind of the written value's
+			// member — is the write's, not the load timing's.
+			await api.ns;
+			await api.ns.one;
+			await api.ns.sub;
 			await api.w.put("ns", { sub: { two: { a: 1 } }, one: { b: 1 } });
 		},
 		target: "ns.sub",
@@ -208,6 +215,11 @@ const CASES = [
 		name: "R1 a member of a value a module wrote, closed by that module",
 		setup: async (v, api) => {
 			await api.slothlet.api.add("w", WRITER, { id: "w2" });
+			// Loaded first, as the host-closed row above: the write takes the folder and every member it holds
+			// over (#2379), and an unloaded member's answer waits for the load.
+			await api.ns;
+			await api.ns.one;
+			await api.ns.sub;
 			await api.w.put("ns", { sub: { two: { a: 1 } } });
 		},
 		run: (api) => api.w.freezeAt("ns", "sub"),
@@ -414,6 +426,11 @@ const CASES = [
 		name: "R5 a symbol key written by a module",
 		setup: async (v, api) => {
 			await api.slothlet.api.add("w", WRITER, { id: "w3" });
+			// Loaded first, as the R1 module rows: the write is judged at the folder it lands on (#2379), and an
+			// unloaded member's answer waits for the load.
+			await api.ns;
+			await api.ns.one;
+			await api.ns.sub;
 			await api.w.putBelow("ns", S, { h: 1 });
 		},
 		target: (v) => v.ns[S],
