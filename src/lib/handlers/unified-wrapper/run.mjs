@@ -164,6 +164,7 @@ let trustedRootOwn,
 	FRAMEWORK_WRITES,
 	refuseNodeStructureClose,
 	holdsDataKind,
+	holdsAssignedData,
 	assertOwnedWrite,
 	assertOwnedWriteAt,
 	runHeldHalf,
@@ -7021,11 +7022,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		/**
 		 * Whether a change's `real` is the run's own to change in place: a value the run stored, or a run's view of
 		 * instance state (#1567). A node view the run stored as a reference (#1577) is not — its change is kept by the
-		 * record, the way a change through the node's own path is.
+		 * record, the way a change through the node's own path is. A node holding assigned data is the writer's own
+		 * however the run reached it (#826): a value user code assigned, wrapped on set, or data such a value holds —
+		 * a write through a getter's answer lands as through the data member does (the getter-answer rows pin it).
 		 * @param {*} real - What the change's view reads through.
 		 * @returns {boolean} Whether the change is made on it directly.
 		 */
-		const realIsOwn = (real) => WeakSetMethods.has(run.local, real) || WeakMapMethods.has(RUN_OF_VIEW, real);
+		const realIsOwn = (real) => {
+			if (WeakSetMethods.has(run.local, real) || WeakMapMethods.has(RUN_OF_VIEW, real)) return true;
+			const wrapper = nodeWrapperOf(real);
+			return wrapper !== null && wrapper !== undefined && holdsAssignedData(wrapper);
+		};
 		/**
 		 * Make a change through a view that answers open, or one the content's closing closed (see `change`): on the node,
 		 * checked by it and kept by the run.
@@ -9888,6 +9895,7 @@ export function RunLayer(Base) {
 					realClass = registered;
 					INTRINSICS = methods.values.INTRINSICS;
 					holdsDataKind = methods.holds.dataKind;
+					holdsAssignedData = methods.holds.assignedData;
 					isSlothletValue = methods.is.slothletValue;
 					moduleProxyRoute = methods.is.moduleProxyRoute;
 					moduleProxyShapeEntry = methods.is.moduleProxyShapeEntry;
