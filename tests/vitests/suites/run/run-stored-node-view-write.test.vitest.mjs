@@ -89,6 +89,39 @@ describe.each(CONFIGS)("a stored node view is a reference, not the run's own ($m
 		expect(await apiInner(api)).toBe(0);
 	});
 
+	it("a removal on a member read through a node stored under another node's key stays in the run", async () => {
+		const { api, answer } = await runAndRead(async (v) => {
+			v.data.holder = v.data.box;
+			delete v.data.holder.inner.n;
+			return "n" in v.data.holder.inner;
+		});
+		expect(answer).toBe(false);
+		expect(rawBox()).toBe(cleanBox);
+		expect(await apiInner(api)).toBe(0);
+	});
+
+	it("a definition on a member read through a node stored under another node's key stays in the run", async () => {
+		const { api, answer } = await runAndRead(async (v) => {
+			v.data.holder = v.data.box;
+			Object.defineProperty(v.data.holder.inner, "dn", { value: 7, writable: true, enumerable: true, configurable: true });
+			return v.data.holder.inner.dn;
+		});
+		expect(answer).toBe(7);
+		expect(rawBox()).toBe(cleanBox);
+		expect(await apiInner(api)).toBe(0);
+	});
+
+	it("a prototype set on a node stored under another node's key stays in the run", async () => {
+		const { api, answer } = await runAndRead(async (v) => {
+			v.data.holder = v.data.box;
+			Object.setPrototypeOf(v.data.holder.inner, { pn: 3 });
+			return v.data.holder.inner.pn;
+		});
+		expect(answer).toBe(3);
+		expect(rawBox()).toBe(cleanBox);
+		expect(await apiInner(api)).toBe(0);
+	});
+
 	it("a write through the node's own path is kept, as before", async () => {
 		const { api, answer } = await runAndRead(async (v) => {
 			v.data.box.inner.n = 7;
