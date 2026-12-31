@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:02:38-08:00 (1797663758)
+ *	@Last modified time: 2026-12-30T12:26:50-08:00 (1798662410)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -186,7 +186,12 @@ const {
 	loadingInstance: () => null,
 	refuseUnknown: runtime_refuseUnknownCaller,
 	hostFlow: (ctx, resolved) =>
-		!!(resolved.identity && !resolved.identity.currentWrapper && !resolved.identity.unresolved && ctx.parentInstanceID),
+		!!(
+			resolved.identity &&
+			!resolved.identity.currentWrapper &&
+			(!resolved.identity.unresolved || resolved.identity.unaccounted) &&
+			ctx.parentInstanceID
+		),
 	access: (resolved) => (resolved.identity ? resolvedAccess(liveRuntime, resolved.store, resolved.identity) : null),
 	bindKey: SELF_BIND_KEY,
 	bind: bindHere
