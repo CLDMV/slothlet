@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T22:20:35-08:00 (1798525235)
+ *	@Last modified time: 2026-12-31T03:46:32-08:00 (1798717592)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -134,6 +134,7 @@ let runtime_unwrapClassInstance,
 	isTerminalData,
 	nodeAbove,
 	readGateDecision,
+	leadsBackToOwnObject,
 	selfFormReadable,
 	readGateFor,
 	dataKind,
@@ -396,7 +397,17 @@ function givenWithheld(record, prop, listing = false) {
 		if (member !== null && typeof member === "object" && !isTerminalData(member) && !givenAsIs(member))
 			return givenReadsNothingBeneath(record, prop);
 	}
-	if (isData ? !isTerminalData(descriptor.value) : typeof descriptor.get !== "function") return false;
+	if (
+		isData
+			? !isTerminalData(descriptor.value) &&
+				// A member whose value is the object its own node fronts leads back to its object (#2323): the read
+				// hands the node the walk already went through, which answers reads at its own path, so only the
+				// member's path can hold the deny — decided below, and a description or listing of the member is
+				// refused with the read, as a read-denied member's is.
+				!leadsBackToOwnObject(record.gate, descriptor.value)
+			: typeof descriptor.get !== "function"
+	)
+		return false;
 	return !givenReadDecision(record, prop).allowed;
 }
 
@@ -5620,6 +5631,7 @@ export function MembraneLayer(Base) {
 					gateLeafCopy = methods.rules.gateLeafCopy;
 					memberHoldsCode = methods.rules.memberHoldsCode;
 					readGateDecision = methods.read.gateDecision;
+					leadsBackToOwnObject = methods.read.leadsBackToOwnObject;
 					selfFormReadable = methods.read.selfFormReadable;
 					dataKind = methods.values.dataKind;
 					dataReadOptions = methods.values.dataReadOptions;

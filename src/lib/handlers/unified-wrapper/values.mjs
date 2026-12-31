@@ -178,6 +178,7 @@ let trustedRootOwn,
 	searchBudget,
 	nodeAtPath,
 	holdsMemberAt,
+	nodeInCycle,
 	moduleProxyMember,
 	prototypeHandleOf,
 	CROSSINGS,
@@ -185,6 +186,7 @@ let trustedRootOwn,
 	moduleKey,
 	asOneModule,
 	functionOf,
+	leadsBackToOwnObject,
 	hasOwnMember,
 	prototypeChain,
 	readsNothingBeneath,
@@ -3264,7 +3266,18 @@ function isReadRedactedWalk(wrapper, prop, kept, access, listing) {
 	}
 	if (
 		!isAccessor &&
-		(!("value" in desc) || (!isTerminalData(unwrapLeafValue(desc.value)) && !isPrivateFunctionMember(wrapper, prop, desc.value)))
+		(!("value" in desc) ||
+			(!isTerminalData(unwrapLeafValue(desc.value)) &&
+				!isPrivateFunctionMember(wrapper, prop, desc.value) &&
+				// A member whose value is the object its own node fronts leads back to its object (#2323): the read
+				// hands the node the walk already went through, which answers reads at its own path, so only the
+				// member's path can hold the deny — decided below, and a description or listing of the member is
+				// refused with the read, as a read-denied member's is. The cycle's own answer decides it here as the
+				// hand-out asks it: a description runs no read, and what it is asked of may hold the object under the
+				// node's self-reference rather than as the impl itself. A function member stays as it is: its read is
+				// handed and its call is what the gate decides.
+				!leadsBackToOwnObject(wrapper, desc.value) &&
+				(typeof desc.value === "function" || nodeInCycle(wrapper, desc.value) !== wrapper)))
 	)
 		return false;
 	if (!readGateDecision(wrapper, targetPath, undefined, kept, access).allowed) return true;
@@ -4846,6 +4859,7 @@ export function ValuesLayer(Base) {
 					moduleKey = methods.module.key;
 					moduleObjectOf = methods.module.objectOf;
 					nodeAtPath = methods.node.atPath;
+					nodeInCycle = methods.node.inCycle;
 					holdsMemberAt = methods.node.holdsAt;
 					nodeWrapperOf = methods.node.wrapperOf;
 					prototypeChain = methods.prototype.chain;
@@ -4859,6 +4873,7 @@ export function ValuesLayer(Base) {
 					hasOwnMember = methods.has.ownMember;
 					memberHoldsCode = methods.rules.memberHoldsCode;
 					readGateDecision = methods.read.gateDecision;
+					leadsBackToOwnObject = methods.read.leadsBackToOwnObject;
 					resultViews = methods.given.results;
 					isResultView = methods.given.isView;
 					viewRecord = methods.given.viewRecord;

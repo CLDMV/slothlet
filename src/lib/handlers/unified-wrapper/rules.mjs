@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-30T13:59:57-08:00 (1798667997)
+ *	@Last modified time: 2026-12-31T03:46:33-08:00 (1798717593)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1403,7 +1403,15 @@ function enforceRead(wrapper, prop, resolvedValue, callerOverride, kept = null, 
 	const pm = wrapper.____slothlet.handlers?.permissionManager;
 	// Cheap short-circuit first: skip all classification work when gating is off.
 	if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return;
-	if (!isTerminalData(resolvedValue) && !isPrivateFunctionMember(wrapper, prop, resolvedValue)) return;
+	if (
+		!isTerminalData(resolvedValue) &&
+		!isPrivateFunctionMember(wrapper, prop, resolvedValue) &&
+		// A member whose value is the object its own node fronts leads back to its object (#2323): the read hands
+		// the node the walk already went through, which answers reads at its own path, so only the member's path can
+		// hold the deny — decided below, as the listing decides the same member at it.
+		!leadsBackToOwnObject(wrapper, resolvedValue)
+	)
+		return;
 	// A function's own `name` and `length` are read as plain JS reads them, whatever the rules say of the function.
 	if (isBuiltinFunctionMember(wrapper, prop)) return;
 
@@ -1418,6 +1426,27 @@ function enforceRead(wrapper, prop, resolvedValue, callerOverride, kept = null, 
 		caller: decision.caller,
 		target: segmentsOf(targetPath)
 	});
+}
+
+/**
+ * Whether a data member's value is the object the member's own node fronts — the member leads back to its object
+ * (#2323): `conn.self = conn` holds the node's own object again, and reading the member hands that node out
+ * (`nodeInCycle`), which answers reads at its own path, the one the walk already went through. No path beneath the
+ * reader holds a deny on the value then, so only the member's own path can — the read gate short-circuits object
+ * members to the node they hand out, and this is the question that short-circuit asks to send a lead-back member to
+ * the member-path decision instead. A member pointing further up names an ancestor node, and stays decided by the
+ * ancestor the walk hands out, as it is today.
+ * @param {object} wrapper - The node the member was read from.
+ * @param {*} resolvedValue - The value the read resolved to.
+ * @returns {boolean} True when the member leads back to its object.
+ * @private
+ */
+function leadsBackToOwnObject(wrapper, resolvedValue) {
+	const impl = wrapper.____slothletInternal?.impl;
+	if (impl === null || impl === undefined) return false;
+	const value = resolveWrapper(resolvedValue)?.____slothletInternal?.impl ?? resolvedValue;
+	if (value === null || typeof value !== "object") return false;
+	return value === layerUnderlying(impl);
 }
 
 /**
@@ -3800,6 +3829,7 @@ export function RulesLayer(Base) {
 				Base.define("read", {
 					withAccess: readWithAccess,
 					gateDecision: readGateDecision,
+					leadsBackToOwnObject,
 					selfFormReadable,
 					isModuleDataMember,
 					codeReadAllowed,
