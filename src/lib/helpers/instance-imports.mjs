@@ -122,7 +122,7 @@ import {
 } from "#helpers/intrinsics";
 import { readStack, stackSites, stackText, unreadError } from "#helpers/stack-read";
 import { fromQueryTag, queryTag } from "#helpers/query-tag";
-import { checkFrameworkScript, frameworkHashList, frameworkSourceTransformed } from "#helpers/framework-hashes";
+import { checkFrameworkScript, frameworkHashList, frameworkRunnerCompiles, frameworkSourceTransformed } from "#helpers/framework-hashes";
 import { selfToJSONProxy } from "#helpers/self-tojson";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -4299,8 +4299,11 @@ function calledBySlothlet(callee) {
 		// frame of this copy's tree is slothlet's only when its script is one the build hashed for that file (#1756).
 		// The frames of another copy of slothlet answer by their path, as frame identity reads them (see
 		// {@link checkFrameworkScript}), and so does every frame when a loader transformed the source of slothlet's
-		// own (see {@link frameworkSourceTransformed}) or on an engine that reads no hash for a frame.
-		if (frameworkSourceTransformed() || typeof PristineError.captureStackTrace !== "function") return true;
+		// own (see {@link frameworkSourceTransformed}), when the runner's own compiles run the code (the stand-down
+		// the load-time check applies, #714 — under a runner no script hash answers for the files of slothlet's own,
+		// and the source decision cannot be made from a load the runner drove), or on an engine that reads no hash
+		// for a frame.
+		if (frameworkSourceTransformed() || frameworkRunnerCompiles() || typeof PristineError.captureStackTrace !== "function") return true;
 		return ownCallerScript(location, callee);
 	}
 	return false;
