@@ -120,6 +120,7 @@ let trustedRootOwn,
 	unwrapSelfView,
 	isModuleProxy,
 	moduleProxyMember,
+	wrapsAssignedChild,
 	makerOf,
 	permissionsOn,
 	membrane,
@@ -1449,6 +1450,7 @@ export function MaterializeLayer(Base) {
 					isErrorValue = methods.is.errorValue;
 					isModuleProxy = methods.is.moduleProxy;
 					moduleProxyMember = methods.membrane.isModuleProxyMember;
+					wrapsAssignedChild = methods.is.assignedChild;
 					isPosition = methods.is.position;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
 					MODULE_ADOPTED_ACCESSORS = methods.nodes.MODULE_ADOPTED_ACCESSORS;
@@ -2046,6 +2048,12 @@ export function MaterializeLayer(Base) {
 				// Clone to protect API cache from ___adoptImplChildren's delete operations.
 				// See static _cloneImpl() for full rationale.
 				holdImpl(this.____slothletInternal, UnifiedWrapper._cloneImpl(implToAdopt(this, newImpl)), handed);
+				// A node wrapped for a stored Proxy (#2300) stops the walks only while it still fronts one: an impl
+				// swap that lands anything else takes the mark off, so a reused child holding ordinary members is
+				// walked as any node's is. A swap that lands a module's own Proxy keeps the mark a child placement
+				// set; an export slot's node, which no placement marked, stays unmarked — the walk reads the members
+				// its impl describes (#1394).
+				if (!(util.types.isProxy(newImpl) && isModuleProxy(newImpl))) this.____slothletInternal.storedProxy = false;
 				// Any value applied here replaces what the node held, a namespace's adopted function included: the
 				// adoption's provenance goes with it, so a removed or reloaded module's function is not kept alive
 				// by the marker (#1159). An adoption made right after this records its own again.
@@ -3738,11 +3746,16 @@ export function MaterializeLayer(Base) {
 				// A value with a callable `then`, its own or one it inherits (a class's method, a static `then`),
 				// is refused: slothlet awaits api nodes (`await api.x` resolves the node, and lazy mode loads by
 				// awaiting), so the node could not also be the value's own thenable (#571, #580 review). A `then`
-				// holding data is adopted below as an ordinary member. Found by descriptor, never by reading it,
-				// so a Proxy whose `get` answers every name (an RPC client) is left to its traps here; the lazy
-				// materializer refuses one only where it would await it. A slothlet wrapper is not a module's
-				// value: an unloaded one answers `then` through its waiting proxy.
-				if (resolveWrapper(this.____slothletInternal.impl) === null && hasThenMember(this.____slothletInternal.impl)) {
+				// holding data is adopted below as an ordinary member. Found by descriptor, never by reading it. A
+				// Proxy's own `then` is its traps' to answer (#1546): the descriptor ask would run them, so a Proxy
+				// is asked nothing here, as the constructor's guard holds — an await of the node answers the way any
+				// node's does, by descriptor. The lazy materializer refuses one only where it would await it. A
+				// slothlet wrapper is not a module's value: an unloaded one answers `then` through its waiting proxy.
+				if (
+					resolveWrapper(this.____slothletInternal.impl) === null &&
+					!util.types.isProxy(this.____slothletInternal.impl) &&
+					hasThenMember(this.____slothletInternal.impl)
+				) {
 					throw thenableExportError(this.____SlothletError, this.____slothletInternal.apiPath);
 				}
 
@@ -4665,12 +4678,9 @@ export function MaterializeLayer(Base) {
 				// over the function hands it out bound to the function under it.
 				const cycle = (layerMethodOriginal(value) ?? value) === layerUnderlying(source) ? this : nodeInCycle(this, value);
 				if (cycle !== null) stored = cycle.___createProxy();
-				else if (
-					value !== null &&
-					(typeof value === "object" || typeof value === "function") &&
-					!util.types.isProxy(value) &&
-					resolveWrapper(value) === null
-				) {
+				// A Proxy adopted is wrapped as a node of its own too (#2300): reads through it are gated at its
+				// path, and a change to it still goes through the Proxy's own traps (#1394).
+				else if (wrapsAssignedChild(value)) {
 					const wrapped = this.___createChildWrapper(key, value, null, this.____slothletInternal.deferChildAdopt);
 					// A built-in data object or an error is held as it is, as the get trap holds one.
 					if (wrapped !== null && wrapped !== undefined) stored = wrapped;
@@ -5030,6 +5040,10 @@ export function MaterializeLayer(Base) {
 					recordObjectCycleNode(nestedWrapper, value);
 					nestedWrapper.____slothletInternal.moduleObject = null;
 				}
+				// A module's own Proxy wrapped as a node of its own (#2300) is marked: the alias walks (#625) stop at it
+				// as they do at the raw Proxy — its members answer from the module's traps, so a write, an add or a
+				// removal through it is judged where the Proxy was stored, never mounted or walked past it here.
+				if (util.types.isProxy(value) && isModuleProxy(value)) nestedWrapper.____slothletInternal.storedProxy = true;
 				// Return proxy to maintain consistency with external assignments
 				// Children are stored as proxies on wrapper, getTrap returns them as-is
 				return nestedWrapper.___createProxy();
