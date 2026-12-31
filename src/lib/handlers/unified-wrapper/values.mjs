@@ -3277,7 +3277,10 @@ function isReadRedactedWalk(wrapper, prop, kept, access, listing) {
 				// node's self-reference rather than as the impl itself. A function member stays as it is: its read is
 				// handed and its call is what the gate decides.
 				!leadsBackToOwnObject(wrapper, desc.value) &&
-				(typeof desc.value === "function" || nodeInCycle(wrapper, desc.value) !== wrapper)))
+				// The cycle's answer is asked with no probing of the member's value: a description runs no read, and
+				// probing a plain member's value would run its traps. What the instance's records answer decides the
+				// hand-out here; what they do not, the read gate below decides, as it always has.
+				(typeof desc.value === "function" || nodeInCycle(wrapper, desc.value, true, false) !== wrapper)))
 	)
 		return false;
 	if (!readGateDecision(wrapper, targetPath, undefined, kept, access).allowed) return true;

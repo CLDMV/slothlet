@@ -2271,10 +2271,14 @@ function pathAtOrAbove(node, instance, path) {
  * @param {object} wrapper - The node holding the member.
  * @param {object} member - The member's value.
  * @param {boolean} walkUp - Look at the nodes the api holds above the node.
+ * @param {boolean} [probe=true] - May the check probe the member itself (its class, its reconstruction source)? A
+ *   read-redaction walk passes false: probing an arbitrary member's value runs the value's own traps, which a
+ *   description or listing must not do, so the check answers only from what the instance's records already hold and
+ *   gives null when they do not decide it.
  * @returns {object|null} The node's wrapper, or null.
  * @private
  */
-function objectNodeInCycle(wrapper, member, walkUp) {
+function objectNodeInCycle(wrapper, member, walkUp, probe = true) {
 	if (wrapper.____slothletInternal.moduleObject === member) return wrapper;
 	const path = String(wrapper.____slothletInternal.apiPath ?? "");
 	const nodes = moduleObjectNodesOf(wrapper.____slothlet, false);
@@ -2294,7 +2298,7 @@ function objectNodeInCycle(wrapper, member, walkUp) {
 	// itself before its subtree is walked, while its module-object record is written only once the walk under it
 	// is done). The check asks the cycle record whenever the slot does not answer, so a rebuild answers the
 	// member with the node its own walk placed above it, as the add's walk does.
-	if (pathAtOrAbove(owner, wrapper.____slothlet, path) === null && member !== null && typeof member === "object") {
+	if (probe && pathAtOrAbove(owner, wrapper.____slothlet, path) === null && member !== null && typeof member === "object") {
 		const internal = wrapper.____slothletInternal;
 		if ((isClassInstance(member) || Arrays.isArray(member)) && (member === internal.impl || member === layerUnderlying(internal.impl)))
 			return wrapper;
@@ -2349,11 +2353,13 @@ function objectNodeInCycle(wrapper, member, walkUp) {
  * @param {*} member - The member's value.
  * @param {boolean} [walkUp=true] - Look at the nodes the api holds above the node. A build passes false: the nodes it
  *   is building are not in the api yet, and only the recorded node can answer there.
+ * @param {boolean} [probe=true] - May the check probe the member's value itself? A read-redaction walk passes false:
+ *   the description or listing it decides must not run the member value's own traps.
  * @returns {object|null} The node's wrapper, or null when the value is no function of the node or an ancestor.
  * @private
  */
-function nodeInCycle(wrapper, member, walkUp = true) {
-	if (member !== null && typeof member === "object") return objectNodeInCycle(wrapper, member, walkUp);
+function nodeInCycle(wrapper, member, walkUp = true, probe = true) {
+	if (member !== null && typeof member === "object") return objectNodeInCycle(wrapper, member, walkUp, probe);
 	if (typeof member !== "function") return null;
 	// A layer hands a function of the value under it out bound to that value: the function it stands for is the member.
 	const value = layerMethodOriginal(member) ?? member;
