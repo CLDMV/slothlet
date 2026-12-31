@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-30T13:59:55-08:00 (1798667995)
+ *	@Last modified time: 2026-12-31T15:04:22-08:00 (1798758262)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -868,6 +868,13 @@ export class PermissionManager extends ComponentBase {
 	 * @private
 	 */
 	#exactDenyPrefixes = new Map();
+
+	/**
+	 * The read-level deny rules' path patterns, for the rule epoch (see {@link #denyingReadPatterns}).
+	 * @type {Set<string>|null}
+	 * @private
+	 */
+	#denyingReadPatternCache = null;
 
 	/**
 	 * Whether who calls a target can matter to a rule, by target path (see {@link PermissionManager#callerMatters}). Cleared with the
@@ -5304,6 +5311,55 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether a read-level deny rule that matches `targetPath` refuses the read of a member whose value is the object
+	 * its own node fronts (a reference, #2180): one that names the member's own path exactly (no wildcard in the
+	 * pattern), or one whose pattern matches a path strictly above `objectPath` — the object's own node path — so the
+	 * traversal to the object itself is denied. A deny that matches the member's path only from beneath the object (a
+	 * subtree rule matching it through a wildcard) does not refuse the reference: the view handed back strips the
+	 * members it denies (#1951's shape split, user ruling 2026-12-31).
+	 * @param {string} targetPath - The member's api path.
+	 * @param {string} objectPath - The api path of the node the member's value leads back to.
+	 * @returns {boolean} Whether a matching deny refuses the reference's read.
+	 * @internal
+	 *
+	 * @example
+	 * // rules: deny reader.** → things.x.conn.self:read, deny reader.** → things.**:read
+	 * pm.denyingReadRefusesReference("things.x.conn.self", "things.x.conn"); // true
+	 * // rules: deny reader.** → syn.x.**
+	 * pm.denyingReadRefusesReference("syn.x.self", "syn.x"); // false — the reference is stripped, not refused
+	 */
+	denyingReadRefusesReference(targetPath, objectPath) {
+		const patterns = this.#denyingReadPatterns();
+		for (const pattern of setValues(patterns)) {
+			if (!this.#getCompiledPattern(pattern)(targetPath)) continue;
+			if (!(RegExpMethods.exec(/[*?{!]/, pattern) !== null) && pattern === targetPath) return true;
+			for (let end = StringMethods.lastIndexOf(objectPath, "."); end > 0; end = StringMethods.lastIndexOf(objectPath, ".", end - 1)) {
+				if (this.#getCompiledPattern(pattern)(StringMethods.slice(objectPath, 0, end))) return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The path patterns of the read-level deny rules, for the rule epoch: only a deny that takes the read away, the
+	 * same set {@link #exactDenyPrefixesOf} draws its exact members from.
+	 * @returns {string[]} The patterns.
+	 * @private
+	 */
+	#denyingReadPatterns() {
+		let patterns = this.#denyingReadPatternCache;
+		if (patterns === null) {
+			patterns = new Set();
+			for (const entry of mapValues(this.#callRules)) {
+				if (!entry.read || entry.id === this.#reachRuleId || entry.id === this.#globalMetadataRuleId) continue;
+				if (entry.effect === "deny") SetMethods.add(patterns, entry.pathPattern);
+			}
+			this.#denyingReadPatternCache = patterns;
+		}
+		return patterns;
+	}
+
+	/**
 	 * The paths above `targetPath` that a deny call rule names exactly, deepest first, for the rule epoch.
 	 * @param {string} targetPath - The api path.
 	 * @returns {string[]} The paths.
@@ -5385,6 +5441,7 @@ export class PermissionManager extends ComponentBase {
 	#clearCache() {
 		MapMethods.clear(this.#resolvedCache);
 		this.#exactDenyTargets = null;
+		this.#denyingReadPatternCache = null;
 		MapMethods.clear(this.#exactDenyPrefixes);
 		MapMethods.clear(this.#callerMatters);
 		MapMethods.clear(this.#allowsBeneath);

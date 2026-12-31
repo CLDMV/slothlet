@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-31T03:46:33-08:00 (1798717593)
+ *	@Last modified time: 2026-12-31T15:04:23-08:00 (1798758263)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1403,15 +1403,11 @@ function enforceRead(wrapper, prop, resolvedValue, callerOverride, kept = null, 
 	const pm = wrapper.____slothlet.handlers?.permissionManager;
 	// Cheap short-circuit first: skip all classification work when gating is off.
 	if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return;
-	if (
+	const leadsBack =
 		!isTerminalData(resolvedValue) &&
 		!isPrivateFunctionMember(wrapper, prop, resolvedValue) &&
-		// A member whose value is the object its own node fronts leads back to its object (#2323): the read hands
-		// the node the walk already went through, which answers reads at its own path, so only the member's path can
-		// hold the deny — decided below, as the listing decides the same member at it.
-		!leadsBackToOwnObject(wrapper, resolvedValue)
-	)
-		return;
+		leadsBackToOwnObject(wrapper, resolvedValue);
+	if (!isTerminalData(resolvedValue) && !isPrivateFunctionMember(wrapper, prop, resolvedValue) && !leadsBack) return;
 	// A function's own `name` and `length` are read as plain JS reads them, whatever the rules say of the function.
 	if (isBuiltinFunctionMember(wrapper, prop)) return;
 
@@ -1420,12 +1416,57 @@ function enforceRead(wrapper, prop, resolvedValue, callerOverride, kept = null, 
 	// this check of the same read sends a refusal alone. A Proxy over an array is read as an array is, here alone.
 	const impl = wrapper.____slothletInternal?.impl;
 	const report = moduleProxyMember(impl) && !Arrays.isArray(impl) ? "refusal" : undefined;
+	if (leadsBack) {
+		// A member whose value is the object its own node fronts leads back to its object (#2180): the read is a
+		// reference, and the shape split decides it — the same verdict the answering routes ask, never a second copy
+		// of the decision (see {@link referenceReadShape}).
+		const shape = referenceReadShape(wrapper, prop, callerOverride, kept, access, moduleOnly);
+		if (shape.shape === "refuse")
+			throw new wrapper.____SlothletError("PERMISSION_DENIED", {
+				caller: shape.decision.caller,
+				target: segmentsOf(shape.targetPath)
+			});
+		return;
+	}
 	const decision = readGateDecision(wrapper, targetPath, callerOverride, kept, access, null, "read", moduleOnly, report);
 	if (decision.allowed) return;
 	throw new wrapper.____SlothletError("PERMISSION_DENIED", {
 		caller: decision.caller,
 		target: segmentsOf(targetPath)
 	});
+}
+
+/**
+ * The read verdict for a member whose value is the object its own node fronts — the read is a reference, and the
+ * gate keys member paths, never the reference (#2180). What sits at the member's own path decides it: a deny naming
+ * the member exactly, or one covering a path above the object (the traversal itself), refuses the read as a plain
+ * member's is; a deny sitting only beneath the object does not refuse the reference — the view the read hands back
+ * strips the members it denies (#1951's shape split), which the answering route builds; no deny on the member's own
+ * path hands the reference out as any allowed member is. The read gate and every route that hands a reference out
+ * ask this one function, so the verdict is decided once.
+ * @param {object} wrapper - The node the member was read from.
+ * @param {string|symbol} prop - The member's key.
+ * @param {{currentWrapper: object, context: object}|null} [callerOverride] - The reader, when it is not the one
+ *   reading now.
+ * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making (#661).
+ * @param {object|null} [access] - The read this is part of.
+ * @param {boolean} [moduleOnly=false] - Decide only what a module reads: the host's read is allowed as it is.
+ * @returns {{shape: "hand"|"refuse"|"strip", decision: object, targetPath: string}} The verdict: `refuse` throws at
+ *   the member's own path, `strip` hands the node held to its reader, `hand` answers as an allowed member does.
+ * @private
+ */
+function referenceReadShape(wrapper, prop, callerOverride, kept = null, access = null, moduleOnly = false) {
+	const pm = wrapper.____slothlet.handlers?.permissionManager;
+	const targetPath = memberPathOf(wrapper, prop);
+	// A member of a module's own Proxy was decided, and reported, as it was read off the Proxy (see ___runAccessor):
+	// this check of the same read sends a refusal alone. A Proxy over an array is read as an array is, here alone.
+	const impl = wrapper.____slothletInternal?.impl;
+	const report = moduleProxyMember(impl) && !Arrays.isArray(impl) ? "refusal" : undefined;
+	const decision = readGateDecision(wrapper, targetPath, callerOverride, kept, access, null, "read", moduleOnly, report);
+	if (decision.allowed || !pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return { shape: "hand", decision, targetPath };
+	if (pm.denyingReadRefusesReference(targetPath, String(wrapper.____slothletInternal.apiPath ?? "")))
+		return { shape: "refuse", decision, targetPath };
+	return { shape: "strip", decision, targetPath };
 }
 
 /**
@@ -3829,6 +3870,7 @@ export function RulesLayer(Base) {
 				Base.define("read", {
 					withAccess: readWithAccess,
 					gateDecision: readGateDecision,
+					referenceReadShape,
 					leadsBackToOwnObject,
 					selfFormReadable,
 					isModuleDataMember,

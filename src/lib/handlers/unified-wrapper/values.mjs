@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T22:20:36-08:00 (1798525236)
+ *	@Last modified time: 2026-12-31T15:04:24-08:00 (1798758264)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3277,10 +3277,11 @@ function isReadRedactedWalk(wrapper, prop, kept, access, listing) {
 				// node's self-reference rather than as the impl itself. A function member stays as it is: its read is
 				// handed and its call is what the gate decides.
 				!leadsBackToOwnObject(wrapper, desc.value) &&
-				// The cycle's answer is asked with no probing of the member's value: a description runs no read, and
-				// probing a plain member's value would run its traps. What the instance's records answer decides the
-				// hand-out here; what they do not, the read gate below decides, as it always has.
-				(typeof desc.value === "function" || nodeInCycle(wrapper, desc.value, true, false) !== wrapper)))
+				// The cycle's own answer decides it here as the hand-out asks it, and the ask probes no member value's
+				// traps: the cycle record's search only reads the member's class once the member is already the object
+				// the node fronts (see objectNodeInCycle). What the cycle does not answer, the read gate below decides,
+				// as it always has.
+				(typeof desc.value === "function" || nodeInCycle(wrapper, desc.value) !== wrapper)))
 	)
 		return false;
 	if (!readGateDecision(wrapper, targetPath, undefined, kept, access).allowed) return true;

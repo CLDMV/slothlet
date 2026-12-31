@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-31T03:49:32-08:00 (1798717772)
+ *	@Last modified time: 2026-12-31T15:07:47-08:00 (1798758467)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -28,6 +28,49 @@ const CONFIGS = [
 	{ mode: "eager", runtime: "live" },
 	{ mode: "lazy", runtime: "live" }
 ];
+
+const HANDED_BASE = path.resolve("api_tests/api_test_lazy_handed_node_2180/api");
+const HANDED_NARROW = [{ caller: "caller.**", target: "things.x.conn.self:read", effect: "deny" }];
+const HANDED_BROAD = [{ caller: "caller.**", target: "things.**:read", effect: "deny" }];
+
+const HANDED_CONFIGS = ["eager", "lazy"].flatMap((mode) =>
+	["async", "live"].flatMap((runtime) =>
+		["precise", "fast"].flatMap((attribution) => [
+			{ mode, runtime, attribution, rules: HANDED_NARROW, deny: "narrow" },
+			{ mode, runtime, attribution, rules: HANDED_BROAD, deny: "broad" }
+		])
+	)
+);
+
+describe.each(HANDED_CONFIGS)(
+	"a node a module hands out before it loads is held to the module that handed it out — $mode / $runtime / $attribution / $deny",
+	({ mode, runtime, attribution, rules }) => {
+		let api;
+
+		afterEach(async () => {
+			if (api) await api.shutdown();
+			api = null;
+		});
+
+		it("the await of the handed stand-in refuses as the module's read does", async () => {
+			api = await slothlet({
+				base: HANDED_BASE,
+				mode,
+				runtime,
+				silent: true,
+				permissions: { mode: "on", policy: "allow", rules, caller: { attribution } }
+			});
+			let answer;
+			try {
+				const handed = await api.caller.handNode();
+				answer = handed === undefined ? "undefined" : "handed";
+			} catch (error) {
+				answer = error?.code ?? error?.name ?? "threw";
+			}
+			expect(answer, `${mode} / ${runtime} / ${attribution}`).toBe("PERMISSION_DENIED");
+		});
+	}
+);
 
 describe.each(CONFIGS)("a read deny on a cyclic member holds the read and its description — $mode / $runtime", ({ mode, runtime }) => {
 	let api;
