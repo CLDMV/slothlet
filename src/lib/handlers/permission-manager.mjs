@@ -5343,7 +5343,7 @@ export class PermissionManager extends ComponentBase {
 	/**
 	 * The path patterns of the read-level deny rules, for the rule epoch: only a deny that takes the read away, the
 	 * same set {@link #exactDenyPrefixesOf} draws its exact members from.
-	 * @returns {string[]} The patterns.
+	 * @returns {Set<string>} The patterns.
 	 * @private
 	 */
 	#denyingReadPatterns() {

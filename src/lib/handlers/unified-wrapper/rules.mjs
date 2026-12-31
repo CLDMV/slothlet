@@ -1451,18 +1451,21 @@ function enforceRead(wrapper, prop, resolvedValue, callerOverride, kept = null, 
  * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making (#661).
  * @param {object|null} [access] - The read this is part of.
  * @param {boolean} [moduleOnly=false] - Decide only what a module reads: the host's read is allowed as it is.
+ * @param {"none"|"refusal"} [report] - What the decision sends, where another step of the read reports it. A route
+ *   re-asking the verdict the read gate already decided passes "none": the read's events went out with the gate's
+ *   ask, and the re-ask reports none.
  * @returns {{shape: "hand"|"refuse"|"strip", decision: object, targetPath: string}} The verdict: `refuse` throws at
  *   the member's own path, `strip` hands the node held to its reader, `hand` answers as an allowed member does.
  * @private
  */
-function referenceReadShape(wrapper, prop, callerOverride, kept = null, access = null, moduleOnly = false) {
+function referenceReadShape(wrapper, prop, callerOverride, kept = null, access = null, moduleOnly = false, report = undefined) {
 	const pm = wrapper.____slothlet.handlers?.permissionManager;
 	const targetPath = memberPathOf(wrapper, prop);
 	// A member of a module's own Proxy was decided, and reported, as it was read off the Proxy (see ___runAccessor):
 	// this check of the same read sends a refusal alone. A Proxy over an array is read as an array is, here alone.
 	const impl = wrapper.____slothletInternal?.impl;
-	const report = moduleProxyMember(impl) && !Arrays.isArray(impl) ? "refusal" : undefined;
-	const decision = readGateDecision(wrapper, targetPath, callerOverride, kept, access, null, "read", moduleOnly, report);
+	const sent = report ?? (moduleProxyMember(impl) && !Arrays.isArray(impl) ? "refusal" : undefined);
+	const decision = readGateDecision(wrapper, targetPath, callerOverride, kept, access, null, "read", moduleOnly, sent);
 	if (decision.allowed || !pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return { shape: "hand", decision, targetPath };
 	if (pm.denyingReadRefusesReference(targetPath, String(wrapper.____slothletInternal.apiPath ?? "")))
 		return { shape: "refuse", decision, targetPath };

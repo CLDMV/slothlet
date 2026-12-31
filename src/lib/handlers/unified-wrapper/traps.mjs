@@ -3516,9 +3516,11 @@ export function TrapsLayer(Base) {
 						// gate asked, never a second copy of the decision. A read the gate refused never reaches here; one
 						// a deny sitting only beneath the object covers hands the node held to its reader, the view's denied
 						// members stripped from every listing, copy and print of it — never the node itself (#1951's shape
-						// split). An allowed read, and a read no gate decided, hands the node as plain JS does.
-						if (cycle === wrapper && leadsBackToOwnObject(wrapper, value)) {
-							const shape = referenceReadShape(wrapper, prop, undefined, kept, access, false);
+						// split). An allowed read, and a read no gate decided, hands the node as plain JS does. A walk reads
+						// no member through the gate (the gate returns on a walk's extract), so the walk's shape hands the
+						// node as it is: what the walk builds, the view over it decides for each reader.
+						if (cycle === wrapper && !extract && leadsBackToOwnObject(wrapper, value)) {
+							const shape = referenceReadShape(wrapper, prop, undefined, kept, access, false, "none");
 							if (shape.shape === "strip") {
 								const reader = capturedReader(wrapper);
 								if (reader !== null) return capturedView(cycle.___createProxy(), reader.wrapper, "held", reader.ceiling ?? null);
