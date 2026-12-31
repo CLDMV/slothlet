@@ -4162,6 +4162,12 @@ function shownValue(wrapper, args, forModule, asText) {
 			const proto = Reflect.getPrototypeOf(impl);
 			if (dataKind(impl) !== null || (proto !== null && proto !== Objects.prototype && isIntrinsic(proto))) {
 				if (readGateDecision(wrapper, String(internal.apiPath ?? "")).allowed) {
+					// An array's print is its elements, read as the caller reading them may (#2266): handing the array
+					// itself to the engine's formatter would show every element's own state — members the rules hold at
+					// the element's own path among them — where the elements' reads answer the nodes that gate them
+					// (#2006 #2266). This ask is already inside its text answer (see {@link textAnswer}), so the display
+					// builds directly: wrapping the ask again would answer it as a repeat of the node.
+					if (Arrays.isArray(impl)) return arrayShown(wrapper, args);
 					// A reader refused a member of the built-in is shown the members its rules let it read.
 					const engineShown = engineMembersShown(wrapper, impl);
 					if (engineShown.refused) return engineShown.shown;
@@ -4540,6 +4546,21 @@ function inspectSafe(value, args, forModule, slothlet) {
 }
 
 /**
+ * What an array node shows the reader asking: a module's ask as text, through the answer the array's display
+ * builds (see {@link textAnswer}), the host's as the display builds it. One answer for the ask wherever the
+ * array is shown from — its own display hook, or a print that took the array for an engine value of the
+ * engine's own (#2266).
+ * @param {object} wrapper - The node's wrapper.
+ * @param {Array<*>} args - The ask's arguments.
+ * @returns {*} What is shown.
+ * @private
+ */
+function arrayShownAsRead(wrapper, args) {
+	if (wrapper.___inspectReaderIsModule()) return textAnswer(wrapper, args, () => arrayShown(wrapper, args));
+	return arrayShown(wrapper, args);
+}
+
+/**
  * What an array node's display hook shows: the value's own hook's answer, or the node's elements as they are read.
  * @param {object} wrapper - The node's wrapper.
  * @param {Array<*>} args - The hook's arguments.
@@ -4608,8 +4629,7 @@ function defineProxyInspect(wrapper, target) {
 			// with what arrayShown shows. Shown through the node, so each element is read as the caller reading it may: the
 			// caller's `inspect` is not trusted with the backing array, which a callback that returns its argument would take.
 			value: registerInspectHook(function (...args) {
-				if (wrapper.___inspectReaderIsModule()) return textAnswer(wrapper, args, () => arrayShown(wrapper, args));
-				return arrayShown(wrapper, args);
+				return arrayShownAsRead(wrapper, args);
 			}),
 			writable: false,
 			enumerable: false,

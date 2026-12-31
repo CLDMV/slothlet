@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T09:25:32-08:00 (1798478732)
+ *	@Last modified time: 2026-12-30T18:22:15-08:00 (1798683735)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4042,6 +4042,11 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 						// prints it, for a reader that may read it; any other value, or a reader refused the node or a
 						// member of it, is shown member by member, as the reader's rules let it read (#1400).
 						if (engineValue && nodeReadable() && !memberRefused) {
+							// An array's print is its elements, read as the reader reads them (#2266): the value's own array
+							// would hand the print every element's own state — members the reader's rules hold at the
+							// element's own path among them — where the members this walk holds are the elements as read,
+							// on the array shell the print shows as the array.
+							if (Arrays.isArray(impl)) return out;
 							return inspect(impl, options);
 						}
 						return out;
