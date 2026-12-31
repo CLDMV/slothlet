@@ -7476,13 +7476,40 @@ function runtime_isInstanceFile(path) {
 	for (let ofIndex = 0, ofList = mapValues(LIVE_INSTANCES); ofIndex < ofList.length; ofIndex++) {
 		const reference = ofList[ofIndex];
 		const slothlet = WeakRefMethods.deref(reference);
-		if (
-			slothlet &&
-			runtime_checksPermissions(slothlet) &&
-			runtime_instanceRuns(slothlet) &&
-			runtime_leavesAtFile(slothlet, path, null, null).length
-		)
-			return true;
+		if (!slothlet || !runtime_checksPermissions(slothlet) || !runtime_instanceRuns(slothlet)) continue;
+		if (runtime_leavesAtFile(slothlet, path, null, null).length) return true;
+		// A file whose every leaf is gone from the index stays the instance's: the paths records hold no wrapper, so
+		// they survive the collector the leaves do not (#1528). Code there is a replaced generation's, which stands
+		// for nothing while the permission system is on — refusing it must not hinge on which of its nodes are left.
+		const paths = WeakMapMethods.get(LEAF_FILE_PATHS, slothlet);
+		const known = paths === undefined ? undefined : MapMethods.get(paths, path);
+		if (known === undefined || MapMethods.size(known) === 0) continue;
+		// A module `api.remove()` or a delete took off the tree (#726) is not this: its code has no standing, and the
+		// shipped contract reads its frames as the host's — a run's self read answers CONTEXT_NOT_ACTIVE_SELF, a
+		// call is refused at the callee — not as code whose definer cannot be told. The records are collector-proof,
+		// so a removed module's file stays known once its leaves are gone: the removal record tells that from a
+		// collected generation, whose module was never removed and whose code is still refused here. The module a
+		// record belongs to is its module root's path (a member record's root; the module node's own apiPath), and
+		// the removal is asked of that, since a removal is recorded at the module's path alone. A path a module was
+		// taken from and another was placed at keeps the refusal too — the file's code is a replaced generation's
+		// then, whatever the removal record says.
+		let removed = true;
+		for (const record of mapValues(known)) {
+			// The module the file's code belongs to: the module root's path, which a record of the module's own node
+			// carries as its apiPath and a member's record carries as its root.
+			const at = record.root ?? record.apiPath;
+			const removals = slothlet._removals;
+			if (!at || !removals?.has || !MapMethods.has(removals, at)) {
+				removed = false;
+				break;
+			}
+			const node = moduleNodeResolver(slothlet, at);
+			if (node && !runtime_isGone(node)) {
+				removed = false;
+				break;
+			}
+		}
+		if (!removed) return true;
 	}
 	return false;
 }
