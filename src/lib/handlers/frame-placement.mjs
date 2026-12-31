@@ -7476,13 +7476,14 @@ function runtime_isInstanceFile(path) {
 	for (let ofIndex = 0, ofList = mapValues(LIVE_INSTANCES); ofIndex < ofList.length; ofIndex++) {
 		const reference = ofList[ofIndex];
 		const slothlet = WeakRefMethods.deref(reference);
-		if (
-			slothlet &&
-			runtime_checksPermissions(slothlet) &&
-			runtime_instanceRuns(slothlet) &&
-			runtime_leavesAtFile(slothlet, path, null, null).length
-		)
-			return true;
+		if (!slothlet || !runtime_checksPermissions(slothlet) || !runtime_instanceRuns(slothlet)) continue;
+		if (runtime_leavesAtFile(slothlet, path, null, null).length) return true;
+		// A file whose every leaf is gone from the index stays the instance's: the paths records hold no wrapper, so
+		// they survive the collector the leaves do not (#1528). Code there is a replaced generation's, which stands
+		// for nothing while the permission system is on — refusing it must not hinge on which of its nodes are left.
+		const paths = WeakMapMethods.get(LEAF_FILE_PATHS, slothlet);
+		const known = paths === undefined ? undefined : MapMethods.get(paths, path);
+		if (known !== undefined && MapMethods.size(known) !== 0) return true;
 	}
 	return false;
 }
