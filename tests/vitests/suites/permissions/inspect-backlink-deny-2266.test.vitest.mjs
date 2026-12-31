@@ -105,8 +105,11 @@ describe.each(CONFIGS)("a denied member stays out of the print through a back-li
 		const rows = await rowsFor(shape, DENY);
 		expect(rows.direct, "the direct read is refused").toBe("throw: PERMISSION_DENIED");
 		expect(rows.routeRead, `the read through the ${shape} back-link is refused`).toBe("throw: PERMISSION_DENIED");
-		expect(rows.print, `the print leaves secret out`).not.toContain("secret");
-		expect(rows.routePrint, `the ${shape} back-link's copy prints no secret`).not.toContain("secret");
+		// The denied member's content, not only its key: a print that shows the value it holds leaks all the same.
+		expect(rows.print, "the print leaves the denied member's key out").not.toContain("secret");
+		expect(rows.print, "the print leaves the denied member's content out").not.toContain("s: 'x'");
+		expect(rows.routePrint, `the ${shape} back-link's copy prints no secret key`).not.toContain("secret");
+		expect(rows.routePrint, `the ${shape} back-link's copy prints no secret content`).not.toContain("s: 'x'");
 	});
 
 	it("the print of a value with no back-link shows no secret either (control)", async () => {
@@ -118,10 +121,12 @@ describe.each(CONFIGS)("a denied member stays out of the print through a back-li
 		expect(rows.print, "the print shows no secret").not.toContain("secret");
 	});
 
-	it("a reader no rule denies reads and prints the value as it is (control)", async () => {
-		const rows = await rowsFor("kid", []);
-		expect(rows.direct, "the direct read answers the value").toBe("x");
-		expect(rows.routeRead, "the back-link route's read answers the value").toBe("x");
-		expect(rows.print, "the print shows secret").toContain("secret");
+	it("a reader no rule denies reads and prints the value as it is, through an array too (control)", async () => {
+		const kid = await rowsFor("kid", []);
+		expect(kid.direct, "the direct read answers the value").toBe("x");
+		expect(kid.routeRead, "the back-link route's read answers the value").toBe("x");
+		expect(kid.print, "the print shows secret").toContain("secret");
+		const list = await rowsFor("list", []);
+		expect(list.print, "the array's elements print for a reader allowed to read them").toContain("secret");
 	});
 });

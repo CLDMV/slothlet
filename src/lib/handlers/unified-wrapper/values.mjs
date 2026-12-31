@@ -4165,8 +4165,9 @@ function shownValue(wrapper, args, forModule, asText) {
 					// An array's print is its elements, read as the caller reading them may (#2266): handing the array
 					// itself to the engine's formatter would show every element's own state — members the rules hold at
 					// the element's own path among them — where the elements' reads answer the nodes that gate them
-					// (#2006 #2266).
-					if (Arrays.isArray(impl)) return arrayShownAsRead(wrapper, args);
+					// (#2006 #2266). This ask is already inside its text answer (see {@link textAnswer}), so the display
+					// builds directly: wrapping the ask again would answer it as a repeat of the node.
+					if (Arrays.isArray(impl)) return arrayShown(wrapper, args);
 					// A reader refused a member of the built-in is shown the members its rules let it read.
 					const engineShown = engineMembersShown(wrapper, impl);
 					if (engineShown.refused) return engineShown.shown;
