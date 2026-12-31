@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T21:45:05-08:00 (1798436705)
+ *	@Last modified time: 2026-12-30T16:17:22-08:00 (1798676242)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1169,8 +1169,9 @@ function recordObjectCycleNode(wrapper, value, plain = false) {
 	if (root === null || typeof root !== "object" || util.types.isProxy(root)) return null;
 	// An instance of a class (#1375), or the array a node fronts (#2072): the record answers the cycle checks for the
 	// object no module owns, which an instance's self-reference and an array's need. A plain object's node answers
-	// the way it did before the record existed — the module-object records and the walk decide for it — so a plain
-	// object keeps no record and its member reads stay views at the paths they were read at.
+	// the way it did before the record existed — the module-object records and the walk decide for it, and a member
+	// that refers back to the object the node above fronts reads as that node (#2266) — so a plain object keeps no
+	// record.
 	if (!plain && !isClassInstance(root) && !Arrays.isArray(root)) return null;
 	// The record holds a set of the nodes the object was built into (see {@link OBJECT_CYCLE_NODES}): the same
 	// instance two files or mounts share is fronted by one node each, and a read under one of their paths answers
@@ -2325,13 +2326,9 @@ function objectNodeInCycle(wrapper, member, walkUp) {
 		if (node.____slothletInternal.moduleObject === member) return node;
 		// The node an ancestor path holds fronts the member's value itself: an instance's node has no module object
 		// for the walk to find it by (#1375), so the same own-answer the top of the check gives is what the walk
-		// asks of each ancestor — an instance, or the array a node fronts (#2072); a plain object's member read
-		// stays a view at the path read.
-		if (
-			(isClassInstance(member) || Arrays.isArray(member)) &&
-			(member === node.____slothletInternal.impl || member === layerUnderlying(node.____slothletInternal.impl))
-		)
-			return node;
+		// asks of each ancestor — an instance, or the array a node fronts (#2072), and a plain object the host
+		// wrote (#2266): its back-link reads and prints as the node it belongs to, gated as that node is.
+		if (member === node.____slothletInternal.impl || member === layerUnderlying(node.____slothletInternal.impl)) return node;
 	}
 	return null;
 }
