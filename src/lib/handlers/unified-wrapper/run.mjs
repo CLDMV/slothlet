@@ -7019,6 +7019,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return makeChange(op, prop, payload, instanceMade);
 		};
 		/**
+		 * Whether a change's `real` is the run's own to change in place: a value the run stored, or a run's view of
+		 * instance state (#1567). A node view the run stored as a reference (#1577) is not — its change is kept by the
+		 * record, the way a change through the node's own path is.
+		 * @param {*} real - What the change's view reads through.
+		 * @returns {boolean} Whether the change is made on it directly.
+		 */
+		const realIsOwn = (real) => WeakSetMethods.has(run.local, real) || WeakMapMethods.has(RUN_OF_VIEW, real);
+		/**
 		 * Make a change through a view that answers open, or one the content's closing closed (see `change`): on the node,
 		 * checked by it and kept by the run.
 		 * @param {"set"|"define"|"delete"} op - The change.
@@ -7214,8 +7222,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				refuseRunProxyChange(current());
 				return apply(current());
 			}
-			// A node the run wrote is the run's own: the change is made on it, by its own checks.
-			if (local && real !== undefined) {
+			// A node the run wrote is the run's own: the change is made on it, by its own checks. What the run holds of
+			// its own (a value it stored), or a run's view of instance state (#1567), is the run's own to write. A node
+			// view the run stored as a reference (#1577) is not: its write is kept by the record, as a write through the
+			// node's own path is.
+			if (local && real !== undefined && realIsOwn(real)) {
 				refuseRunProxyChange(real);
 				return apply(real);
 			}
@@ -7536,8 +7547,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return innerSink(made);
 				};
 			}
-			// A node the run wrote is the run's own: the change is made on it.
-			if (local && real !== undefined) {
+			// A node the run wrote is the run's own: the change is made on it. What the run holds of its own (a value it
+			// stored), or a run's view of instance state (#1567), is the run's own to change; a node view the run stored
+			// as a reference (#1577) is not, and the change is kept the way a change through the node's own path is.
+			if (local && real !== undefined && realIsOwn(real)) {
 				refuseRunProxyChange(real);
 				if (!keepHere) return sink({ op, prototype });
 				return op === "prototype" ? Reflect.setPrototypeOf(real, prototype) : Reflect.preventExtensions(real);
