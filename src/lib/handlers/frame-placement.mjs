@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T11:52:36-08:00 (1798487556)
+ *	@Last modified time: 2026-12-30T11:49:03-08:00 (1798660143)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1327,7 +1327,11 @@ function forgetInstanceScripts(instanceID) {
 export function isForeignScript(frame) {
 	if (!frame.hash || !frame.key) return false;
 	const { known, has } = runtime_knowsScript(frame.key, frame.hash);
-	return known && !has;
+	if (!known || has) return false;
+	// A copy of the file no hook sealed can still be the file's own source as the disk holds it: one the host (or a
+	// package) loaded itself, before or outside the instance's loader — the host's own code, not code compiled under
+	// the file's name (#2598). Only a source neither the loader recorded nor the disk holds stays foreign.
+	return !runtime_runsFileSource(frame);
 }
 
 /**
@@ -7250,6 +7254,10 @@ function runtime_helperOwner(frame, only = null) {
 	const tag = runtime_frameInstanceTag(frame.line);
 	// A CommonJS helper file's script names the scope whose copy it is; with none, the instances that load the file are all it could be.
 	const scope = tag ? null : runtime_scopeOf(frame, true);
+	// A copy no tag names and no scope seal names, whose hash the hook never recorded, is nobody's helper copy: the
+	// sealed copies name their scope, and the host's own load of the file (before or outside the instance) names
+	// nothing (#2598). Its code runs for whoever called it, as the walk outward reads it.
+	if (!tag && scope === null && frame.key && !runtime_knowsScript(frame.key, frame.hash).has) return null;
 	let found = null;
 	for (const ofEntry of mapEntries(LIVE_INSTANCES)) {
 		const id = ofEntry[0],
