@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-02T16:57:14-08:00 (1796259434)
+ *	@Last modified time: 2026-12-30T14:44:20-08:00 (1798670660)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -205,6 +205,7 @@ const CONSUMERS = Objects.freeze([
 	"lib/patches/node-callbacks",
 	"lib/patches/observers",
 	"lib/patches/promise",
+	"lib/patches/promise-hooks",
 	"lib/patches/scheduler"
 ]);
 

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T23:42:12-08:00 (1798098132)
+ *	@Last modified time: 2026-12-30T14:44:18-08:00 (1798670658)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2806,6 +2806,65 @@ function moduleRequireCaller() {
 	const caller = i < lines.length ? frameLocation(lines[i]) : null;
 	if (caller === null || slothletCodePath(caller) !== null) return null;
 	return RegExpMethods.exec(INSTANCE_FRAME, caller) !== null || isUntaggedModuleFile(caller) ? caller : null;
+}
+
+/**
+ * Whether the code registering with a promise-hook entry point right now is a module's, not the host's and not Node's
+ * own machinery (#1784). Unlike {@link moduleRequireCaller} this asks who the caller IS, not whose code a call made
+ * through Node's loader comes from: Node's `async_hooks` registers with `v8.promiseHooks` itself when a hook an
+ * instance's module enabled starts tracking promises (`updatePromiseHookMode`), and that registration is Node's —
+ * wrapping its callbacks stands its own bookkeeping down. The first frame below this walk's own and the wrappers'
+ * decides: a node: frame or slothlet's own is not a module's; an instance's copy or an untagged module file is;
+ * anything else is the host's.
+ * @returns {boolean} True when a module's code is registering.
+ * @private
+ */
+function moduleHookRegistrant() {
+	const lines = copyList(splitText(ownStackText(64), "\n"), 1);
+	for (let i = 0; i < lines.length; i++) {
+		const location = frameLocation(lines[i]);
+		if (location === null) continue;
+		// This walk's own frames, the stack read beneath them, the wrappers asking and the built-ins registry's wrapper
+		// they are reached through are slothlet's: they pass the ask up to the caller.
+		if (slothletCodePath(location) !== null) continue;
+		// Node's own machinery registering on its own (its `async_hooks` registers with `v8.promiseHooks` when a hook
+		// starts tracking promises) is not a module's registration, whoever enabled it.
+		if (StringMethods.startsWith(location, "node:")) return false;
+		return RegExpMethods.exec(INSTANCE_FRAME, location) !== null || isUntaggedModuleFile(location);
+	}
+	return false;
+}
+
+/**
+ * Whether the promise a promise hook is being handed right now was made by a module's code or the host's, not by
+ * slothlet's own (#1784). The hook fires inside the promise's creation, so the creation's own stack decides: the first
+ * frame of it that is neither Node's own, nor the patched-`then` and hook-wrapper machinery passing the ask through,
+ * nor the frames between the hook and the promise. Slothlet's own loader and builders make the promises that settle
+ * with a module's raw exports — the `import()` of a module file first of all — so those are not a module hook's to
+ * hold past a deny rule; a promise a module or the host made is handed as before.
+ * @returns {boolean} True when the promise's creator is a module's or the host's code.
+ * @private
+ */
+function promiseCreatorIsModule() {
+	const lines = copyList(splitText(ownStackText(64), "\n"), 1);
+	for (let i = 0; i < lines.length; i++) {
+		const location = frameLocation(lines[i]);
+		if (location === null || StringMethods.startsWith(location, "node:")) continue;
+		const inside = slothletCodePath(location);
+		if (inside === null) return true;
+		// Slothlet's patched `then` (its wrapper runs for every `then` in the process), this hook's own wrappers, the
+		// stack read beneath this walk and the walk itself sit between the hook and the creator: what they pass the ask
+		// up to is the creator.
+		if (
+			inside === "lib/helpers/promise-context.mjs" ||
+			inside === "lib/helpers/hook-context.mjs" ||
+			inside === "lib/helpers/instance-imports.mjs" ||
+			inside === "lib/helpers/stack-read.mjs"
+		)
+			continue;
+		return false;
+	}
+	return true;
 }
 
 /**
@@ -6008,6 +6067,7 @@ export function internals(consumer) {
 			"lib/builders/modes-processor",
 			"lib/handlers/frame-placement",
 			"lib/helpers/capability-context",
+			"lib/helpers/hook-context",
 			"lib/processors/loader",
 			"lib/runtime/runtime",
 			"lib/runtime/runtime-asynclocalstorage",
@@ -6055,7 +6115,9 @@ export function internals(consumer) {
 		setImportRefusal,
 		setLeafImportRefusal,
 		setInstanceImportRefusal,
-		setScriptKey
+		setScriptKey,
+		moduleHookRegistrant,
+		promiseCreatorIsModule
 	};
 }
 
