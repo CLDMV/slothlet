@@ -1927,12 +1927,18 @@ export function MaterializeLayer(Base) {
 								// node's own members answers nothing. A function node's rebuild is the function itself, which
 								// JSON leaves out whole; a primitive rebuild is the value itself — neither stands over data
 								// for a view to decide, and a shape on a function hands it out viewed instead of as its method.
-								if (rebuilt !== null && typeof rebuilt === "object")
-									WeakMapMethods.set(
-										walkShapes,
-										rebuilt,
-										moduleProxyShapeEntry(String(child.____slothletInternal.apiPath ?? ""), setFrom([]), child.____slothletInternal.impl)
-									);
+								// The shape is only for a node the walk reached at a path that is not the node's own — a member
+								// held at its own path is already decided there, and a shape on it re-decides what the view had
+								// right, cutting no cycle the walk had cut (#2050). And the shape is only for what the rebuild
+								// built: a plain array or a class instance is handed back whole, so a shape would land on the
+								// module's own value and re-decide its members everywhere the value is met again.
+								if (rebuilt !== null && typeof rebuilt === "object" && rebuilt !== child.____slothletInternal.impl) {
+									const childPath = String(child.____slothletInternal.apiPath ?? "");
+									const wrapperPath = String(wrapper.____slothletInternal.apiPath ?? "");
+									const reached = wrapperPath === "" ? String(key) : `${wrapperPath}.${String(key)}`;
+									if (reached !== childPath)
+										WeakMapMethods.set(walkShapes, rebuilt, moduleProxyShapeEntry(childPath, setFrom([]), child.____slothletInternal.impl));
+								}
 								hold(key, rebuilt, held);
 								return;
 							}
