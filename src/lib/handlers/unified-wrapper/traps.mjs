@@ -6845,7 +6845,12 @@ export function TrapsLayer(Base) {
 										"value" in resulting
 											? {
 													__proto__: null,
-													value: shellValue(wrapper, prop),
+													// The value the definition gave, as the live impl took it - the engine compares a
+													// non-configurable, non-writable definition's value with what the target holds
+													// (SameValue), and a read here would hold the member's node, which is not the
+													// value the definition gave (#2391 follow-up). A reader is served through the
+													// impl, where the member is wrapped, not through this shell record.
+													value: resulting.value,
 													writable: resulting.writable,
 													enumerable: resulting.enumerable,
 													configurable: false
