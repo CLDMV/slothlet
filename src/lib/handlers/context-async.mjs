@@ -102,7 +102,8 @@ import { checkFrameworkScript } from "#helpers/framework-hashes";
 // stands the pinned comparison down for the whole run (#1756).
 checkFrameworkScript();
 
-const { runtime_unwrapClassInstance, runtime_wrapClassInstance } = classInstanceWrapperInternals("lib/handlers/context-async");
+const { runtime_unwrapClassInstance, runtime_wrapClassInstance, holderNodeOf } =
+	classInstanceWrapperInternals("lib/handlers/context-async");
 const { setApiContextChecker, setListenerFlow } = eventemitterContextInternals("lib/handlers/context-async");
 const { resourceBehind, setScopeEntryRunner } = asyncResourceInternals("lib/handlers/context-async");
 const trustedRootOwn = trustedRootInternals("lib/handlers/context-async");
@@ -3296,8 +3297,18 @@ export class AsyncContextManager {
 				executionStore.callerCeiling = identity.ceiling ?? null;
 				receiver = ownReceiver(parent, identity);
 			} else {
-				executionStore.callerWrapper = baseStore.currentWrapper;
-				executionStore.callerCeiling = parent ? (parent.ceiling ?? null) : (baseStore.currentCeiling ?? null);
+				// No record in the flow names the call executing: the caller is the one the call's own gate resolved from
+				// the frames' definer of the code executing, when it did — resolved synchronously for this very entry,
+				// against the flow it enters (#1588). A caller the gate attributed otherwise — code the host's own ran for
+				// a module that called it (#1524) — is the checks' caller, not the call's: the flow's field stands for the
+				// entry, and the flow itself may name no call (a deferred application the host's arm runs).
+				const identity = resolved?.identity?.framesDefiner === true && resolved.store === baseStore ? resolved.identity : null;
+				executionStore.callerWrapper = identity ? identity.currentWrapper : baseStore.currentWrapper;
+				executionStore.callerCeiling = identity
+					? (identity.ceiling ?? null)
+					: parent
+						? (parent.ceiling ?? null)
+						: (baseStore.currentCeiling ?? null);
 			}
 			executionStore.currentWrapper = currentWrapper;
 			executionStore.currentCeiling = null;
@@ -4296,15 +4307,18 @@ export class AsyncContextManager {
 		// The host's code a module's code started (the stand-in {@link HOST_CALLED} marks): the frames were read when the stand-in
 		// was told, and the code runs as far as that leaf may, whatever the stack says now (a job of the leaf's, with no
 		// frame of the leaf's below it).
-		if (store[HOST_CALLED] === true) return { currentWrapper: record.wrapper, ceiling: record.ceiling ?? undefined };
+		// A method node a composition layer's instance holds (#1480): the method's code is the folder's own module's,
+		// so the identity the executing call answers as is the holder's — the node itself stays the call's own standing
+		// (its checks and its receiver steer as the node's).
+		if (store[HOST_CALLED] === true) return { currentWrapper: holderNodeOf(record.wrapper), ceiling: record.ceiling ?? undefined };
 		const supplier = resolveSupplier(record);
 		// Code no call accounts for: no caller, and unresolved, so only a node a module kept can settle it, as that
 		// module (#597, #661), as the live manager answers it.
 		// Code that is accounted for and refused (a leaf's own function entered by a caller that may not call it).
 		if (supplier?.refused) return { currentWrapper: null, unresolved: true };
 		if (supplier?.unaccounted) return { currentWrapper: null, unresolved: true, unaccounted: true };
-		if (supplier) return { currentWrapper: supplier.wrapper, ceiling: supplier.ceiling };
-		return { currentWrapper: record.wrapper, ceiling: record.ceiling ?? undefined };
+		if (supplier) return { currentWrapper: holderNodeOf(supplier.wrapper), ceiling: supplier.ceiling };
+		return { currentWrapper: holderNodeOf(record.wrapper), ceiling: record.ceiling ?? undefined };
 	}
 
 	/**

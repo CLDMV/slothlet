@@ -4883,6 +4883,14 @@ function runtime_sourceOf(filePath, frame = null) {
 function runtime_leafRange(leaf, source) {
 	const held = WeakMapMethods.get(LEAF_RANGES, leaf);
 	if (held && held.source === source) return held.range;
+	// A method node a composition layer's instance holds (#1480): the method is the folder's own module's code — the
+	// calls it makes through `self` run as the folder's node, and so does the method's body when it is entered. The
+	// node holds the method only so the call's checks and the receiver steer as the node's (see TrapsLayer's method
+	// branch); the range is never its own, and the frame is placed on the holder like any code outside every range.
+	if (leaf.____slothletInternal?.holderNode) {
+		WeakMapMethods.set(LEAF_RANGES, leaf, { source, range: null });
+		return null;
+	}
 	let range = null;
 	const impl = leaf.____slothletInternal?.impl;
 	if (typeof impl === "function") {

@@ -3311,7 +3311,15 @@ export function TrapsLayer(Base) {
 									const held = inheritedMemberNode(wrapper, prop, proxied);
 									if (held !== undefined) return held;
 									const method = wrapper.___createChildWrapper(prop, layerMethodOriginal(proxied), null, wrapperInternal.deferChildAdopt);
-									if (method) return keepInheritedMemberNode(wrapper, prop, proxied, method);
+									if (method) {
+										// The method's code is the folder's own module's (#1480): the calls the method makes run as the
+										// folder's node, never as this node's — the identity the executing call answers as names the
+										// holder, and the definer's ranges hold no range for the node (a frame of its file places on
+										// the holder). The node holds the method only so the call's checks and the receiver steer as
+										// the node's (see {@link layerReceiver}).
+										resolveWrapper(method).____slothletInternal.holderNode = wrapper;
+										return keepInheritedMemberNode(wrapper, prop, proxied, method);
+									}
 								}
 							}
 							// A layer hands a method of the value under it out bound to that value: the method is what decides, so

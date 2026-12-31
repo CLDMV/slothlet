@@ -110,7 +110,7 @@ const { setApiCallerPinner, recordRegisteredOwner, registrarOf } = callerPinning
 const { reinstateSchedulerPatching } = schedulerContextInternals("lib/handlers/context-live");
 const trustedRootOwn = trustedRootInternals("lib/handlers/context-live");
 const { buildCapturedFlowStore, INSTANCE_FLOW, REOPENED_FLOW } = trustedRootOwn;
-const { runtime_unwrapClassInstance, runtime_wrapClassInstance } = classInstanceWrapperInternals("lib/handlers/context-live");
+const { runtime_unwrapClassInstance, runtime_wrapClassInstance, holderNodeOf } = classInstanceWrapperInternals("lib/handlers/context-live");
 const {
 	attributeResult,
 	enterCall,
@@ -2099,8 +2099,11 @@ export class LiveContextManager {
 		// removed, or replaced by a restart) made is refused as that module's code is (see runtime_refuseUnknownCaller).
 		if (supplier?.unaccounted)
 			return { currentWrapper: null, callerWrapper, unresolved: true, unaccounted: true, inCallOf: record.wrapper };
+		// A method node a composition layer's instance holds (#1480): the method's code is the folder's own module's, so
+		// the identity the executing call answers as is the holder's — the node itself stays the call's own standing (its
+		// checks and its receiver steer as the node's).
 		return {
-			currentWrapper: supplier ? supplier.wrapper : record.wrapper,
+			currentWrapper: holderNodeOf(supplier ? supplier.wrapper : record.wrapper),
 			callerWrapper,
 			ceiling: supplier ? supplier.ceiling : (record.ceiling ?? undefined),
 			callerCeiling: callerCeiling ?? undefined,

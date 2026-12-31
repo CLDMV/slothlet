@@ -488,6 +488,19 @@ function runtime_unwrapClassInstance(value) {
 }
 
 /**
+ * The node a composition layer's method node runs for (#1480): the method is the folder's own module's code, so the
+ * calls its body makes — and the identity read of the method's own entry — run as the folder's node. The method node
+ * itself stays the call's own standing (its checks and its receiver steer as the node's); only the identity derivation
+ * names the holder.
+ * @param {object|undefined|null} wrapper - A wrapper.
+ * @returns {object|undefined|null} The holder, or `wrapper` when it holds no holder.
+ * @internal
+ */
+export function holderNodeOf(wrapper) {
+	return wrapper?.____slothletInternal?.holderNode ?? wrapper;
+}
+
+/**
  * This file's internal bindings, for the files of slothlet's own that use them: each of those files takes them once, as
  * it loads, and anyone else is refused (see `ownBindingsRefusal` in `helpers/instance-imports`).
  * @param {string} consumer - The file asking: its path in slothlet's code folder, without its extension.
@@ -497,7 +510,7 @@ function runtime_unwrapClassInstance(value) {
 export function internals(consumer) {
 	if (!mayTakeInternals(consumer, ["lib/handlers/context-async", "lib/handlers/context-live", "lib/handlers/unified-wrapper"]))
 		throw ownBindingsRefusal("lib/helpers/class-instance-wrapper", import.meta.url);
-	return { runtime_classInstanceCreator, runtime_unwrapClassInstance, runtime_wrapClassInstance, setModuleInstanceCheck };
+	return { runtime_classInstanceCreator, runtime_unwrapClassInstance, runtime_wrapClassInstance, setModuleInstanceCheck, holderNodeOf };
 }
 
 /**

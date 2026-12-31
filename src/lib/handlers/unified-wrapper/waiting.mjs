@@ -2232,14 +2232,13 @@ export function WaitingLayer(Base) {
 							// Code a module handed out, run while no call runs or no call accounts for it, makes the call as its definer,
 							// told by its frames, as its `self` read was (#726). With `references.capture` off only the live caller counts.
 							const ___definerRead = {};
-							// A call the read gate recorded no module for is the host's: whoever's call happens to be running when the
-							// chain loads and the queued call applies did not make it, so the identity ambient at the application is
-							// not the caller's, and the invocation runs as the host made it, as one with no captured caller does
-							// (#595, #1588). So is a call the read gate saw the host's own code make, where a module's call ran it:
-							// the frames said so while the access was synchronous, and the flow the chain applies in is not the
-							// maker's (#1588).
-							const ___hostMadeCall =
-								___capture && __readGateCaller !== null && (__readGateCaller.currentWrapper === null || __readGateCaller.hostMade === true);
+							// A call the read gate saw the host's own code make, where a module's call ran it, is the host's: the
+							// frames said so while the access was synchronous, and the flow the chain applies in is not the maker's
+							// (#1588). A read whose snapshot names no module is not the host's on that alone: the code making it may
+							// be a module's running in a flow that names none (a deferred application the host's arm runs, #1588), and
+							// code a module handed out makes the call as its definer, told by its frames at the call (#726) — the
+							// snapshot the gate took under that flow is not the call's own standing.
+							const ___hostMadeCall = ___capture && __readGateCaller !== null && __readGateCaller.hostMade === true;
 							const ___capturedCallerWrapper = ___hostMadeCall
 								? null
 								: (___liveCallerWrapper ??

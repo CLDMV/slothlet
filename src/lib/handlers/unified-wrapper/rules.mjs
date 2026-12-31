@@ -1281,7 +1281,16 @@ function resolveEnforcedCaller(wrapper, ctxOverride, kept = null, preResolved = 
 		// points (the checks above are straight-line reads of the identity's fields), so the definer read takes
 		// it instead of resolving who is calling once more.
 		const definer = hostRunDefiner(wrapper.____slothlet, false, null, held, identity);
-		if (definer) identity = { ...identity, currentWrapper: definer, ceiling: held.ceiling ?? undefined };
+		if (definer)
+			identity = {
+				...identity,
+				currentWrapper: definer,
+				ceiling: held.ceiling ?? undefined,
+				// Whether the definer read answered from the frames' definer of the code executing, rather than as an
+				// attribution of code the host's own ran for a module that called it (#1524): an entry takes the former
+				// as its caller and leaves the latter to the checks (see runInContext's no-record branch).
+				framesDefiner: held.framesDefiner === true
+			};
 	}
 	const callerWrapper = identity?.currentWrapper;
 	if (!callerWrapper) {
@@ -1938,6 +1947,10 @@ function hostRunDefiner(slothlet, unaccounted = false, resolved = null, held = r
 	if (held?.write && definer?.several) return null;
 	const leaf = definer?.wrapper;
 	if (!leaf || leaf.____slothlet !== slothlet) return null;
+	// The frames' definer of the code executing: the caller the gate resolved is the executing code's own module, not
+	// an attribution of code the host's own ran for a module that called it (#1524) — an entry may take it as its
+	// caller (see resolveEnforcedCaller, which carries the mark onto the identity it enters the call with).
+	if (held) held.framesDefiner = true;
 	// The others the code is held to as well: the leaves further out on the stack, and, for a helper file's own code,
 	// every other module importing the helper.
 	if (held && definer.callers?.length) held.ceiling = Reflect.apply(combineCeilings, undefined, definer.callers);
