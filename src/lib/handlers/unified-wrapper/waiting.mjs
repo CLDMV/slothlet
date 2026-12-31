@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T16:08:02-08:00 (1798416482)
+ *	@Last modified time: 2026-12-31T00:07:51-08:00 (1798704471)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2114,9 +2114,15 @@ export function WaitingLayer(Base) {
 						// member of a node through the node's own read (#2380): it gives the node or the value a loaded read does,
 						// gated as that read is, so a forwarded or late call runs nothing a loaded one would not. Read off the
 						// value behind the node instead, the member carries no gate.
+						const ___isForwarding = ArrayMethods.some(propChain, (prop) => prop === "call" || prop === "apply" || prop === "bind");
 						const ___readAsNode =
-							(wrapper.____slothletInternal.mode === "lazy" && wrapper.____slothletInternal.state.materialized) ||
-							ArrayMethods.some(propChain, (prop) => prop === "call" || prop === "apply" || prop === "bind");
+							(wrapper.____slothletInternal.mode === "lazy" && wrapper.____slothletInternal.state.materialized) || ___isForwarding;
+						// A queued call's walk hands a built-in data member it reads off the node's own read even when the node was
+						// still unloaded when the walk began: the node materializes inside the walk, and a built-in handed off the
+						// value behind it would run the writes its brand calls make without the loaded gate deciding them
+						// (#2367, #2486). The walk's traversal reads stay off the value behind, so it counts no read a loaded
+						// call does not (#1254).
+						const ___handoutAsNode = wrapper.____slothletInternal.mode === "lazy" && !___readAsNode;
 						try {
 							const ___handBack = (value) => handBack(value, () => ___cell.outer);
 							// The calls made before this one through stand-ins of unloaded nodes apply first, in the order they were
@@ -2449,7 +2455,14 @@ export function WaitingLayer(Base) {
 									if (!isInternal && hasOwn(currentWrapper, prop)) {
 										lastObject = current; // Track parent before moving to next property
 										lastImplNode = null;
-										current = ___readAsNode ? ___readAsCaller(currentWrapper.___createProxy(), prop) : currentWrapper[prop];
+										// The own member off the wrapper itself: a plain look that runs nothing, so the built-in among
+										// these can be told apart before the read that hands it out is made.
+										const ___ownMember = currentWrapper[prop];
+										current =
+											___readAsNode ||
+											(___handoutAsNode && ___ownMember !== null && typeof ___ownMember === "object" && builtinKind(___ownMember) !== null)
+												? ___readAsCaller(currentWrapper.___createProxy(), prop)
+												: ___ownMember;
 										continue;
 									}
 									// Check if ____impl is an object before using 'in' operator
@@ -2461,15 +2474,27 @@ export function WaitingLayer(Base) {
 									) {
 										lastObject = currentWrapper.____slothletInternal.impl; // Track parent object
 										lastImplNode = currentWrapper;
+										// The impl member's stored value, without running an accessor (#597 reads once): a plain look that
+										// tells a built-in data value apart before the read that hands it out is made.
+										const ___implMember = onImpl(currentWrapper, (impl) => {
+											const descriptor = Objects.getOwnPropertyDescriptor(impl, prop);
+											return descriptor && "value" in descriptor ? descriptor.value : undefined;
+										});
 										// A built-in whose method the chain is about to call on it as itself is saved first for the runs open, as
 										// one handed out as itself is (see helpers/run-snapshot).
 										if (anyRunOpen() && typeof lastObject === "object" && builtinKind(lastObject) !== null)
 											checkpointHandout(wrapper.____slothlet, lastObject);
 										// Read once, as the node's own read or off the value behind it: an accessor or a Proxy of the
-										// module's runs as that module (#597).
-										current = ___readAsNode
-											? ___readAsCaller(currentWrapper.___createProxy(), prop)
-											: currentWrapper.___readImplMember(prop);
+										// module's runs as that module (#597). A queued call hands a built-in data member, or a member of a
+										// node whose value is itself built-in data, out through the node's own read, so the writes its
+										// brand calls make are decided as the loaded gate decides them (#2367, #2486).
+										current =
+											___readAsNode ||
+											(___handoutAsNode &&
+												(onImpl(currentWrapper, (impl) => builtinKind(impl) !== null) ||
+													(___implMember !== null && typeof ___implMember === "object" && builtinKind(___implMember) !== null)))
+												? ___readAsCaller(currentWrapper.___createProxy(), prop)
+												: currentWrapper.___readImplMember(prop);
 										// A built-in handed out as itself is saved first for the runs open (see helpers/run-snapshot).
 										if (anyRunOpen() && current !== null && typeof current === "object" && builtinKind(current) !== null)
 											checkpointHandout(wrapper.____slothlet, current);
