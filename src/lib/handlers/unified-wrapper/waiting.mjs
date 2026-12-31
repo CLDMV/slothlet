@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-31T00:07:51-08:00 (1798704471)
+ *	@Last modified time: 2026-12-31T00:52:04-08:00 (1798707124)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2455,14 +2455,20 @@ export function WaitingLayer(Base) {
 									if (!isInternal && hasOwn(currentWrapper, prop)) {
 										lastObject = current; // Track parent before moving to next property
 										lastImplNode = null;
-										// The own member off the wrapper itself: a plain look that runs nothing, so the built-in among
-										// these can be told apart before the read that hands it out is made.
-										const ___ownMember = currentWrapper[prop];
+										// The own member's own descriptor: a plain look that runs nothing — an adopted accessor's get
+										// half is user code, and the peek must not run it (#597 reads once).
+										const ___ownDescriptor = Objects.getOwnPropertyDescriptor(currentWrapper, prop);
+										const ___ownAccessor = ___ownDescriptor !== undefined && !("value" in ___ownDescriptor);
+										const ___ownStored = ___ownAccessor ? undefined : ___ownDescriptor.value;
 										current =
 											___readAsNode ||
-											(___handoutAsNode && ___ownMember !== null && typeof ___ownMember === "object" && builtinKind(___ownMember) !== null)
+											(___handoutAsNode &&
+												(___ownAccessor ||
+													(___ownStored !== null && typeof ___ownStored === "object" && builtinKind(___ownStored) !== null)))
 												? ___readAsCaller(currentWrapper.___createProxy(), prop)
-												: ___ownMember;
+												: ___ownAccessor
+													? currentWrapper[prop]
+													: ___ownStored;
 										continue;
 									}
 									// Check if ____impl is an object before using 'in' operator
@@ -2475,11 +2481,15 @@ export function WaitingLayer(Base) {
 										lastObject = currentWrapper.____slothletInternal.impl; // Track parent object
 										lastImplNode = currentWrapper;
 										// The impl member's stored value, without running an accessor (#597 reads once): a plain look that
-										// tells a built-in data value apart before the read that hands it out is made.
-										const ___implMember = onImpl(currentWrapper, (impl) => {
-											const descriptor = Objects.getOwnPropertyDescriptor(impl, prop);
-											return descriptor && "value" in descriptor ? descriptor.value : undefined;
-										});
+										// tells a built-in data value apart before the read that hands it out is made. Only a queued call
+										// needs it — a materialized or forwarding apply reads gated whatever the member is, and the raw
+										// read answers the rest — so a module-Proxy impl's descriptor trap is not run on other applies.
+										const ___implMember = ___handoutAsNode
+											? onImpl(currentWrapper, (impl) => {
+													const descriptor = Objects.getOwnPropertyDescriptor(impl, prop);
+													return descriptor && "value" in descriptor ? descriptor.value : undefined;
+												})
+											: undefined;
 										// A built-in whose method the chain is about to call on it as itself is saved first for the runs open, as
 										// one handed out as itself is (see helpers/run-snapshot).
 										if (anyRunOpen() && typeof lastObject === "object" && builtinKind(lastObject) !== null)

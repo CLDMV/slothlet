@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-31T00:12:26-08:00 (1798704746)
+ *	@Last modified time: 2026-12-31T00:56:33-08:00 (1798707393)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -218,6 +218,54 @@ describe.each(CONFIGS)(
 				["x", 1],
 				["o", { n: 2 }],
 				["z", 9]
+			]);
+		});
+
+		it("a queued brand call answers as the same loaded call does", async () => {
+			await load(DENY);
+			const seen = {};
+			let run;
+			await api.a.caller.go(() => {
+				run = (async () => {
+					seen.queued = await code(() => api.data.store.map.set("b", 2));
+				})();
+			});
+			await run;
+			await api.data.ready();
+			// The queued call is refused; the identical call through the loaded node is refused the same way, and
+			// neither lands. The loaded call is made by the module's caller: the host's own write is the host's.
+			expect(seen.queued).toBe("PERMISSION_DENIED");
+			let loaded = null;
+			await api.a.caller.go(() => {
+				loaded = code(() => api.data.store.map.set("b", 2));
+			});
+			expect(await loaded).toBe("PERMISSION_DENIED");
+			expect([...api.data.store.map]).toEqual([["a", 1]]);
+		});
+
+		it("a queued brand call a caller the rules let write make answers as the same loaded call does", async () => {
+			await load(GRANT);
+			const seen = {};
+			let run;
+			await api.a.caller.go(() => {
+				run = (async () => {
+					seen.queued = await code(() => api.data.store.map.set("b", 2));
+				})();
+			});
+			await run;
+			await api.data.ready();
+			// The queued call lands; the identical call through the loaded node lands as well, made by the
+			// module's caller as the queued one was.
+			expect(seen.queued).toBe(null);
+			let loaded = null;
+			await api.a.caller.go(() => {
+				loaded = code(() => api.data.store.map.set("c", 3));
+			});
+			expect(await loaded).toBe(null);
+			expect([...api.data.store.map]).toEqual([
+				["a", 1],
+				["b", 2],
+				["c", 3]
 			]);
 		});
 
