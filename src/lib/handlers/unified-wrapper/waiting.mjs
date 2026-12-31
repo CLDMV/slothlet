@@ -1325,7 +1325,6 @@ export function WaitingLayer(Base) {
 						// node's own traps answer the takeover when the freeze reaches them: there it waits for the load,
 						// as eager refuses a takeover that reaches one (#2379).
 						assertChange(null, false);
-						assertChange(null);
 						// Closing api structure is refused at once, as a loaded node's is: the kind is the one on the path's entries
 						// and a chain below a node that has not loaded stays queued for the load to judge (#1464).
 						const closing = Reflect.isExtensible(target) ? standInStructureNode(wrapper, propChain) : null;

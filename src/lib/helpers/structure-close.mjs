@@ -143,9 +143,11 @@ export function closeKindOfInternal(internal, wrapper) {
 	if (holdsHanded(internal)) return "data";
 	// A node slothlet made to hold a mount (a parent made on the way to one, the node an inline add mounts) is structure.
 	if (internal.holdsMounts === true) return "structure";
-	// A member of a value that is data is data of that value, at any depth, unless the file exports it under a name of its
-	// own, which the export rules below judge.
-	if (internal.belowData === true && !internal.exportPath) return "data";
+	// A member of a value that is data is data of that value, at any depth, unless it is exported under a name of its
+	// own, which the export rules below judge. A real file records no export path for a member below a data value, and
+	// a path deeper than the export's own name for a member below an export's own path; an inline add's synthetic build
+	// records a path for everything it holds, so the depth — not the path's mere presence — is what tells the two apart.
+	if (internal.belowData === true && (!internal.exportPath || internal.exportPath.length > 1)) return "data";
 	// What an inline add holds has no file to read an export path from: a function or class that is itself an export is
 	// structure, as a module's own leaf is, and anything else, a plain object in it with everything below, is data. A
 	// node the add has made and put nothing on yet has no kind until it does.
