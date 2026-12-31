@@ -3154,6 +3154,33 @@ const viewsShared = {
 };
 
 /**
+ * Who a read a held view is making into a node reads for (see {@link viewsShared.heldStandInRead}): the view's
+ * reader is who the read is made as, and whoever is reading through it a call the reader's standing has to fit
+ * within (#597) — the same answer waiting-proxy creation takes for a chain read through a held view. Null when
+ * no held view is reading through `wrapper`, or when the caller now reading cannot be told.
+ * @param {object} wrapper - The node's wrapper the held view is reading through.
+ * @param {object|null} contextManager - The instance's context manager.
+ * @param {string|undefined} instanceID - The instance's id.
+ * @returns {{currentWrapper: object, ceiling: object|ReadonlyArray<object>|null}|null} The reader, or `null`.
+ * @private
+ */
+const heldViewCaller = (wrapper, contextManager, instanceID) => {
+	const held = viewsShared.heldStandInRead?.wrapper === wrapper ? viewsShared.heldStandInRead : null;
+	if (!held) return null;
+	const liveIdentity = contextManager?.getCallerIdentity?.(instanceID) ?? null;
+	if (!liveIdentity || liveIdentity.unresolved || liveIdentity.unaccounted) return null;
+	const liveReader = liveIdentity.currentWrapper ?? null;
+	return {
+		currentWrapper: held.reader,
+		ceiling: Reflect.apply(combineCeilings, undefined, [
+			held.ceiling,
+			liveReader === held.reader ? null : liveReader,
+			liveReader ? (liveIdentity.ceiling ?? null) : null
+		])
+	};
+};
+
+/**
  * The reader a held view reads for while it reads through a node not loaded yet: a stand-in made for the read is the
  * reader's, so a call through it later is made as the reader, whoever runs it (#597).
  * @type {{wrapper: object, reader: object, ceiling: object|ReadonlyArray<object>|null}|null}
@@ -3739,7 +3766,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 	// loaded yet, which runs its node's code before any gate.
 	// A held view never answers for whoever accesses through it: the access is theirs, and the reader's as well.
 	const asKept = (access) =>
-		!gated || gated === "held" || WeakSetMethods.has(STAND_INS, child) ? access() : inner.___accessAsKept(capturedCaller, access);
+		!gated || gated === "held" || WeakSetMethods.has(STAND_INS, child) ? access() : inner.___accessAsKept(capturedCaller, access, ceiling);
 	// A read through a stand-in says who it reads for to the stand-in alone (see standInKeptRead).
 	const readKept = (access) => {
 		if (gated === "held") {
@@ -4722,6 +4749,7 @@ export function ViewsLayer(Base) {
 					builtinBehind,
 					STAND_INS,
 					viewsShared,
+					heldCaller: heldViewCaller,
 					GIVEN_VIEWS,
 					PINNED_CODE_MEMBERS,
 					RUNTIME_SELVES,
