@@ -7222,9 +7222,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				}
 				refusesFixed = payload.configurable === false;
 			}
-			const sink = refusesFixed
-				? () => refuseViewClose("STRUCTURE_CLOSE_WHERE_DEFINE_VIEW", concatLists(parts, [String(prop)]))
-				: sinkOf();
+			const sink = refusesFixed ? () => refuseViewClose("STRUCTURE_CLOSE_WHERE_DEFINE_VIEW", concatLists(parts, [String(prop)])) : sinkOf();
 			// An outer run's view: the change goes through it, kept by this run. A change the host made on the instance already
 			// (#936) is only kept: the outer view would make it a second time, running a setter again.
 			if (instanceMade && WeakMapMethods.has(RUN_OF_VIEW, real)) {

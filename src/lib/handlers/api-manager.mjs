@@ -53,7 +53,6 @@ import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkIn
 import { dataMemberOf, isFrameworkName, memberKeys } from "#helpers/reserved-keys";
 import { builtinCopy, CURRENT, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
 import { MODULE_ID_SEPARATOR, MODULE_MANIFEST } from "#handlers/metadata";
-import { CREATED_SOURCE } from "#handlers/ownership";
 
 // Node-only static imports resolved via top-level await so `node:*` never
 // enters the static-import graph in browser bundles. fsp (fs/promises) is resolved in the platform
