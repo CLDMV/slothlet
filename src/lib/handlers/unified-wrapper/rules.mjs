@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T20:55:23-08:00 (1798520123)
+ *	@Last modified time: 2026-12-30T13:59:57-08:00 (1798667997)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2870,14 +2870,34 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
 	}
 	let gate = enforceCallAs(wrapper, permissionManager, callerWrapper, targetPath, runtimeContext, callMeta, promote);
 	// Code a caller supplied to another call runs as the supplier, and every call of its ceiling has to allow
-	// the access as well (#597) — checked after the supplier, never instead of it.
+	// the access as well (#597) — checked after the supplier, never instead of it. A ceiling member that is no leaf
+	// of an export — a node standing for a module of the instance, as the every-module hold names them (#1726) — is
+	// no code of the target's file: its co-sign is asked by its rules, where the self-call bypass answers for code
+	// of a file calling its own and would exempt the module the call targets from the hold.
 	for (let i = 0; i < ceilings.length; i++) {
 		const ceiling = ceilings[i];
+		const options = moduleNodeCaller(ceiling) ? RULES_ONLY_CALLER : null;
 		gate = gate
-			? PromiseMethods.then(gate, () => enforceCallAs(wrapper, permissionManager, ceiling, targetPath, runtimeContext, callMeta, true))
-			: enforceCallAs(wrapper, permissionManager, ceiling, targetPath, runtimeContext, callMeta, promote);
+			? PromiseMethods.then(gate, () =>
+					enforceCallAs(wrapper, permissionManager, ceiling, targetPath, runtimeContext, callMeta, true, options)
+				)
+			: enforceCallAs(wrapper, permissionManager, ceiling, targetPath, runtimeContext, callMeta, promote, options);
 	}
 	return gate;
+}
+
+/**
+ * Whether a caller wrapper is a node standing for a module of its instance rather than a leaf of an export's code:
+ * it belongs to a module and records no export path — a folder's node, or a file's own when the file composes its
+ * folder (Rule 8). A leaf whose module origin was never recorded (a leaf built at runtime) reads as a node's too,
+ * and is asked by its rules the same way; a leaf of an export keeps the self-call bypass, for it is code.
+ * @param {object} wrapper - The caller wrapper.
+ * @returns {boolean} True for a node standing for a module.
+ * @private
+ */
+function moduleNodeCaller(wrapper) {
+	const internal = wrapper?.____slothletInternal;
+	return Boolean(internal?.moduleID != null && internal?.exportPath == null && internal?.apiPath);
 }
 
 /**
@@ -2889,12 +2909,15 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
  * @param {string} targetPath - The target's api path.
  * @param {object|null} runtimeContext - The caller's per-request context.
  * @param {PermissionCallMeta} callMeta - `{ args, target }` of the gated call.
- * @param {boolean} promote - Whether the gate may defer to an async principal resolve (#459).
+ * @param {boolean} [promote=false] - Whether the gate may defer to an async principal resolve (#459).
+ * @param {Readonly<{noSelfBypass: true}>|null} [options=null] - Set for a ceiling member standing for a module
+ *   (#1726): the check asks the caller's rules alone — the self-call bypass answers for code of a file calling its
+ *   own, and a module's co-sign is not that.
  * @returns {Promise<void>|undefined} `undefined` when decided synchronously; a Promise when deferred.
  * @throws {SlothletError} PERMISSION_DENIED when the caller is denied.
  * @private
  */
-function enforceCallAs(wrapper, permissionManager, callerWrapper, targetPath, runtimeContext, callMeta, promote) {
+function enforceCallAs(wrapper, permissionManager, callerWrapper, targetPath, runtimeContext, callMeta, promote, options = null) {
 	// The ?? fallbacks are defensive — .apiPath and .filePath are always set on live wrappers.
 	/* v8 ignore start */
 	const callerPath = callerWrapper.____slothletInternal?.apiPath ?? "";
@@ -2920,7 +2943,17 @@ function enforceCallAs(wrapper, permissionManager, callerWrapper, targetPath, ru
 		enforceOptions = PRINCIPAL_GRACE;
 	}
 
-	if (!permissionManager.enforceAccess(callerPath, targetPath, callerFilePath, targetFilePath, runtimeContext, callMeta, enforceOptions)) {
+	if (
+		!permissionManager.enforceAccess(
+			callerPath,
+			targetPath,
+			callerFilePath,
+			targetFilePath,
+			runtimeContext,
+			callMeta,
+			options ? { ...enforceOptions, ...options } : enforceOptions
+		)
+	) {
 		throw new wrapper.____SlothletError("PERMISSION_DENIED", {
 			caller: callerPath,
 			target: segmentsOf(targetPath)
@@ -2934,6 +2967,14 @@ function enforceCallAs(wrapper, permissionManager, callerWrapper, targetPath, ru
  * @private
  */
 const PRINCIPAL_GRACE = Objects.freeze({ principalGrace: true });
+
+/**
+ * Enforcement options for a ceiling member standing for a module (#1726): the check asks the caller's rules alone —
+ * the self-call bypass answers for code of a file calling its own, and a module's co-sign is not that.
+ * @type {Readonly<{ noSelfBypass: true }>}
+ * @private
+ */
+const RULES_ONLY_CALLER = Objects.freeze({ noSelfBypass: true });
 
 /**
  * A caller identity handed to the next call of one wrapper (see {@link applyWithEntry}).

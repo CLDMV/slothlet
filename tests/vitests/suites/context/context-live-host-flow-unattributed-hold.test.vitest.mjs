@@ -44,46 +44,41 @@ describe.each([
 		api = null;
 	});
 
-	// Eager live asks the hold too, but the hold leaves out the module the deferred call targets, so the deny on
-	// px.** does not refuse it where lazy live does (#1726): that row fails against the issue until the hold covers
-	// the target, with the refusal expected.
-	(runtime === "live" && mode === "eager" ? it.fails : it)(
-		"refuses the built module's deferred call under a deny on another module",
-		async () => {
-			api = await slothlet({
-				base: BASE,
-				mode,
-				runtime,
-				silent: true,
-				permissions: { mode: "on", policy: "allow", rules: [{ caller: "px.**", target: "px.**", effect: "deny" }] }
-			});
-			// The host's own call into the api starts the flow, and the build it runs as no module makes the module's
-			// top-level promise: the mark the flow carries must not travel into that build's promises.
-			await api.slothlet.api.add("late", LATE);
-			// The instance's other folder is loaded, so the hold to every module has it to name: the deny rule refuses
-			// the module's deferred call through it.
-			await api.px.marker();
-			api.late.go();
-			// The reaction is let drain with no call of the instance in flight, so its caller is resolved from
-			// nothing in flight rather than from a call that happens to be waiting.
-			await new Promise((resolve) => setImmediate(resolve));
-			const outcome = await api.late.wait();
-			if (runtime === "live" && mode === "lazy") {
-				// Lazy live: the mark stopped at the unattributed run, so the reaction is work of every module of the
-				// instance, and the deny on the module it calls refuses it.
-				expect(outcome).toBe("PERMISSION_DENIED");
-			} else if (runtime === "live") {
-				// Eager live: the hold applies here as it does in lazy — docs/PERMISSIONS.md, "A flow no call waits for",
-				// holds code of the instance that picks up after an await with no call waiting for it to every module of
-				// the instance as well as to its definer. On this mode the hold is asked, but it leaves out the module the
-				// call targets, so the deny on px.** does not refuse it (#1726): until the difference is fixed, the row
-				// fails against the issue.
-				expect(outcome).toBe("PERMISSION_DENIED");
-			} else {
-				// Async: there is no promise-hook path and no inherited mark to stop; the async runtime's own attribution
-				// answers, and the call runs.
-				expect(outcome).toBe("px");
-			}
+	// Eager live asks the hold too, and the hold covers the module the deferred call targets (#1726): the deny
+	// on px.** refuses the call, as it does in lazy live.
+	it("refuses the built module's deferred call under a deny on another module", async () => {
+		api = await slothlet({
+			base: BASE,
+			mode,
+			runtime,
+			silent: true,
+			permissions: { mode: "on", policy: "allow", rules: [{ caller: "px.**", target: "px.**", effect: "deny" }] }
+		});
+		// The host's own call into the api starts the flow, and the build it runs as no module makes the module's
+		// top-level promise: the mark the flow carries must not travel into that build's promises.
+		await api.slothlet.api.add("late", LATE);
+		// The instance's other folder is loaded, so the hold to every module has it to name: the deny rule refuses
+		// the module's deferred call through it.
+		await api.px.marker();
+		api.late.go();
+		// The reaction is let drain with no call of the instance in flight, so its caller is resolved from
+		// nothing in flight rather than from a call that happens to be waiting.
+		await new Promise((resolve) => setImmediate(resolve));
+		const outcome = await api.late.wait();
+		if (runtime === "live" && mode === "lazy") {
+			// Lazy live: the mark stopped at the unattributed run, so the reaction is work of every module of the
+			// instance, and the deny on the module it calls refuses it.
+			expect(outcome).toBe("PERMISSION_DENIED");
+		} else if (runtime === "live") {
+			// Eager live: the hold applies here as it does in lazy — docs/PERMISSIONS.md, "A flow no call waits for",
+			// holds code of the instance that picks up after an await with no call waiting for it to every module of
+			// the instance as well as to its definer, and the hold covers the module the call targets (#1726), so
+			// the deny on px.** refuses it.
+			expect(outcome).toBe("PERMISSION_DENIED");
+		} else {
+			// Async: there is no promise-hook path and no inherited mark to stop; the async runtime's own attribution
+			// answers, and the call runs.
+			expect(outcome).toBe("px");
 		}
-	);
+	});
 });
