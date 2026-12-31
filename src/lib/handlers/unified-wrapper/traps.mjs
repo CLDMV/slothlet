@@ -7,9 +7,9 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-30T16:04:32-08:00 (1798675472)
+ *	@Last modified time: 2027-01-01T08:06:20-08:00 (1798819580)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -3112,10 +3112,29 @@ export function TrapsLayer(Base) {
 					// fronting a value the key no longer holds, or a primitive live accessor whose key now holds
 					// an object (the accessor would hand that object back raw, unwrapped).
 					// A class-instance impl is a live view too (#590): its methods change its own fields.
+					// A data member a merge carried onto the node is not a cache of `impl[prop]` (#2392) when the
+					// value the impl holds at the key is a Proxy: no node can front a user's Proxy, so the
+					// identity comparison below can never answer fresh for the carried wrapper and dropping it
+					// would serve the impl's Proxy raw, unwrapped, and nothing beneath it would be read, listed
+					// or written under the rules. The node holds the carried member as the member itself. A
+					// carried member whose impl value is wrappable is left to the comparison: it decides by
+					// identity whether the carried member still stands for what the impl holds, and a carried
+					// member the impl has since replaced is dropped like any stale cache. A carried accessor is
+					// not protected either: it follows the live-accessor rules the check decides.
+					const carriedMember =
+						wrapperInternal.mergeCarriedKeys != null && SetMethods.has(wrapperInternal.mergeCarriedKeys, prop)
+							? Objects.getOwnPropertyDescriptor(wrapper, prop)
+							: undefined;
+					const carriedImplDesc =
+						carriedMember !== undefined && "value" in carriedMember && wrapperInternal.impl != null
+							? Objects.getOwnPropertyDescriptor(wrapperInternal.impl, prop)
+							: undefined;
+					const carriedProtects = carriedImplDesc !== undefined && "value" in carriedImplDesc && util.types.isProxy(carriedImplDesc.value);
 					if (
 						(wrapperInternal.deferChildAdopt || (!util.types.isProxy(wrapperInternal.impl) && isClassInstance(wrapperInternal.impl))) &&
 						hasOwn(wrapper, prop) &&
-						!runTreeHolds(wrapper, prop)
+						!runTreeHolds(wrapper, prop) &&
+						!carriedProtects
 					) {
 						const liveImpl = wrapperInternal.impl;
 						// A walk taking the node's data looks into no module's own Proxy: its traps are the module's code.
@@ -5962,6 +5981,7 @@ export function TrapsLayer(Base) {
 							wrapper.____slothletInternal.userAssignedKeys == null
 								? undefined
 								: SetMethods.delete(wrapper.____slothletInternal.userAssignedKeys, prop);
+							if (wrapper.____slothletInternal.mergeCarriedKeys) SetMethods.delete(wrapper.____slothletInternal.mergeCarriedKeys, prop);
 							if (wrapper.____slothletInternal.readOnlyKeys) SetMethods.delete(wrapper.____slothletInternal.readOnlyKeys, prop);
 						}
 						if (removed && hasOwn(wrapper, prop)) {
@@ -6091,6 +6111,7 @@ export function TrapsLayer(Base) {
 					wrapper.____slothletInternal.userAssignedKeys == null
 						? undefined
 						: SetMethods.delete(wrapper.____slothletInternal.userAssignedKeys, prop);
+					if (wrapper.____slothletInternal.mergeCarriedKeys) SetMethods.delete(wrapper.____slothletInternal.mergeCarriedKeys, prop);
 					if (wrapper.____slothletInternal.readOnlyKeys) SetMethods.delete(wrapper.____slothletInternal.readOnlyKeys, prop);
 					if (isOwnMember) {
 						const childWrapperRaw = accessorMember ? null : resolveWrapper(childWrapper);
@@ -6794,6 +6815,8 @@ export function TrapsLayer(Base) {
 								}
 								if (heldNode !== null || definedBeforeLoad())
 									SetMethods.add((wrapper.____slothletInternal.userAssignedKeys ??= new Set()), prop);
+								// The definition replaces whatever the node held at the key: a carried member is gone with it.
+								if (wrapper.____slothletInternal.mergeCarriedKeys) SetMethods.delete(wrapper.____slothletInternal.mergeCarriedKeys, prop);
 								return true;
 							}
 							// A sealed node holds its members on the shell (see the preventExtensions trap), where a definition
@@ -6934,6 +6957,8 @@ export function TrapsLayer(Base) {
 								if (internal.readOnlyKeys) SetMethods.delete(internal.readOnlyKeys, prop);
 							} else SetMethods.add((internal.readOnlyKeys ??= new Set()), prop);
 							if (heldNode !== null || definedBeforeLoad()) SetMethods.add((internal.userAssignedKeys ??= new Set()), prop);
+							// The definition replaces whatever the node held at the key: a carried member is gone with it.
+							if (internal.mergeCarriedKeys) SetMethods.delete(internal.mergeCarriedKeys, prop);
 							return true;
 						},
 						(args) => ("value" in args[2] ? args[2].value : NO_STORED_VALUE),

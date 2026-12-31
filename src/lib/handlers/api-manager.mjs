@@ -354,6 +354,24 @@ function heldMember(wrapper, key) {
 }
 
 /**
+ * Record on a node that the member it now holds at `key` was carried there by a merge, not cached from its impl
+ * (#2392): the carried member stands for the same module value the impl holds at the key, each behind its own
+ * wrapper, so the get trap's stale-cache check (which compares the two by identity) must not take the member for a
+ * cache whose underlying moved on and drop it - dropping it would serve the impl's member raw, unwrapped.
+ * @param {object} target - The node the member was carried onto.
+ * @param {string} key - The member's name.
+ * @returns {void}
+ * @private
+ *
+ * @example
+ * markCarriedMember(existingWrapper, "a");
+ */
+function markCarriedMember(target, key) {
+	const internal = target?.____slothletInternal;
+	if (internal != null) SetMethods.add((internal.mergeCarriedKeys ??= new Set()), key);
+}
+
+/**
  * Give a node the member another node holds: an adopted accessor is re-adopted onto the target, any other accessor is copied as it is, and a data member is carried as data.
  * @param {object} target - The node to give it to.
  * @param {object} source - The node that holds it.
@@ -369,6 +387,7 @@ function carryMember(target, source, key) {
 		// An accessor a module's own getter was adopted as runs on the node that now holds it, so what it reads is read
 		// under that node's rules; any other accessor is copied as it is. Neither runs the getter here (#2131, #1469).
 		unifiedWrapperOwn.UnifiedWrapper._copyMember(source, target, key);
+		markCarriedMember(target, key);
 		return;
 	}
 	Objects.defineProperty(target, key, {
@@ -378,6 +397,7 @@ function carryMember(target, source, key) {
 		enumerable: true,
 		configurable: true
 	});
+	markCarriedMember(target, key);
 }
 
 /**
