@@ -4,7 +4,7 @@
  * @extends ComponentBase
  * @package
  */
-export class LazyMode extends ComponentBase {
+export class LazyMode {
     static slothletProperty: string;
     /**
      * Create LazyMode instance.
@@ -61,5 +61,4 @@ export class LazyMode extends ComponentBase {
         rootUnwrap?: boolean | undefined;
     }): Promise<Object>;
 }
-import { ComponentBase } from "#factories/component-base";
 //# sourceMappingURL=lazy.d.mts.map

@@ -12,7 +12,7 @@
  * const assignment = new ApiAssignment(slothlet);
  * assignment.assignToApiPath(api, "math", mathWrapper, {});
  */
-export class ApiAssignment extends ComponentBase {
+export class ApiAssignment {
     static slothletProperty: string;
     /**
      * Create an ApiAssignment instance.
@@ -126,5 +126,4 @@ export class ApiAssignment extends ComponentBase {
         removeMissing?: boolean | undefined;
     }): Promise<void>;
 }
-import { ComponentBase } from "#factories/component-base";
 //# sourceMappingURL=api-assignment.d.mts.map

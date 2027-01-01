@@ -5,7 +5,7 @@
  * @extends ComponentBase
  * @package
  */
-export class ModesProcessor extends ComponentBase {
+export class ModesProcessor {
     static slothletProperty: string;
     /**
      * Creates a new ModesProcessor instance.
@@ -56,7 +56,7 @@ export class ModesProcessor extends ComponentBase {
      * @returns {Proxy} Lazy unified wrapper
      * @public
      */
-    public createLazySubdirectoryWrapper(dir: Object, apiPath: string, moduleID?: string, sourceFolder?: string, cacheBust?: any, fileFolderCollisionImpl?: Object, collisionMode?: string, collisionContext?: string): ProxyConstructor;
+    public createLazySubdirectoryWrapper(dir: Object, apiPath: string, moduleID?: string, sourceFolder?: string, cacheBust?: any, fileFolderCollisionImpl?: Object, collisionMode?: string, collisionContext?: string, joinedFile?: boolean): ProxyConstructor;
     /**
      * Apply root contributor pattern - merge API into root function
      * @param {Object} api - API object with properties
@@ -69,5 +69,4 @@ export class ModesProcessor extends ComponentBase {
     public applyRootContributor(api: Object, rootFunction: Function | null, mode: string): Promise<Object | Function>;
     #private;
 }
-import { ComponentBase } from "#factories/component-base";
 //# sourceMappingURL=modes-processor.d.mts.map

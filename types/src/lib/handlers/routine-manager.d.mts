@@ -17,7 +17,7 @@
  * @extends ComponentBase
  * @public
  */
-export class RoutineManager extends ComponentBase {
+export class RoutineManager {
     static slothletProperty: string;
     /**
      * Create a RoutineManager instance.
@@ -289,7 +289,7 @@ export class RoutineManager extends ComponentBase {
      * // ...buildAPI runs, candidate is rejected...
      * routineManager.revertSpeculativeSubtree(apiToMerge, "same-mod", "thing", priorEntries);
      */
-    public revertSpeculativeSubtree(api: object, moduleID: string, path: string, priorEntries: Map<string, Function>, visited?: WeakSet<any>): void;
+    public revertSpeculativeSubtree(api: object, moduleID: string, path: string, priorEntries: Map<string, Function>, visited?: WeakSet): void;
     /**
      * Revert every speculative raw contribution currently on record for a module, driven by the
      * module's own current `raw` entries rather than a candidate api-tree reference
@@ -498,5 +498,4 @@ export class RoutineManager extends ComponentBase {
     public rebuildStacks(api: object): Promise<void>;
     #private;
 }
-import { ComponentBase } from "#factories/component-base";
 //# sourceMappingURL=routine-manager.d.mts.map

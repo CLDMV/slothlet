@@ -120,13 +120,17 @@ export class Builder extends ComponentBase {
 			// "synthetic" for a mount at the root. An empty prefix is a root mount — no parts at all, not a
 			// one-piece split of an empty string, which would name the build "" and fail the check below.
 			syntheticName = (apiPathPrefix === "" ? undefined : ArrayMethods.pop(splitText(apiPathPrefix, "."))) ?? "synthetic",
-			noBase = false
+			noBase = false,
+			// A scan made before the build (#2139): the lazy merge's pre-build walk scans the add's
+			// folder to find the existing nodes to load, and hands the scan here so the build does not
+			// scan the same folder twice. The no-base and synthetic builds below still set their own.
+			preloadedStructure: preloadedStructureOption = null
 		} = options;
 
 		// Synthetic / in-memory build (#117): build the API from supplied exports rather than a
 		// directory. A single synthetic "file" carries the `{ default?, ...named }` exports and
 		// flows through the same flatten + wrap pipeline a real file would. `dir` is not required.
-		let preloadedStructure = null;
+		let preloadedStructure = preloadedStructureOption;
 		let effectiveDir = dir;
 		// Gate on presence (`!= null`), not truthiness: a present-but-falsy syntheticExports (e.g. ""
 		// or 0) signals synthetic intent and must hit the structured synthetic validation below, not

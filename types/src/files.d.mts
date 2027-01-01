@@ -72,7 +72,6 @@ declare function importmap(base?: string): Promise<{
         };
     };
 }>;
-import { createManifestResolver } from "#helpers/manifest-resolver";
 /**
  * The importmap entries of any package, from its `exports`. Node only.
  * @param {string} root - The package's folder.

@@ -1,4 +1,4 @@
-export class VersionManager extends ComponentBase {
+export class VersionManager {
     [x: number]: () => VersionManager;
     static slothletProperty: string;
     /**
@@ -287,5 +287,4 @@ export class VersionManager extends ComponentBase {
     shutdown(): void;
     #private;
 }
-import { ComponentBase } from "#factories/component-base";
 //# sourceMappingURL=version-manager.d.mts.map

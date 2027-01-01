@@ -4,7 +4,7 @@
  * @extends ComponentBase
  * @package
  */
-export class EagerMode extends ComponentBase {
+export class EagerMode {
     static slothletProperty: string;
     /**
      * Create EagerMode instance.
@@ -50,5 +50,4 @@ export class EagerMode extends ComponentBase {
         rootUnwrap?: boolean | undefined;
     }): Promise<Object>;
 }
-import { ComponentBase } from "#factories/component-base";
 //# sourceMappingURL=eager.d.mts.map

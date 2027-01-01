@@ -129,7 +129,7 @@ export function scheduleMacrotask(fn: Function, hosts?: {
     setImmediate: Function | undefined;
     MessageChannel: Function | undefined;
     setTimeout: Function;
-}, clock?: import("#helpers/clock").Clock): void;
+}, clock?: any): void;
 /**
  * `value instanceof ctor` as the language answers it, without any `Symbol.hasInstance` a module gave the class: a
  * module can give a global class (`Promise`, `Error`) one of its own, which an `instanceof` in slothlet's code would run

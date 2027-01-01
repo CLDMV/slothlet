@@ -4,7 +4,7 @@
  * @extends ComponentBase
  * @package
  */
-export class Utilities extends ComponentBase {
+export class Utilities {
     static slothletProperty: string;
     /**
      * Check if value is a plain object
@@ -61,5 +61,4 @@ export class Utilities extends ComponentBase {
      */
     public generateId(prefix?: string): string;
 }
-import { ComponentBase } from "#factories/component-base";
 //# sourceMappingURL=utilities.d.mts.map

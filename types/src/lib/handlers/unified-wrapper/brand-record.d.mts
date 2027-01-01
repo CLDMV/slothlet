@@ -23,7 +23,6 @@ export function registryKind(value: any): string | undefined;
  * @internal
  */
 export function internals(consumer: string): object;
-import { UNHANDLED } from "#helpers/builtins-join";
 /** @type {typeof recordKit} */
 declare const guarded_recordKit: typeof recordKit;
 /** @type {typeof enrollFront} */

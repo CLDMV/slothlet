@@ -17,7 +17,7 @@ export const MODULE_ID_SEPARATOR: string;
  * @internal
  */
 export const MODULE_MANIFEST: symbol;
-export class Metadata extends ComponentBase {
+export class Metadata {
     [x: number]: () => Metadata;
     static slothletProperty: string;
     /**
@@ -230,7 +230,7 @@ export class Metadata extends ComponentBase {
      */
     exportUserState(): {
         globalMetadata: Object;
-        userMetadataStore: Map<any, any>;
+        userMetadataStore: Map;
     };
     /**
      * Restore user-managed metadata state after a fresh load.
@@ -250,7 +250,7 @@ export class Metadata extends ComponentBase {
      */
     importUserState(state: {
         globalMetadata: Object;
-        userMetadataStore: Map<any, any>;
+        userMetadataStore: Map;
     }): any;
     /**
      * Start keeping which user metadata is written to this handler, for a full reload that has just read its state
@@ -332,5 +332,4 @@ export class Metadata extends ComponentBase {
     public callerWrapper(): object | null;
     #private;
 }
-import { ComponentBase } from "#factories/component-base";
 //# sourceMappingURL=metadata.d.mts.map

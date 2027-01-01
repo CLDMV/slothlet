@@ -1,10 +1,8 @@
-declare const SlothletError_base: any;
 /**
  * Custom error class for Slothlet-specific errors with details and i18n
  * @public
  */
-export class SlothletError extends SlothletError_base {
-    [x: string]: any;
+export class SlothletError {
     /**
      * Renders a thrown value for message interpolation.
      *
@@ -96,5 +94,4 @@ export class SlothletWarning {
      */
     toString(): string;
 }
-export {};
 //# sourceMappingURL=errors.d.mts.map

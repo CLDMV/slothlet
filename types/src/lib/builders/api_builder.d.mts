@@ -12,7 +12,7 @@
  * const builder = new ApiBuilder(slothlet);
  * const api = await builder.buildFinalAPI(userApi);
  */
-export class ApiBuilder extends ComponentBase {
+export class ApiBuilder {
     static slothletProperty: string;
     /**
      * Create an ApiBuilder instance.
@@ -102,5 +102,4 @@ export type I18nNamespace = {
      */
     t: Function;
 };
-import { ComponentBase } from "#factories/component-base";
 //# sourceMappingURL=api_builder.d.mts.map

@@ -300,7 +300,7 @@ export class LiveContextManager {
      * @returns {Object} Created context store
      * @public
      */
-    public initialize(instanceID: string, config?: Object, clock?: import("#helpers/clock").Clock): Object;
+    public initialize(instanceID: string, config?: Object, clock?: any): Object;
     /**
      * Count an instance as one with permissions on (see {@link LiveContextManager#holdFlowStarters}): at its start with them
      * on, and when they are switched on later. Counted once; a later switch off does not count it down (a run's copy or a
@@ -570,8 +570,6 @@ export type CapturedPromiseHooks = {
      */
     createHook?: ((arg0: object) => () => void) | undefined;
 };
-import { parseStackFrame } from "#handlers/frame-placement";
-import { toComparablePath } from "#handlers/frame-placement";
 /**
  * The entry of a callback the host registered while calls were in flight (a listener, a resource's scope): the host's,
  * as {@link HOST_ENTRY} is, rather than whichever call is suspended when it runs. Who set it off is kept with it: code
