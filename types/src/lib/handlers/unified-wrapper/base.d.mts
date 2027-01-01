@@ -63,7 +63,7 @@ export class WrapperBase {
      * The instance's clock, or the one slothlet loaded with for an instance (a test's stand-in) that has none.
      * @returns {import("#helpers/clock").Clock} The clock.
      */
-    get ____clock(): import("#helpers/clock").Clock;
+    get ____clock(): any;
     /**
      * The instance's id.
      * @returns {string} The id.

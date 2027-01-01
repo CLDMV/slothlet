@@ -14,7 +14,7 @@
  */
 export function readStack(format: (arg0: Error, arg1: Array<object>) => unknown, { limit, error, skip }?: {
     limit?: number | undefined;
-    error?: Error | undefined;
+    error?: any;
     skip?: Function | undefined;
 }): {
     value: unknown;

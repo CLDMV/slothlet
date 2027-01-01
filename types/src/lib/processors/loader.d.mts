@@ -119,7 +119,7 @@ export function typeGenerationWorkerPath(): string;
  * // "https://app.test/api/math.mjs?v=3&slothlet_instance=abc&module=mod1"
  */
 export function withInstanceQuery(specifier: string | URL, instanceID?: string, moduleID?: string, cacheBust?: number | string | null): string;
-export class Loader extends ComponentBase {
+export class Loader {
     static slothletProperty: string;
     /**
      * How many of a file's imported URLs {@link Loader#importedURLs} keeps.
@@ -168,6 +168,15 @@ export class Loader extends ComponentBase {
      * loader.isLoading(); // false
      */
     public isLoading(): boolean;
+    /**
+     * Whether this loader is importing a file under a URL that carries an instance tag now.
+     * @param {string} tag - The tag.
+     * @returns {boolean} True when it is.
+     * @public
+     * @example
+     * loader.loadsUnderTag("slothlet_1"); // false
+     */
+    public loadsUnderTag(tag: string): boolean;
     /**
      * Every load of a file this loader is running now, by the file's comparable path (see {@link Loader#loadingFile}),
      * however many there are.
@@ -318,5 +327,4 @@ export class Loader extends ComponentBase {
     public extractExports(module: Object, filePath?: string): Object;
     #private;
 }
-import { ComponentBase } from "#factories/component-base";
 //# sourceMappingURL=loader.d.mts.map

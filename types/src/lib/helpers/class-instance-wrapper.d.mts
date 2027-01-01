@@ -98,7 +98,7 @@ declare function runtime_classInstanceCreator(value: any): object | null;
  * // Wrap a class instance to preserve context
  * const wrappedInstance = runtime_wrapClassInstance(instance, contextManager, instanceID, instanceCache, creatingWrapper);
  */
-declare function runtime_wrapClassInstance(instance: object, contextManager: object, instanceID: string, instanceCache: WeakMap<any, any>, capturedWrapper?: object): ProxyConstructor;
+declare function runtime_wrapClassInstance(instance: object, contextManager: object, instanceID: string, instanceCache: WeakMap, capturedWrapper?: object): ProxyConstructor;
 /**
  * @function runtime_unwrapClassInstance
  * @package

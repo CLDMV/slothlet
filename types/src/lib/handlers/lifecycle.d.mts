@@ -1,4 +1,4 @@
-export class Lifecycle extends ComponentBase {
+export class Lifecycle {
     [x: number]: () => Lifecycle;
     /**
      * Where this component should be mounted on the Slothlet instance
@@ -15,7 +15,7 @@ export class Lifecycle extends ComponentBase {
     internalSubscribers: Map<string, Set<Function>>;
     /** @type {Map<string, Map<Function, unknown>>} */
     subscriberReaders: Map<string, Map<Function, unknown>>;
-    eventLog: any[];
+    eventLog: any;
     maxLogSize: any;
     /**
      * Subscribe to lifecycle event
@@ -131,5 +131,4 @@ export class Lifecycle extends ComponentBase {
     emitInternal(event: string, data: object): Promise<void>;
     #private;
 }
-import { ComponentBase } from "#factories/component-base";
 //# sourceMappingURL=lifecycle.d.mts.map

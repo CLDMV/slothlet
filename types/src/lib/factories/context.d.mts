@@ -11,19 +11,19 @@ export function internals(consumer: string): object;
  * @type {import("#handlers/context-async").AsyncContextManager}
  * @public
  */
-export const contextManager: import("#handlers/context-async").AsyncContextManager;
+export const contextManager: any;
 /**
  * Async runtime for runtime exports
  * @type {import("#handlers/context-async").AsyncContextManager}
  * @public
  */
-export const asyncRuntime: import("#handlers/context-async").AsyncContextManager;
+export const asyncRuntime: any;
 /**
  * Live runtime for runtime exports
  * @type {import("#handlers/context-live").LiveContextManager}
  * @public
  */
-export const liveRuntime: import("#handlers/context-live").LiveContextManager;
+export const liveRuntime: any;
 /**
  * Get context manager for specified runtime type: the guarded manager (see `guardInternal`).
  * @param {string} runtime - Runtime type ("async" or "live")

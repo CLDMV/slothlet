@@ -66,7 +66,7 @@ export type SlothletOptions = {
      * - `"lazy"` — modules are loaded on first access via a Proxy.
      * Also accepted: `"immediate"` / `"preload"` (eager aliases); `"deferred"` / `"proxy"` (lazy aliases).
      */
-    mode?: "lazy" | "eager" | undefined;
+    mode?: "eager" | "lazy" | undefined;
     /**
      * - Context propagation runtime.
      * - `"async"` — AsyncLocalStorage (Node.js built-in, recommended for production).
@@ -80,7 +80,7 @@ export type SlothletOptions = {
      * - `"instance"` — once per instance: every api file importing the helper shares one copy, and so its module state.
      * - `"module"` — once per importing api file: each api file gets its own copy of every helper it imports, so helper state is not shared between api files, and the permission system can tell which api file a helper's code runs for. Node and the vite plugin only; a browser build keeps one copy.
      */
-    helpers?: "module" | "instance" | undefined;
+    helpers?: "instance" | "module" | undefined;
     /**
      * - Directory traversal depth. `Infinity` scans all subdirectories (default). `0` scans only the root.
      */
@@ -143,8 +143,8 @@ export type SlothletOptions = {
      */
     override?: boolean | undefined;
     /**
-     * - Enable or disable runtime mutation surfaces. `freeze: true` (experimental, off by default, read once when the instance is created) allows freezing, sealing and closing the api itself.
-     * Object with boolean keys: `add`, `remove`, `reload` (`api.slothlet.api.*`), `permissions` (`api.slothlet.permissions.*` rule changes), `events` (`api.slothlet.event.rules.*`) and `freeze` (the api's own structure), all default `true` except `freeze`.
+     * - Enable or disable runtime mutation surfaces.
+     * Object with boolean keys: `add`, `remove`, `reload` (`api.slothlet.api.*`), `permissions` (`api.slothlet.permissions.*` rule changes) and `events` (`api.slothlet.event.rules.*`), all default `true`.
      */
     mutations?: object | undefined;
     /**
@@ -162,7 +162,7 @@ export type SlothletOptions = {
     /**
      * - Fallback when no rule matches.
      */
-    policy?: "deny" | "allow" | undefined;
+    policy?: "allow" | "deny" | undefined;
     /**
      * - Audit level; `true`/`false` normalize to `"default"`.
      */
@@ -188,7 +188,7 @@ export type SlothletOptions = {
          * `"fast"` wraps nothing, keeping `===` for returned functions, and tells every definer from the stack, refusing where
          * it cannot. See [PERMISSIONS.md](docs/PERMISSIONS.md#code-a-module-hands-out-runs-as-its-definer).
          */
-        attribution?: "fast" | "precise" | undefined;
+        attribution?: "precise" | "fast" | undefined;
         /**
          * - A function read out of the api keeps its reader's identity.
          */

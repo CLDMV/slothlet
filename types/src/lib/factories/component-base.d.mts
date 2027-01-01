@@ -111,7 +111,7 @@ export class ComponentBase {
      * @example
      * const stamp = this.clock.now();
      */
-    get clock(): import("#helpers/clock").Clock;
+    get clock(): any;
     /**
      * Get Slothlet instance ID.
      * @returns {string} Slothlet instance identifier.
