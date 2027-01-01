@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T00:00:00-08:00 (1798790400)
+ *	@Last modified time: 2027-01-01T06:54:19-08:00 (1798815259)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,7 +25,8 @@
  * which refuses a read with no attributed caller outright (#508) — `PERMISSION_DENIED` escaped uncaught and the api
  * never opened. The same walk runs at an `api.add`, so a module added after the open crashed the composition the
  * same way. The rows pin: the open resolves on every mode and runtime, the owner reads what it held, a guest's read
- * of the member is refused, and the same shape composes through `api.add`.
+ * of the member is refused, a member whose value is an object opens with none of the module's code run (the walk
+ * lists the value's accessor without running it), and the same shape composes through `api.add`.
  *
  * @module tests/vitests/suites/permissions/frozen-builtin-private-open
  */
@@ -48,6 +49,9 @@ value._key = "K";
 Object.freeze(value);
 export default value;
 `,
+	"api/nested.mjs": `const value = { held: "H", _priv: { get boom() { throw new Error("walked"); } } };
+export default value;
+`,
 	"extra/frozen-add.mjs": `const value = new Map([["b", 2]]);
 value._stamp = "S";
 Object.freeze(value);
@@ -60,6 +64,7 @@ export const stamp = () => self.later.frozenAdd._stamp;
 export const key = () => self.map._key;
 export const held = () => self.plain._key;
 export const laterStamp = () => self.later.frozenAdd._stamp;
+export const priv = () => self.nested._priv;
 `,
 	"guest/look.mjs": `import { self } from "@cldmv/slothlet/runtime";
 export const readKey = () => self.map._key;
@@ -124,6 +129,17 @@ describe.each([
 		expect(await api.own.held(), "the owner reads the plain object's member").toBe("K");
 		expect(await answer(() => api.guest.look.readKey()), "the guest's read of the Map's member").toBe("ERR:PERMISSION_DENIED");
 		expect(await answer(() => api.guest.look.readHeld()), "the guest's read of the plain object's member").toBe("ERR:PERMISSION_DENIED");
+	});
+
+	it("a private member holding an object opens, and the walk runs none of the module's code", async () => {
+		const api = await openApi();
+		// The getter throws if anything runs it, so the open resolving is the pin: the walk listed the
+		// member's value without running its accessor. What another module's read of the member answers is
+		// the wrapper's own handout deciding (an object-valued member is handed out as the node standing for
+		// it, whose members decide at their own paths), and an accessor run a host-side look at the read value
+		// makes is refused with no caller — the wrapper's own answering either way, not the walk, and not this
+		// issue's shape.
+		expect(await api.own.priv(), "the owner reads the member's own object").toBeTypeOf("object");
 	});
 
 	it("a module of the same shape added after the open composes, and its member stays held", async () => {
