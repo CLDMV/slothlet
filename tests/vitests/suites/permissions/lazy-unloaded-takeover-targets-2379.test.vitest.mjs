@@ -808,7 +808,9 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 		 */
 		const boot = async (mode, permissions, foreign = false) => {
 			api = await slothlet(
-				permissions ? { base: BASE, mode, runtime, silent: true, permissions } : { base: BASE, mode, runtime, silent: true }
+				permissions
+					? { base: BASE, mode, runtime, silent: true, api: { mutations: { freeze: true } }, permissions }
+					: { base: BASE, mode, runtime, silent: true, api: { mutations: { freeze: true } } }
 			);
 			if (foreign) await api.slothlet.api.add("foreign", FOREIGN, { id: "foreign" });
 			return api;
