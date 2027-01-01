@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-30T13:03:20-08:00 (1798664600)
+ *	@Last modified time: 2026-12-31T22:54:59-08:00 (1798786499)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -203,6 +203,7 @@ let trustedRootOwn,
 	selfView,
 	builtinBehind,
 	selfDataView,
+	holdsPrivateRefused,
 	standsForSameValue,
 	isApiNode,
 	inheritedAtStart,
@@ -6132,7 +6133,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					const writeParts = typeof prop === "string" ? concatLists(parts, [prop]) : parts;
 					// The copy view is the module it is handed to's: a write another module's code makes through it has to be
 					// that module's to make as well, judged as the write is made.
-					if (writer !== null && slothlet.handlers.apiManager.ownershipEnforced() && !mayWritePath(slothlet, writer, writeParts))
+					// A copy holding a private member of its own is handed as the view, whose reads, listings and changes of
+					// the member are refused as the node's own are (#2585): the bare copy would answer and take them. The
+					// host, and a run with no module writing, read the copy as it is.
+					if (
+						writer !== null &&
+						slothlet.handlers.apiManager.ownershipEnforced() &&
+						(holdsPrivateRefused(copy, writer, slothlet, writeParts) || !mayWritePath(slothlet, writer, writeParts))
+					)
 						return selfDataView(copy, writer, slothlet, writeParts, undefined, true);
 					return copy;
 				}
@@ -9915,6 +9923,7 @@ export function RunLayer(Base) {
 					selfView = methods.self.view;
 					builtinBehind = methods.views.builtinBehind;
 					selfDataView = methods.views.dataView;
+					holdsPrivateRefused = methods.views.holdsPrivateRefused;
 					standsForSameValue = methods.views.sameStandingValue;
 					isApiNode = methods.is.apiNode;
 					isTerminalData = methods.is.terminalData;

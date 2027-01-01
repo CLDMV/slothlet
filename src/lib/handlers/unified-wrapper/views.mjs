@@ -1001,8 +1001,17 @@ function selfDataView(value, reader, slothlet, parts, through, forced = false) {
 	// The host owns the whole tree: it is handed the value itself, as is a module that may change it.
 	if (reader === HOST_READER) return value;
 	// A view made for the running reader is handed out only to a reader a write rule holds at the path, so its
-	// children are views too, whatever stands when one is made: each write is judged when it is made.
-	if (!forced && reader !== UNATTRIBUTED_READER && reader !== RUNNING_READER && readerMayWrite(slothlet, reader, parts)) return value;
+	// children are views too, whatever stands when one is made: each write is judged when it is made. A value holding
+	// a private member of its own is held as the view all the same (#2585): the write standing would hand the value
+	// itself, and the member would answer and take ungated, as a member of the node would not.
+	if (
+		!forced &&
+		reader !== UNATTRIBUTED_READER &&
+		reader !== RUNNING_READER &&
+		readerMayWrite(slothlet, reader, parts) &&
+		!holdsPrivateRefused(value, reader, slothlet, parts)
+	)
+		return value;
 	let byReader = WeakMapMethods.get(SELF_DATA_VIEW_CACHE, value);
 	if (!byReader) {
 		byReader = new WeakMap();
@@ -1042,12 +1051,85 @@ function selfDataView(value, reader, slothlet, parts, through, forced = false) {
 		// the writer from.
 		if (reader === RUNNING_READER) {
 			assertOwnedWriteRunning(slothlet, target);
+			refusePrivate(prop);
 			return;
 		}
 		const writer = selfRootWriter(slothlet, reader, target);
 		if (writer !== null) slothlet.handlers.apiManager.assertOwnedWrite(target, writer);
 		assertReaderWrite(slothlet, reader, writer, target);
+		refusePrivate(prop);
 	};
+	// A private member (`_`-prefixed) the value holds of its own is the module's that owns the path the value is read
+	// at, as a member of a node is (#2585): module code privacy refuses reading it, describing it and changing it,
+	// with the error a read of the member's path gets, and lists it none. A view held to one reader answers for that
+	// reader (a node a module kept says who it reads for); one held to whoever runs decides for the module executing,
+	// as a read of the member's path is.
+	const holderPath = ArrayMethods.join(parts, ".");
+	const privatePath = (prop) => (holderPath === "" ? String(prop) : `${holderPath}.${prop}`);
+	const holderNode = () => {
+		for (let count = parts.length; count >= 0; count--) {
+			const node = nodeAtPath(slothlet, ArrayMethods.join(copyList(parts, 0, count), "."));
+			if (node !== null) return node;
+		}
+		return null;
+	};
+	const privateRefused = (prop) => {
+		if (typeof prop !== "string" || StringMethods.charCodeAt(prop, 0) !== 95) return null;
+		const permissionManager = slothlet.handlers?.permissionManager;
+		if (!permissionManager?.isEnabled() || !permissionManager.isReadGatingEnabled()) return null;
+		if (!hasOwn(raw, prop)) return null;
+		if (reader !== RUNNING_READER && reader !== UNATTRIBUTED_READER) {
+			const readerInternal = reader?.____slothletInternal;
+			if (!readerInternal) return null;
+			if (
+				permissionManager.mayReachPrivate(
+					String(readerInternal.apiPath ?? ""),
+					holderPath,
+					readerInternal.filePath ?? null,
+					holderFilePath(slothlet, parts)
+				)
+			)
+				return null;
+			return String(readerInternal.apiPath ?? "");
+		}
+		const holder = holderNode();
+		if (holder === null) {
+			// No node stands at the path the view was made at (a value handed out at a path no node fronts): there is
+			// no node to decide the member's privacy with, so the read is refused — a view of the running reader is
+			// only handed out to a reader the member is refused (#2585), and a reader of no attribution is denied
+			// outright, as an unattributed read is (#512).
+			return reader === RUNNING_READER ? String(runningModuleReader(slothlet)?.____slothletInternal?.apiPath ?? "") : "";
+		}
+		const decision = readGateDecision(holder, privatePath(prop));
+		return decision.allowed ? null : String(decision.caller ?? "");
+	};
+	const refusePrivate = (prop) => {
+		const callerPath = privateRefused(prop);
+		if (callerPath === null) return;
+		throw new slothlet.SlothletError("PERMISSION_DENIED", { caller: callerPath, target: segmentsOf(privatePath(prop)) });
+	};
+	// A private member left out of what the view lists, describes and reports holding, for code privacy keeps it from:
+	// one it holds fixed has to be listed and reported held (proxy invariants): it is described holding a stand-in for
+	// its value (heldDescriptor), and reading it is refused.
+	const privateHidden = (prop) => {
+		if (privateRefused(prop) === null) return false;
+		const descriptor = Reflect.getOwnPropertyDescriptor(raw, prop);
+		return !descriptor || (descriptor.configurable && Reflect.isExtensible(raw));
+	};
+	const privateName = (prop) => typeof prop === "string" && StringMethods.charCodeAt(prop, 0) === 95;
+	const standIns = new Map();
+	const standIn = (prop, value) => {
+		if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+		const known = MapMethods.get(standIns, prop);
+		if (known !== undefined && known.value === value) return known.standIn;
+		const made = checkedStandIn(() => refusePrivate(prop), value);
+		MapMethods.set(standIns, prop, { value, standIn: made });
+		return made;
+	};
+	const heldDescriptor = (prop, descriptor) =>
+		"value" in descriptor
+			? { __proto__: null, ...descriptor, value: standIn(prop, descriptor.value) }
+			: { __proto__: null, ...descriptor, get: standIn(prop, descriptor.get), set: standIn(prop, descriptor.set) };
 	let view = null;
 	const held = (child) => (child === raw ? view : selfMemberOf(child, reader, slothlet, parts, null, record));
 	const memberAt = (prop, child) =>
@@ -1070,7 +1152,7 @@ function selfDataView(value, reader, slothlet, parts, through, forced = false) {
 		}
 		const fixed = Reflect.getOwnPropertyDescriptor(shadow, prop);
 		if (fixed && !fixed.configurable && "value" in fixed && !fixed.writable) return fixed;
-		const shown = shownDescriptor(prop, descriptor);
+		const shown = privateName(prop) ? heldDescriptor(prop, descriptor) : shownDescriptor(prop, descriptor);
 		if (!descriptor.configurable || !Reflect.isExtensible(shadow)) Reflect.defineProperty(shadow, prop, shown);
 		return shown;
 	};
@@ -1086,7 +1168,11 @@ function selfDataView(value, reader, slothlet, parts, through, forced = false) {
 			const descriptors = Objects.getOwnPropertyDescriptors(raw);
 			for (let ofIndex = 0, ofList = Reflect.ownKeys(descriptors); ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];
-				Reflect.defineProperty(shadow, key, shownDescriptor(key, descriptors[key]));
+				Reflect.defineProperty(
+					shadow,
+					key,
+					privateName(key) ? heldDescriptor(key, descriptors[key]) : shownDescriptor(key, descriptors[key])
+				);
 			}
 			Reflect.setPrototypeOf(shadow, viewedProto());
 			Reflect.preventExtensions(shadow);
@@ -1257,6 +1343,7 @@ function selfDataView(value, reader, slothlet, parts, through, forced = false) {
 			__proto__: null,
 			get(_, prop) {
 				mirrorClosed();
+				refusePrivate(prop);
 				const fixed = Reflect.getOwnPropertyDescriptor(shadow, prop);
 				if (fixed && !fixed.configurable && "value" in fixed && !fixed.writable) return fixed.value;
 				// The language's own member is the one the language defined: a module's change to a built-in's prototype never
@@ -1287,15 +1374,17 @@ function selfDataView(value, reader, slothlet, parts, through, forced = false) {
 			},
 			getOwnPropertyDescriptor(_, prop) {
 				mirrorClosed();
+				if (privateHidden(prop)) return undefined;
 				return mirror(prop);
 			},
 			has(_, prop) {
 				mirrorClosed();
+				if (privateHidden(prop)) return false;
 				return Reflect.has(raw, prop);
 			},
 			ownKeys() {
 				mirrorClosed();
-				return Reflect.ownKeys(raw);
+				return filterList(Reflect.ownKeys(raw), (key) => !privateHidden(key));
 			},
 			getPrototypeOf() {
 				mirrorClosed();
@@ -1383,7 +1472,61 @@ function dataHandoutAt(wrapper, parts, value, access = null) {
 		// assertOwnedWriteRunning), so the same reader gets the same answer wherever the view reached the writer.
 		return selfDataView(value, RUNNING_READER, slothlet, parts, undefined, true);
 	}
+	// A value holding a private member of its own is handed as the view, whose reads, listings and changes of the
+	// member are gated as a read of the member's path is (#2585): the value itself would answer the member ungated.
+	// The host reads it as it is (S3), and so does the module whose own the value is.
+	if (holdsPrivateRefused(value, reader, slothlet, parts)) {
+		return selfDataView(value, RUNNING_READER, slothlet, parts, undefined, true);
+	}
 	return value;
+}
+
+/**
+ * Whether a value holds a member of its own whose name is private (`_`-prefixed), which a reader that is not the
+ * module owning the value's path may not reach (#2585). The language's index-keyed kinds (a typed array, a buffer, a
+ * `DataView`) are not asked: their own keys are the language's indices, and the members module code adds there are
+ * not the surface the value is read through.
+ * @param {*} value - The value.
+ * @returns {boolean} True when it holds one.
+ * @private
+ */
+function holdsPrivateMember(value) {
+	if (value === null || typeof value !== "object") return false;
+	const kind = dataKind(value);
+	if (kind === null) return false;
+	if (kind === "typedarray" || kind === "dataview" || kind === "arraybuffer" || kind === "sharedarraybuffer") return false;
+	const keys = Reflect.ownKeys(value);
+	for (let ofIndex = 0, ofList = keys; ofIndex < ofList.length; ofIndex++) {
+		const key = ofList[ofIndex];
+		if (typeof key === "string" && StringMethods.charCodeAt(key, 0) === 95) return true;
+	}
+	return false;
+}
+
+/**
+ * Whether the reader may not reach a private member (`_`-prefixed) the value holds of its own at the path: the ask
+ * {@link dataHandoutAt} and the run's built-in handout make before they hand a value holding one as itself or as a
+ * bare copy (#2585). The member is the module's that owns the path the value is read at, as a member of a node is:
+ * module code privacy refuses it, whatever the rules let the reader write. The host, and a reader of no module, read
+ * the value as it is.
+ * @param {object} value - The value.
+ * @param {object|null} reader - The reader, a module's wrapper or one of the framework's standing readers.
+ * @param {object} slothlet - Instance the api belongs to.
+ * @param {string[]} parts - The api path the value is read at.
+ * @returns {boolean} True when the reader is refused the member.
+ * @private
+ */
+function holdsPrivateRefused(value, reader, slothlet, parts) {
+	if (!slothlet.handlers.permissionManager.isReadGatingEnabled()) return false;
+	if (!holdsPrivateMember(value)) return false;
+	const internal = reader?.____slothletInternal;
+	if (!internal) return false;
+	return !slothlet.handlers.permissionManager.mayReachPrivate(
+		String(internal.apiPath ?? ""),
+		ArrayMethods.join(parts, "."),
+		internal.filePath ?? null,
+		holderFilePath(slothlet, parts)
+	);
 }
 
 /**
@@ -4777,6 +4920,7 @@ export function ViewsLayer(Base) {
 					dataHandout,
 					dataHandoutAt,
 					dataNodeHandout,
+					holdsPrivateRefused,
 					unattributedReader: UNATTRIBUTED_READER,
 					sameStandingValue: standsForSameValue,
 					behindLayers,
