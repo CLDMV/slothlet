@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T00:27:30-08:00 (1798792050)
+ *	@Last modified time: 2027-01-01T01:04:47-08:00 (1798794287)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -192,11 +192,10 @@ describe.each([
 			expect(inside.readStamp).toBe("ERR:PERMISSION_DENIED");
 			expect(inside.listKey).toBe(false);
 			expect(inside.listStamp).toBe(false);
-			expect(
-				["ERR:LOOSE_SET_NOT_OWNED", "ERR:PERMISSION_DENIED"],
-				`write under the rule (${inside.writeKey} / ${inside.writeStamp})`
-			).toContain(inside.writeKey);
-			expect(["ERR:LOOSE_SET_NOT_OWNED", "ERR:PERMISSION_DENIED"]).toContain(inside.writeStamp);
+			// The rule grants the write standing, so the ownership check passes and the member's privacy is the only refusal
+			// left: the write answers PERMISSION_DENIED, deterministically.
+			expect(inside.writeKey, `write under the rule (${inside.writeKey} / ${inside.writeStamp})`).toBe("ERR:PERMISSION_DENIED");
+			expect(inside.writeStamp).toBe("ERR:PERMISSION_DENIED");
 			const guest = path.join(roots.at(-1), "guest");
 			const mounted = await api.slothlet.context.run({}, async () => {
 				await api.slothlet.api.add("extra", guest);
@@ -206,11 +205,8 @@ describe.each([
 			expect(mounted.readStamp).toBe("ERR:PERMISSION_DENIED");
 			expect(mounted.listKey).toBe(false);
 			expect(mounted.listStamp).toBe(false);
-			expect(
-				["ERR:LOOSE_SET_NOT_OWNED", "ERR:PERMISSION_DENIED"],
-				`mounted write under the rule (${mounted.writeKey} / ${mounted.writeStamp})`
-			).toContain(mounted.writeKey);
-			expect(["ERR:LOOSE_SET_NOT_OWNED", "ERR:PERMISSION_DENIED"]).toContain(mounted.writeStamp);
+			expect(mounted.writeKey, `mounted write under the rule (${mounted.writeKey} / ${mounted.writeStamp})`).toBe("ERR:PERMISSION_DENIED");
+			expect(mounted.writeStamp).toBe("ERR:PERMISSION_DENIED");
 		});
 
 		it("a deny policy with an allow on everything answers the same in a full run", async () => {
@@ -220,6 +216,9 @@ describe.each([
 			expect(inside.readStamp).toBe("ERR:PERMISSION_DENIED");
 			expect(inside.listKey).toBe(false);
 			expect(inside.listStamp).toBe(false);
+			// Under the deny policy the ownership check, not the write rule, answers the write: it fires LOOSE_SET_NOT_OWNED
+			// (observed on every runtime), and the row holds the write to a refusal by either check rather than pin which
+			// fires first — the member is held either way, which the reads and the listings above pin.
 			expect(
 				["ERR:LOOSE_SET_NOT_OWNED", "ERR:PERMISSION_DENIED"],
 				`writes under the deny policy (${inside.writeKey} / ${inside.writeStamp})`
