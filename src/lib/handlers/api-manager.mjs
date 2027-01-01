@@ -3961,6 +3961,29 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Whether a removal took the node's own generation: a node still on the generation it was built for is marked
+	 * removed, and one a reload re-pointed had its path taken after the re-point (see {@link ApiManager#tookPath}).
+	 *
+	 * This is the made-code predicate (#2592, #1905), and it is narrower than {@link ApiManager#isRemovedCaller} on
+	 * purpose: the removed mark a generation a reload replaced carries is not a removal — the module still stands, at
+	 * its path, under the generation that replaced it — so a re-pointed node is asked the removals record alone, and
+	 * code the module made through that generation keeps answering through the frames.
+	 *
+	 * @param {object} wrapper - The node's wrapper.
+	 * @returns {boolean} Whether a removal took the node's generation.
+	 * @public
+	 *
+	 * @example
+	 * if (apiManager.isRemovedGeneration(wrapper)) return { wrapper, ceiling };
+	 */
+	isRemovedGeneration(wrapper) {
+		const internal = wrapper?.____slothletInternal;
+		if (!internal) return false;
+		if (internal.repointed === true) return this.tookPath(wrapper);
+		return internal.removed === true;
+	}
+
+	/**
 	 * Retire a node whose re-point waited for its load (see `repointWhenLoaded`) when a removal took its path while the
 	 * load ran: the removal could neither retire the node on the tree (it was already off it, deferred by the reload's
 	 * walk) nor answer a held reference through the re-point record (`tookPath` asks a re-pointed node), so the
