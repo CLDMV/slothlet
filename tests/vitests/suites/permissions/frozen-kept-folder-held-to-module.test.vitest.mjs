@@ -105,7 +105,8 @@ describe.each(["async", "live"])("a kept folder is held to its module after the 
 			runtime,
 			hook: true,
 			permissions: { rules: DENY_VAULT },
-			silent: true
+			silent: true,
+			api: { mutations: { freeze: true } }
 		});
 		opened.push(api);
 		stashKey = "__keptFolder1364";
