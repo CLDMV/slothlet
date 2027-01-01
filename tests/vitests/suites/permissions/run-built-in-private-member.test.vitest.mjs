@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T01:24:51-08:00 (1798795491)
+ *	@Last modified time: 2027-01-01T01:31:29-08:00 (1798795889)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -36,7 +36,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { makeTestTmpDirSync } from "../../setup/test-fixtures-tmp.mjs";
 
-/** The module's files: the Map and the Date exported as default, a Map with no private member, the owner module, and the guest module of its own. */
+/** The module's files: the Map and the Date exported as default, a Map with no private member, the owner module, and the guest module of its own. The guest's leaves are single-word and name what they act on by argument. */
 const FILES = {
 	"api/map.mjs": `const value = new Map([["a", 1]]);
 value._key = "K";
@@ -52,21 +52,33 @@ export default value;
 export const key = () => self.map._key;
 export const stamp = () => self.date._stamp;
 `,
-	"guest/look.mjs": `import { self } from "@cldmv/slothlet/runtime";
+	"guest/look/read.mjs": `import { self } from "@cldmv/slothlet/runtime";
+export const read = (target) => target.split(".").reduce((value, name) => value[name], self);
+`,
+	"guest/look/list.mjs": `import { self } from "@cldmv/slothlet/runtime";
+export const list = (name, member) => Object.keys(self[name]).includes(member);
+`,
+	"guest/look/write.mjs": `import { self } from "@cldmv/slothlet/runtime";
+export const write = (name, member, value) => (self[name][member] = value);
+`,
+	"guest/look/descriptor/read.mjs": `import { self } from "@cldmv/slothlet/runtime";
+export const read = (name, member) => Object.getOwnPropertyDescriptor(self, name).value[member];
+`,
+	"guest/look/descriptor/list.mjs": `import { self } from "@cldmv/slothlet/runtime";
+export const list = (name, member) => Object.keys(Object.getOwnPropertyDescriptor(self, name).value).includes(member);
+`,
+	"guest/look/descriptor/write.mjs": `import { self } from "@cldmv/slothlet/runtime";
+export const write = (name, member, value) => (Object.getOwnPropertyDescriptor(self, name).value[member] = value);
+`,
+	"guest/look/map.mjs": `import { self } from "@cldmv/slothlet/runtime";
 import { types } from "node:util";
-export const readKey = () => self.map._key;
-export const readStamp = () => self.date._stamp;
-export const listKey = () => Object.keys(self.map).includes("_key");
-export const listStamp = () => Object.keys(self.date).includes("_stamp");
-export const writeKey = () => (self.map._key = "W");
-export const writeStamp = () => (self.date._stamp = "W");
-export const readKeyDescriptor = () => Object.getOwnPropertyDescriptor(self, "map").value._key;
-export const listKeyDescriptor = () => Object.keys(Object.getOwnPropertyDescriptor(self, "map").value).includes("_key");
-export const writeKeyDescriptor = () => (Object.getOwnPropertyDescriptor(self, "map").value._key = "W");
-export const mapGet = () => self.map.get("a");
-export const mapIsProxy = () => types.isProxy(self.map);
-export const plainIsProxy = () => types.isProxy(self.plain);
-export const plainGet = () => self.plain.get("a");
+export const entry = () => self.map.get("a");
+export const viewed = () => types.isProxy(self.map);
+`,
+	"guest/look/plain.mjs": `import { self } from "@cldmv/slothlet/runtime";
+import { types } from "node:util";
+export const entry = () => self.plain.get("a");
+export const viewed = () => types.isProxy(self.plain);
 `
 };
 
@@ -134,12 +146,12 @@ describe.each([
 		 */
 		async function guestAnswers(api, inRun) {
 			return {
-				readKey: await inRun(() => answer(() => api.guest.look.readKey())),
-				readStamp: await inRun(() => answer(() => api.guest.look.readStamp())),
-				listKey: await inRun(() => answer(() => api.guest.look.listKey())),
-				listStamp: await inRun(() => answer(() => api.guest.look.listStamp())),
-				writeKey: await inRun(() => answer(() => api.guest.look.writeKey())),
-				writeStamp: await inRun(() => answer(() => api.guest.look.writeStamp()))
+				readKey: await inRun(() => answer(() => api.guest.look.read("map._key"))),
+				readStamp: await inRun(() => answer(() => api.guest.look.read("date._stamp"))),
+				listKey: await inRun(() => answer(() => api.guest.look.list("map", "_key"))),
+				listStamp: await inRun(() => answer(() => api.guest.look.list("date", "_stamp"))),
+				writeKey: await inRun(() => answer(() => api.guest.look.write("map", "_key", "W"))),
+				writeStamp: await inRun(() => answer(() => api.guest.look.write("date", "_stamp", "W")))
 			};
 		}
 
@@ -247,9 +259,9 @@ describe.each([
 			const answers = await api.slothlet.context.run({}, async () => {
 				await api.slothlet.api.add("extra", guest);
 				return {
-					read: await answer(() => api.guest.look.readKeyDescriptor()),
-					list: await answer(() => api.guest.look.listKeyDescriptor()),
-					write: await answer(() => api.guest.look.writeKeyDescriptor())
+					read: await answer(() => api.guest.look.descriptor.read("map", "_key")),
+					list: await answer(() => api.guest.look.descriptor.list("map", "_key")),
+					write: await answer(() => api.guest.look.descriptor.write("map", "_key", "W"))
 				};
 			});
 			expect(answers.read, `descriptor read (${answers.read})`).toBe("ERR:PERMISSION_DENIED");
@@ -263,7 +275,7 @@ describe.each([
 			const guest = path.join(roots.at(-1), "guest");
 			const got = await api.slothlet.context.run({}, async () => {
 				await api.slothlet.api.add("extra", guest);
-				return { entry: await api.guest.look.mapGet(), viewed: await api.guest.look.mapIsProxy() };
+				return { entry: await api.guest.look.map.entry(), viewed: await api.guest.look.map.viewed() };
 			});
 			expect(got.entry, `the entry the view answers (${got.entry})`).toBe(1);
 			expect(got.viewed, "the view is the reader's, and it answers the Map's own reads").toBe(true);
@@ -274,7 +286,7 @@ describe.each([
 			const guest = path.join(roots.at(-1), "guest");
 			const got = await api.slothlet.context.run({}, async () => {
 				await api.slothlet.api.add("extra", guest);
-				return { bare: await api.guest.look.plainIsProxy(), entry: await answer(() => api.guest.look.plainGet()) };
+				return { bare: await api.guest.look.plain.viewed(), entry: await answer(() => api.guest.look.plain.entry()) };
 			});
 			expect(got.bare, "the bare copy, not a view").toBe(false);
 			expect(got.entry, `the plain Map's own entry (${got.entry})`).toBe(1);
