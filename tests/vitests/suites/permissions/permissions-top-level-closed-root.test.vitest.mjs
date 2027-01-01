@@ -7,9 +7,9 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T17:00:42-08:00 (1797728442)
+ *	@Last modified time: 2027-01-01T07:01:12-08:00 (1798815672)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -126,7 +126,15 @@ describe.each(closedRows)(
 		 */
 		async function buildClosed() {
 			writeFileSync(FILE, topLevel(CLOSED_ROOT_SOURCE));
-			api = await slothlet({ base: BASE, runtime, mode, silent: true, permissions: { mode: "on", rules } });
+			// The row's setup closes the root (freeze or seal), a close the default refuses (#1464): the option gives it back.
+			api = await slothlet({
+				base: BASE,
+				runtime,
+				mode,
+				silent: true,
+				permissions: { mode: "on", rules },
+				api: { mutations: { freeze: true } }
+			});
 			globalThis[HOST] = api;
 			Object.defineProperty(api, "viaGetter", {
 				get() {
