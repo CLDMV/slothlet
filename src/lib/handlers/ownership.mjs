@@ -343,7 +343,18 @@ function readWithoutMaterializing(proxy, inner, key, parentPath = "") {
 	if (child && child.____slothletInternal.mode === "lazy" && !child.____slothletInternal.state.materialized) {
 		return stored;
 	}
-	return proxy[key];
+	try {
+		return proxy[key];
+	} catch (error) {
+		// A member the gate refuses the walk's own read of — a module-private one, which a read with no attributed
+		// caller is denied outright (#508) — is registered from the value the node holds, the one the checks above
+		// read with no gate and none of the module's code run. The walk is the framework's own: no gate runs for it,
+		// and a closed node's fixed member may only be described with its value or refused with a throw (#603
+		// review), so without this the walk crashed the open on a module that freezes what it exports (#2688). Every
+		// other error is the read's own, and propagates as it did.
+		if (error?.code !== "PERMISSION_DENIED") throw error;
+		return stored;
+	}
 }
 
 /**
@@ -2536,9 +2547,20 @@ export class OwnershipManager extends ComponentBase {
 		// `api.slothlet.api.add()` resolved and made what add() returned depend on timing (#462). Such a
 		// child registers its own descendants when it materializes.
 		const inner = resolveWrapper(api);
-		const entries = inner
-			? mapList(Objects.keys(api), (key) => [key, readWithoutMaterializing(api, inner, key, path)])
-			: Objects.entries(api);
+		// The walk lists the members the module's own value holds, and the ones the node's shell holds beside them,
+		// never through the wrapper's gated listing: a listing with no attributed caller is refused outright on a
+		// module-private member (#508), and a closed node's fixed member may only be described with its value or
+		// refused with a throw (#603 review) — so enumerating the wrapper crashed the open on a module that freezes
+		// what it exports (#2688), and the same walk at an `api.add()` crashed the composition the same way. What the
+		// walk records is still what the module contributed: the member's value is read the way the walk reads it (see
+		// readWithoutMaterializing), and the wrapper holds no member of its own but the framework's, which the loop
+		// below skips.
+		const impl = inner === null ? null : inner.____slothletInternal?.impl;
+		const listed =
+			impl !== null && impl !== undefined && (typeof impl === "object" || typeof impl === "function") && !util.types.isProxy(impl)
+				? setToArray(setFrom(concatLists(Objects.keys(inner), Objects.keys(impl))))
+				: Objects.keys(api);
+		const entries = inner ? mapList(listed, (key) => [key, readWithoutMaterializing(api, inner, key)]) : Objects.entries(api);
 		for (let ofIndex = 0, ofList = entries; ofIndex < ofList.length; ofIndex++) {
 			const ofEntry = ofList[ofIndex],
 				key = ofEntry[0],
