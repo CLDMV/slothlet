@@ -151,3 +151,133 @@ describe.each(RUNTIMES)("a denied module closes a folder it kept before the fold
 		expect(await api.closer.closeKept(kind)).toBe("PERMISSION_DENIED");
 	});
 });
+
+/** The flows a definition inside a run takes: a run with a self view handed to its body, and a full-isolation scope with one. */
+const KEPT_FLOWS = [
+	["a run", (api, fn) => api.slothlet.context.run.self({}, fn)],
+	["a full run", (api, fn) => api.slothlet.context.scope({ context: {}, isolation: "full", self: true, fn })]
+];
+
+/** Where the definition is made: the root of `self`, and the `ns` folder. */
+const KEPT_PLACES = [
+	["the root", ""],
+	["a folder", "ns"]
+];
+
+/** The flows and places the rows write at. */
+const KEPT_AT = KEPT_FLOWS.flatMap(([flowName, flow]) => KEPT_PLACES.map(([placeName, at]) => [flowName, placeName, flow, at]));
+
+describe.each(["eager", "lazy"].flatMap((mode) => RUNTIMES.map((runtime) => ({ mode, runtime }))))(
+	"a definition that leaves `configurable` out is judged by what it is made on, option off ($mode, $runtime)",
+	({ mode, runtime }) => {
+		let api;
+
+		afterEach(async () => {
+			await api?.slothlet?.shutdown?.();
+			api = null;
+		});
+
+		/**
+		 * An instance with the caller fixture's nodes loaded, with a rule denying the closer everywhere when one is asked for.
+		 * @param {boolean} [denied] - Whether a rule denies the closer every target.
+		 * @returns {Promise<void>}
+		 */
+		const load = async (denied) => {
+			const permissions = denied
+				? {
+						caller: { provenance: false },
+						mode: "on",
+						policy: "allow",
+						rules: [{ caller: "leaves.closer.**", target: "**", effect: "deny" }]
+					}
+				: undefined;
+			api = await slothlet({ base: CALLERS, mode, runtime, silent: true, ...(permissions ? { permissions } : {}) });
+			await api.ns.one;
+		};
+
+		/**
+		 * The member at the place, on the view a flow reads through.
+		 * @param {object} view - The view.
+		 * @param {string} at - The place's path (the empty path is the view itself).
+		 * @returns {object} The node.
+		 */
+		const atPlace = (view, at) => (at === "" ? view : view.ns);
+
+		it.each(KEPT_AT)(
+			"a member that stands on the instance is kept and stays configurable (%s, %s)",
+			async (_flowName, _placeName, flow, at) => {
+				await load();
+				const stands = at === "" ? "ns" : "one";
+				const answer = await flow(api, async (view) => {
+					const node = atPlace(view, at);
+					const defined = await api.leaves.closer.define(at, stands, { value: 5, writable: true, enumerable: true });
+					return { defined, held: Object.getOwnPropertyDescriptor(node, stands) };
+				});
+				expect(answer.defined).toBe("ok");
+				expect(answer.held?.configurable).toBe(true);
+				const stood = at === "" ? api : api.ns;
+				expect(Object.getOwnPropertyDescriptor(stood, stands)?.configurable ?? true).toBe(true);
+			}
+		);
+
+		it.each(KEPT_AT)("a member this run made is kept and stays configurable (%s, %s)", async (_flowName, _placeName, flow, at) => {
+			await load();
+			const answer = await flow(api, async (view) => {
+				const node = atPlace(view, at);
+				node.made = 1;
+				const defined = await api.leaves.closer.define(at, "made", { value: 5, writable: true, enumerable: true });
+				return { defined, held: Object.getOwnPropertyDescriptor(node, "made") };
+			});
+			expect(answer.defined).toBe("ok");
+			expect(answer.held?.configurable).toBe(true);
+		});
+
+		it.each(KEPT_AT)(
+			"a member an outer run made, defined in the inner run, is kept and stays configurable (%s, %s)",
+			async (_flowName, _placeName, flow, at) => {
+				await load();
+				const answer = await flow(api, async (view) => {
+					const outerNode = atPlace(view, at);
+					outerNode.outer = 1;
+					const inner = await api.slothlet.context.run.self({}, async (innerView) => {
+						const innerNode = atPlace(innerView, at);
+						const defined = await api.leaves.closer.define(at, "outer", { value: 5, writable: true, enumerable: true });
+						return { defined, held: Object.getOwnPropertyDescriptor(innerNode, "outer") };
+					});
+					return { inner, outerHeld: Object.getOwnPropertyDescriptor(outerNode, "outer") };
+				});
+				expect(answer.inner.defined).toBe("ok");
+				expect(answer.inner.held?.configurable).toBe(true);
+				expect(answer.outerHeld?.configurable).toBe(true);
+			}
+		);
+
+		it.each(KEPT_AT)(
+			"a new member is API_STRUCTURE_CLOSE_REFUSED and nothing is left in the run (%s, %s)",
+			async (_flowName, _placeName, flow, at) => {
+				await load();
+				const answer = await flow(api, async (view) => {
+					const node = atPlace(view, at);
+					const defined = await api.leaves.closer.define(at, "brand", { value: 5, writable: true, enumerable: true });
+					return { defined, held: Object.getOwnPropertyDescriptor(node, "brand") };
+				});
+				expect(answer.defined).toBe("API_STRUCTURE_CLOSE_REFUSED");
+				expect(answer.held).toBeUndefined();
+			}
+		);
+
+		it.each(KEPT_AT)(
+			"a new member a rule denies the closer is PERMISSION_DENIED and nothing is left in the run (%s, %s)",
+			async (_flowName, _placeName, flow, at) => {
+				await load(true);
+				const answer = await flow(api, async (view) => {
+					const node = atPlace(view, at);
+					const defined = await api.leaves.closer.define(at, "brand", { value: 5, writable: true, enumerable: true });
+					return { defined, held: Object.getOwnPropertyDescriptor(node, "brand") };
+				});
+				expect(answer.defined).toBe("PERMISSION_DENIED");
+				expect(answer.held).toBeUndefined();
+			}
+		);
+	}
+);
