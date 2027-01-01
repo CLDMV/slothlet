@@ -8085,20 +8085,29 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				? readThroughOuter(() => Reflect.getOwnPropertyDescriptor(node, prop))
 				: Reflect.getOwnPropertyDescriptor(node, prop);
 			if (!desc) {
+				// A member the shell holds fixed stays described as the shell holds it (proxy invariant), whatever the node
+				// holds now: a reload may have made the root another kind, and the fixed `prototype` the shell took for the
+				// function root still stands (#1739).
+				const heldFixed = Reflect.getOwnPropertyDescriptor(shell, prop);
+				if (heldFixed !== undefined && !heldFixed.configurable) return heldFixed;
 				// A namespace only the run wrote below the node (`self["ns.child"] = …`) is a member it lists, as it reads it.
 				if (!forked() && below(prop))
 					return { __proto__: null, value: readMember(prop, view), writable: true, enumerable: true, configurable: true };
 				return undefined;
 			}
 			// A member the node holds non-configurable is described so by the view too: the view's shell holds it fixed, the
-			// target the proxy's invariants are checked against.
+			// target the proxy's invariants are checked against. A function root's own `prototype` is one of those even though
+			// its value is an object (#1739): the function holds it fixed whatever the view virtualizes, so the view answers
+			// it as the plain function does — the run's view of it as the value — and a description through `self` answers
+			// `configurable: false`, never a descriptor the engine refuses against a target an earlier read fixed.
 			if (
 				!desc.configurable &&
 				!forked() &&
 				Reflect.isExtensible(shell) &&
-				// An object or function the node holds fixed stays virtualized in every mode (a mode switched on later
-				// could not take it back off the shell).
-				!("value" in desc && desc.value !== null && (typeof desc.value === "object" || typeof desc.value === "function"))
+				// An object or function the node holds fixed otherwise stays virtualized in every mode (a mode switched on
+				// later could not take it back off the shell).
+				((callable && prop === "prototype") ||
+					!("value" in desc && desc.value !== null && (typeof desc.value === "object" || typeof desc.value === "function")))
 			) {
 				const present = Reflect.getOwnPropertyDescriptor(shell, prop);
 				if (present === undefined || present.configurable) {
