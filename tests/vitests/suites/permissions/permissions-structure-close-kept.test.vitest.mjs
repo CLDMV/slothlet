@@ -216,7 +216,9 @@ describe.each(["eager", "lazy"].flatMap((mode) => RUNTIMES.map((runtime) => ({ m
 				expect(answer.defined).toBe("ok");
 				expect(answer.held?.configurable).toBe(true);
 				const stood = at === "" ? api : api.ns;
-				expect(Object.getOwnPropertyDescriptor(stood, stands)?.configurable ?? true).toBe(true);
+				const stoodHeld = Object.getOwnPropertyDescriptor(stood, stands);
+				expect(stoodHeld).toBeDefined();
+				expect(stoodHeld.configurable).toBe(true);
 			}
 		);
 
