@@ -3870,6 +3870,44 @@ export class ApiManager extends ComponentBase {
 			// Only nodes under the removed path: an alias stored there is another node, which stays (#625).
 			if (subtreeChildUnder(child, root)) this.#markRemovedSubtree(child, visited, root);
 		}
+		// What a reload took off the node before it loaded again goes with it (#1446).
+		for (let index = 0, held = wrapper.___takeParked?.() ?? []; index < held.length; index++)
+			if (subtreeChildUnder(held[index], root)) {
+				this.#markRemovedSubtree(held[index], visited, root);
+				this.#dropUnread(held[index], root);
+			}
+	}
+
+	/**
+	 * Drop what a removed node a reload took off its parent still holds from before that reload: no load answered for it,
+	 * and what was written below it was re-pointed with it, so that goes with the path the removal empties. A node written
+	 * on a reset node itself was not re-pointed: the removal drops the standing it had and keeps what it holds, the way
+	 * it keeps any other removed node's content (the ruling of 2026-12-28) — a read through it faces the gate, so a
+	 * reference held to it answers as a removed node does (#1528) while a kept read still answers through it.
+	 * @param {object} wrapper - The node's wrapper.
+	 * @param {string} root - The removed node's api path.
+	 * @param {boolean} [written] - Whether the node is one written at runtime below such a node, or hangs below one.
+	 * @returns {void}
+	 * @private
+	 */
+	#dropUnread(wrapper, root, written = false) {
+		if (wrapper.____slothletInternal.invalid === true) return;
+		// A node written on the reset node itself is kept content: only its standing goes.
+		if (!written && wrapper.____slothletInternal.userAssigned === true) {
+			wrapper.___invalidate(true);
+			return;
+		}
+		const below = [];
+		for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
+			if (isFrameworkReservedKey(key)) continue;
+			const child = resolveWrapper(dataMemberOf(wrapper, key));
+			if (!subtreeChildUnder(child, root)) continue;
+			listPush(below, [child, written || wrapper.___isUserAssignedKey(key)]);
+		}
+		// Invalidated before going down: a written object can contain itself, and an invalid node ends the walk.
+		wrapper.___invalidate();
+		for (let index = 0; index < below.length; index++) this.#dropUnread(below[index][0], root, below[index][1]);
 	}
 
 	/**
