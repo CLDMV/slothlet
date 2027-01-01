@@ -453,8 +453,12 @@ async function main() {
 
 	const stat = await fs.stat(targetDir).catch(() => null);
 	if (!stat || !stat.isDirectory()) {
-		console.error(`error: target directory not found: ${targetDir}`);
-		process.exit(1);
+		// A bare checkout has no dist yet (#2675): the step stamps built artifacts, and nothing exists
+		// to stamp — say so and succeed instead of failing the chain. Every wired chain (build,
+		// build:ci, types:check) runs build:dist first, so a missing directory here only means the step
+		// was run standalone before the build.
+		console.error(`note: target directory not found: ${targetDir} — nothing to stamp; run the build first`);
+		return;
 	}
 
 	const owner = await resolveOwner(ownerArg);
