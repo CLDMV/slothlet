@@ -4891,8 +4891,8 @@ export function MaterializeLayer(Base) {
 				} else if (this.____slothletInternal.moduleID) {
 					// A node built at runtime whose metadata no lifecycle event has tagged (a member the root holds
 					// in place of what a module assigned or defined on it, #2281): the module the node's own record
-					// carries is who the members read off it belong to (#2541), as the ownership record of a
-					// self-placed member answers for theirs.
+					// carries is who the members read off it belong to (#2541) — the placement built this node for
+					// the module, whoever calls what it holds.
 					childModuleId = this.____slothletInternal.moduleID;
 				}
 

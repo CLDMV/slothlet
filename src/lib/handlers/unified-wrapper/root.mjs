@@ -910,12 +910,12 @@ function rootMemberNode(slothlet, prop, value, writer = null) {
 		if (util.types.isProxy(value) || resolveWrapper(value) !== null || UnifiedWrapper._staysValue(value)) return null;
 	}
 	// Whoever places the value — the host or a module, by assignment or definition — is who its node carries
-	// (#2281, #2541): a function, a plain object, a Proxy and a class instance alike. What runs of the value later
-	// runs as that module, whoever calls it — an instance's method node takes the instance's own module when it is
-	// first read. A value that is already a node's proxy of another path is held as a node fronting it (#1394), and
-	// an instance it stands for carries no module of the placer: what runs of it is its own code's to answer, so the
-	// front carries none either (#2281). Storing a value runs no code of it: slothlet's own layers come off by its
-	// own records, and a Proxy is asked nothing.
+	// (#2281, #2541): a function, a plain object and a class instance alike, and a Proxy a node fronts. What runs
+	// of the value later runs as that module, whoever calls it — an instance's method node takes the instance's
+	// own module when it is first read. A value that is already a node's proxy of another path is held as a node
+	// fronting it (#1394), and an instance it stands for carries no module of the placer: what runs of it is its
+	// own code's to answer, so the front carries none either (#2281). Storing a value runs no code of it:
+	// slothlet's own layers come off by its own records, and a Proxy is asked nothing.
 	const held = writer === null ? null : behindLayers(value);
 	const carried = writer === null || (resolveWrapper(value) !== null && !util.types.isProxy(held) && isClassInstance(held)) ? null : writer;
 	const node = new UnifiedWrapper(slothlet, {
