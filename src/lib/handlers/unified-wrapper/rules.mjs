@@ -3886,11 +3886,11 @@ export function RulesLayer(Base) {
 			 * @example
 			 * accessAsKept(inner, capturedCaller, => Reflect.get(child, "n"));
 			 */
-			___accessAsKept(reader, access) {
+			___accessAsKept(reader, access, ceiling = null) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
 				const wrapper = this;
 				const previous = rulesShared.capturedAccess;
-				rulesShared.capturedAccess = { wrapper, reader };
+				rulesShared.capturedAccess = { wrapper, reader, ceiling };
 				try {
 					return access();
 				} finally {

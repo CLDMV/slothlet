@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T20:55:23-08:00 (1798520123)
+ *	@Last modified time: 2026-12-30T16:04:32-08:00 (1798675472)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -331,6 +331,8 @@ let reservedKeysOwn,
 	enforcePermission,
 	nodeInCycle,
 	capturedReader,
+	capturedView,
+	heldCaller,
 	readAsReader,
 	codeReadAllowed,
 	INSPECT_HOOKS,
@@ -2095,6 +2097,8 @@ export function TrapsLayer(Base) {
 					behindMemberView = methods.views.behindMemberView;
 					builtinBehind = methods.views.builtinBehind;
 					capturedReader = methods.captured.reader;
+					capturedView = methods.captured.view;
+					heldCaller = methods.views.heldCaller;
 					emitterOwnPrototype = methods.views.emitterOwnPrototype;
 					functionOf = methods.function.of;
 					readsEngineProto = methods.views.readsEngineProto;
@@ -2577,6 +2581,21 @@ export function TrapsLayer(Base) {
 							// A node that loads as a primitive, or as a file's `null` or `undefined`, resolves with the value, as an
 							// `await` of the value does, and is a read of the node for whoever awaits it (#797, #1059).
 							const pinned = pinReader(wrapper, access, extract);
+							// A read of `then` a view is making into the node says who it reads for (#661): the node the
+							// await adopts is the one that reader was handed, so it reaches its holder held to them, as
+							// it did when the module read it out (#2118). Taken from the awaiting context alone it would
+							// be adopted as the holder's own node, and every later access through it would be theirs — a
+							// lazy node a module returned before it loaded would arrive unchecked, where eager refuses
+							// the module's read of it outright. A held view reads for its reader as well as for whoever
+							// is reading (see heldViewCaller); a captured view reads for its reader, whose ceiling
+							// travels with the view's (see ___accessAsKept), so the view the resolution answers is the
+							// same one the holder already reads through.
+							const heldRead = heldCaller(wrapper, wrapper.____slothlet.contextManager, wrapper.____slothlet.instanceID);
+							const keptRead = heldRead
+								? { reader: heldRead.currentWrapper, ceiling: heldRead.ceiling }
+								: rulesShared.capturedAccess?.wrapper === wrapper
+									? rulesShared.capturedAccess
+									: null;
 							return (onFulfilled, onRejected) =>
 								PromiseMethods.catch(
 									// The inner `then` is the engine's own, so the awaiting caller's `onFulfilled` runs
@@ -2586,7 +2605,12 @@ export function TrapsLayer(Base) {
 									PromiseMethods.then(wrapper.___materialize(), () => {
 										let held = nodePrimitive(wrapper);
 										if (held === NO_NODE_PRIMITIVE && wrapper.___holdsNullish()) held = wrapperInternal.nullish.value;
-										if (held === NO_NODE_PRIMITIVE) return onFulfilled(wrapperInternal.proxy);
+										if (held === NO_NODE_PRIMITIVE) {
+											const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
+											if (keptRead?.reader && permissionManager?.isEnabled() && permissionManager.isCaptureEnabled?.() !== false)
+												return onFulfilled(capturedView(wrapperInternal.proxy, keptRead.reader, true, keptRead.ceiling ?? null));
+											return onFulfilled(wrapperInternal.proxy);
+										}
 										if (pinned) wrapper.___gateNodeValue(kept, null, pinned);
 										return onFulfilled(held);
 									}),
