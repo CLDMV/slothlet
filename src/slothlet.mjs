@@ -1698,8 +1698,9 @@ class Slothlet {
 	}
 
 	/**
-	 * Stop counting a loaded lazy wrapper that a forced replace hides from the api (#585 review). It is out
-	 * of the total while hidden; nothing waits on it, so completion is left as it is.
+	 * Stop counting a lazy wrapper in the total alone, while its place in the wait is already given up: a
+	 * loaded one a forced replace hides from the api (#585 review), and one whose load failed (#1563). Nothing
+	 * waits on either, so completion is left as it is.
 	 * @private
 	 */
 	_onLoadedLazyWrapperParked() {
@@ -1725,6 +1726,17 @@ class Slothlet {
 			});
 		}
 
+		this._checkMaterializationComplete();
+	}
+
+	/**
+	 * Count a lazy wrapper whose load failed (#1563): it leaves the wait — completion is about what can still
+	 * load — but stays in the total, and a later load through a caller settles it again. The failure itself is
+	 * reported as a warning where the load failed.
+	 * @private
+	 */
+	_onLazyWrapperLoadFailed() {
+		this._unmaterializedLazyCount--;
 		this._checkMaterializationComplete();
 	}
 

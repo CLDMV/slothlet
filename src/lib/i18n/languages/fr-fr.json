@@ -385,6 +385,8 @@
 		"HINT_WARNING_LAZY_WRITE_REFUSED_REPLAYED": "La modification a été faite sur le nœud rechargé pendant qu'un chargement antérieur était encore en cours, et n'a pas pu être refaite sur l'objet qu'une modification en file y avait placé. Aucun await n'est rejeté pour elle.",
 		"WARNING_LAZY_REPOINT_FAILED": "Le rechargement de '{path}' n'a pas pu reporter ce qui y a été écrit pendant son chargement.",
 		"HINT_WARNING_LAZY_REPOINT_FAILED": "Le chargement lui-même est terminé. Rechargez le nœud ou réécrivez la modification après le rechargement.",
+		"WARNING_LAZY_LOAD_FAILED": "Le chargement en arrière-plan de '{path}' a échoué : {error}. Le nœud reste non matérialisé jusqu'à son rechargement.",
+		"HINT_WARNING_LAZY_LOAD_FAILED": "Le nœud reste sur l'api et ses propres appelants voient l'erreur. Rechargez-le, ou rechargez l'instance, pour le matérialiser.",
 		"TYPESCRIPT_ESBUILD_NOT_INSTALLED": "Le mode TypeScript {mode} nécessite l'installation de 'esbuild'.",
 		"HINT_TYPESCRIPT_ESBUILD_NOT_INSTALLED": "Installez-le avec : npm install esbuild",
 		"TYPESCRIPT_TSC_NOT_INSTALLED": "Le mode TypeScript {mode} nécessite l'installation de 'typescript'.",

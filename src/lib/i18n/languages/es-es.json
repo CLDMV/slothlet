@@ -385,6 +385,8 @@
 		"HINT_WARNING_LAZY_WRITE_REFUSED_REPLAYED": "El cambio se hizo en el nodo recargado mientras una carga anterior seguía en curso y no pudo repetirse en el objeto que un cambio en cola había puesto allí. Ningún await se rechaza por ello.",
 		"WARNING_LAZY_REPOINT_FAILED": "La recarga de '{path}' no pudo trasladar lo que se escribió en él mientras cargaba.",
 		"HINT_WARNING_LAZY_REPOINT_FAILED": "La carga terminó. Recarga el nodo de nuevo o vuelve a escribir el cambio después de la recarga.",
+		"WARNING_LAZY_LOAD_FAILED": "La carga en segundo plano de '{path}' falló: {error}. El nodo permanece sin materializar hasta que se vuelva a cargar.",
+		"HINT_WARNING_LAZY_LOAD_FAILED": "El nodo permanece en la api y sus propios llamadores ven el error. Vuelva a cargarlo, o recargue la instancia, para materializarlo.",
 		"TYPESCRIPT_ESBUILD_NOT_INSTALLED": "El modo TypeScript {mode} requiere que 'esbuild' esté instalado.",
 		"HINT_TYPESCRIPT_ESBUILD_NOT_INSTALLED": "Instálalo con: npm install esbuild",
 		"TYPESCRIPT_TSC_NOT_INSTALLED": "El modo TypeScript {mode} requiere que 'typescript' esté instalado.",

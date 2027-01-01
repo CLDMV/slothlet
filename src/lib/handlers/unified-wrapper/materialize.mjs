@@ -2985,6 +2985,26 @@ export function MaterializeLayer(Base) {
 								error: error.message
 							});
 						}
+						// A failed load settles its place in the materialization count and surfaces the error (#1563): the
+						// wrapper is waited on no more, so wait() completes, completion is announced, and the failure is
+						// reported where every other load problem is. The node stays unmaterialized until it loads again.
+						// A refusal is no load: a shut-down instance starts nothing and reports nothing (#2351), and a
+						// throw past the node's own materialization is no failure of the node's load.
+						if (
+							refused !== true &&
+							this.____slothletInternal.state.materialized !== true &&
+							this.____slothlet._isLoadRefusal?.(error) !== true
+						) {
+							this.___trackLazyLoad("failed");
+							new this.____SlothletWarning(
+								"WARNING_LAZY_LOAD_FAILED",
+								{
+									path: filterList(splitText(String(this.____slothletInternal.apiPath ?? ""), "."), (segment) => segment !== ""),
+									error: error?.message ?? String(error)
+								},
+								{ cause: error }
+							);
+						}
 						throw error;
 					} finally {
 						loadEnded?.();
@@ -3121,7 +3141,9 @@ export function MaterializeLayer(Base) {
 			 * not counted until it is put back (`unpark`), and loading or re-arming it meanwhile leaves it parked.
 			 * One hidden after it loaded is `parked-loaded`: out of the total while hidden, and back in it, loaded,
 			 * once put back.
-			 * @param {"register"|"loaded"|"rearm"|"discard"|"park"|"unpark"} event - What happened to the wrapper.
+			 * A load that failed is `failed` (#1563): out of the wait — completion is about what can still load —
+			 * while it stays in the total, and a later load through a caller settles it without moving the count.
+			 * @param {"register"|"loaded"|"rearm"|"discard"|"park"|"unpark"|"failed"} event - What happened to the wrapper.
 			 * @returns {void}
 			 * @private
 			 *
@@ -3169,6 +3191,12 @@ export function MaterializeLayer(Base) {
 					// A hidden wrapper loaded through a reference held from before stays parked, and so does every
 					// wrapper it made in loading: they are off the api surface too (#585 review).
 					if (tracked === "parked") this.___parkChildren();
+					// One that failed before loads again through a caller: it left the wait at its failure (#1563),
+					// so loading it now settles it without moving the count.
+					if (tracked === "failed") {
+						internal.lazyCount = "settled";
+						return;
+					}
 					if (tracked !== "pending") return;
 					internal.lazyCount = "settled";
 					slothlet._onWrapperMaterialized();
@@ -3180,7 +3208,9 @@ export function MaterializeLayer(Base) {
 					}
 					if (tracked === "pending" || tracked === "parked") return;
 					internal.lazyCount = "pending";
-					if (tracked === "settled") slothlet._onLazyWrapperRearmed();
+					// A failed one is out of the wait already, still in the total (#1563): re-arming it waits on it
+					// again, so only the wait count comes back.
+					if (tracked === "settled" || tracked === "failed") slothlet._onLazyWrapperRearmed();
 					else slothlet._registerLazyWrapper();
 				} else if (event === "discard") {
 					// A hidden wrapper is already out of the count.
@@ -3188,9 +3218,21 @@ export function MaterializeLayer(Base) {
 						internal.lazyCount = undefined;
 						return;
 					}
+					// A failed one left the wait at its failure (#1563): only the total gives it up.
+					if (tracked === "failed") {
+						internal.lazyCount = undefined;
+						slothlet._onLoadedLazyWrapperParked();
+						return;
+					}
 					if (tracked !== "pending") return;
 					internal.lazyCount = undefined;
 					slothlet._onLazyWrapperDiscarded();
+				} else if (event === "failed") {
+					// A load that failed settles its place in the count (#1563): out of the wait, still in the total.
+					// The node stays on the api and can load again through a caller.
+					if (tracked !== "pending") return;
+					internal.lazyCount = "failed";
+					slothlet._onLazyWrapperLoadFailed();
 				}
 			}
 

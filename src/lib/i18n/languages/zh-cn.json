@@ -385,6 +385,8 @@
 		"HINT_WARNING_LAZY_WRITE_REFUSED_REPLAYED": "该更改是在较早的加载仍在进行时对重新加载后的节点做出的，无法在排队更改放置的对象上重新应用。不会有任何 await 因此被拒绝。",
 		"WARNING_LAZY_REPOINT_FAILED": "'{path}' 的重新加载无法转交它在加载期间被写入的内容。",
 		"HINT_WARNING_LAZY_REPOINT_FAILED": "加载本身已结束。请再次重新加载该节点，或在重新加载后重新写入更改。",
+		"WARNING_LAZY_LOAD_FAILED": "'{path}' 的后台加载失败：{error}。该节点在重新加载之前保持未实例化状态。",
+		"HINT_WARNING_LAZY_LOAD_FAILED": "节点仍保留在 api 上，其调用方会看到该错误。若要将其实例化，请重新加载该节点或重新加载实例。",
 		"TYPESCRIPT_ESBUILD_NOT_INSTALLED": "TypeScript {mode} 模式需要安装 'esbuild'。",
 		"HINT_TYPESCRIPT_ESBUILD_NOT_INSTALLED": "请安装：npm install esbuild",
 		"TYPESCRIPT_TSC_NOT_INSTALLED": "TypeScript {mode} 模式需要安装 'typescript'。",

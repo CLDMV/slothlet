@@ -385,6 +385,8 @@
 		"HINT_WARNING_LAZY_WRITE_REFUSED_REPLAYED": "この変更は以前の読み込みがまだ続いている間に再読み込み後のノードに対して行われ、待機中の変更が置いたオブジェクトには再適用できませんでした。これによって await が拒否されることはありません。",
 		"WARNING_LAZY_REPOINT_FAILED": "'{path}' の再読み込みは、読み込み中に書き込まれた内容を引き継げませんでした。",
 		"HINT_WARNING_LAZY_REPOINT_FAILED": "読み込み自体は完了しています。ノードをもう一度再読み込みするか、再読み込み後に変更を書き直してください。",
+		"WARNING_LAZY_LOAD_FAILED": "'{path}' のバックグラウンド読み込みに失敗しました: {error}。このノードは再度読み込まれるまで未実体のままです。",
+		"HINT_WARNING_LAZY_LOAD_FAILED": "ノードは api に残り、その呼び出し元にエラーが見えます。実体化するには、ノードを再度読み込むか、インスタンスを再読み込みしてください。",
 		"TYPESCRIPT_ESBUILD_NOT_INSTALLED": "TypeScript の {mode} モードには 'esbuild' のインストールが必要です。",
 		"HINT_TYPESCRIPT_ESBUILD_NOT_INSTALLED": "インストール方法: npm install esbuild",
 		"TYPESCRIPT_TSC_NOT_INSTALLED": "TypeScript の {mode} モードには 'typescript' のインストールが必要です。",
