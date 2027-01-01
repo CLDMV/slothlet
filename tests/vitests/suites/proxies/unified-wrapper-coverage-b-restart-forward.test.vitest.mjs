@@ -50,7 +50,7 @@ describe.each([["eager"], ["lazy"]])("references held across restart (%s)", (mod
 	});
 
 	it("answer definitions, deletions and key listings as the plain values would", async () => {
-		api = await slothlet({ mode, base: BASE, silent: true });
+		api = await slothlet({ api: { mutations: { freeze: true } }, mode, base: BASE, silent: true });
 		if (mode === "lazy") {
 			await api.folder;
 			await api.arr;
@@ -75,7 +75,7 @@ describe.each([["eager"], ["lazy"]])("references held across restart (%s)", (mod
 	});
 
 	it("a definition with the object a member already holds keeps that member's node", async () => {
-		api = await slothlet({ mode, base: BASE, silent: true });
+		api = await slothlet({ api: { mutations: { freeze: true } }, mode, base: BASE, silent: true });
 		if (mode === "lazy") await api.obj;
 		const value = { x: 1 };
 		api.obj.held = value;

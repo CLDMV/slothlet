@@ -28,6 +28,7 @@
  * @internal
  */
 
+import { holdsData } from "#helpers/structure-close";
 import { util, EventEmitter } from "#helpers/platform";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { copySourceOf, isCompositionLayer, layerHeldKeys, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
@@ -1606,17 +1607,20 @@ function followModuleObject(wrapper, target, prop, integrity = true) {
 	internal.followingModule = true;
 	try {
 		const seen = moduleObjectKeys(object);
+		// Whether the members adopted here are members of data: a question about the node, asked once for the pass.
+		let inData = null;
+		const holderData = () => (inData ??= holdsData(internal, wrapper));
 		if (prop !== undefined) {
-			wrapper.___followModuleMember(object, seen, prop);
+			wrapper.___followModuleMember(object, seen, prop, holderData);
 			return;
 		}
 		for (let ofIndex = 0, ofList = listedKeys(object); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
-			wrapper.___followModuleMember(object, seen, key);
+			wrapper.___followModuleMember(object, seen, key, holderData);
 		}
 		for (let ofIndex = 0, ofList = setToArray(seen); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
-			if (!hasOwn(object, key)) wrapper.___followModuleMember(object, seen, key);
+			if (!hasOwn(object, key)) wrapper.___followModuleMember(object, seen, key, holderData);
 		}
 	} finally {
 		internal.followingModule = false;
@@ -2850,10 +2854,11 @@ export function NodesLayer(Base) {
 			 * @param {object} object - The module's object.
 			 * @param {Set<string|symbol>} seen - The members the object has held (see {@link moduleObjectKeys}).
 			 * @param {string|symbol} key - The member's key.
+			 * @param {function(): boolean} holderData - `holdsData` of this node, asked once for the pass.
 			 * @returns {void}
 			 * @private
 			 */
-			___followModuleMember(object, seen, key) {
+			___followModuleMember(object, seen, key, holderData) {
 				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/nodes", import.meta.url);
 				const wrapper = this;
 
@@ -2905,7 +2910,7 @@ export function NodesLayer(Base) {
 				) {
 					const displaced = mine !== undefined && "value" in mine ? resolveWrapper(mine.value) : null;
 					if (displaced) displaced.___retireChanges();
-					const wrapped = wrapper.___createChildWrapper(key, value, null, internal.deferChildAdopt);
+					const wrapped = wrapper.___createChildWrapper(key, value, null, internal.deferChildAdopt, null, holderData());
 					if (wrapped !== null && wrapped !== undefined) stored = wrapped;
 				}
 				Objects.defineProperty(wrapper, key, { __proto__: null, value: stored, writable: false, enumerable: true, configurable: true });

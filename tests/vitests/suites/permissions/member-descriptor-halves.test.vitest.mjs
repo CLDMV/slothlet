@@ -115,6 +115,7 @@ describe.each(getMatrixConfigs({}))(
 				mode,
 				runtime,
 				silent: true,
+				api: { mutations: { freeze: true } },
 				permissions: { mode: pm, policy: "allow", rules: [...base, ...extra] }
 			});
 			await api.user;

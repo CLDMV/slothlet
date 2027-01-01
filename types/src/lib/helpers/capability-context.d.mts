@@ -8,13 +8,20 @@
  *   sent for that file (see {@link module:@cldmv/slothlet/helpers/vitest-worker-setup}); null, under vitest only, for
  *   a compile shaped as vitest's runner makes one when no worker setup records the server's replies, so it cannot be
  *   told either way.
+ * @param {function(object): {name: string, route: string}|null} [inspect=null] - A question the call
+ *   carries, put only to code the check decides for (the host's call is never asked): it answers the capability and
+ *   route to refuse with, or that this call is not one the question is about, in which case nothing is asked and the
+ *   call goes on as given. It reads the arguments as they are and converts none.
  * @returns {void}
  * @throws {SlothletError} `PERMISSION_CAPABILITY_REFUSED`.
  * @internal
  * @example
  * checkCapability("code", "setTimeout");
  */
-export function checkCapability(name: string, route: string, importer?: string | null, filename?: any, runnerCompile?: boolean | null): void;
+export function checkCapability(name: string, route: string, importer?: string | null, filename?: any, runnerCompile?: boolean | null, inspect?: (arg0: object) => {
+    name: string;
+    route: string;
+} | null): void;
 /**
  * Whether an instance is up with a capability check of its own registered: code compiled under a name tagged with
  * that instance's id is then judged by that instance's check, not by any other's.

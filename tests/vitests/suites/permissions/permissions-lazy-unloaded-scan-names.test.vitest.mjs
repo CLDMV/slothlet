@@ -46,7 +46,8 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])(
 		 * @param {object} permissions - The permissions config.
 		 * @returns {Promise<object>} The api.
 		 */
-		const boot = async (mode, permissions) => (api = await slothlet({ base: SCAN, mode, runtime, silent: true, permissions }));
+		const boot = async (mode, permissions) =>
+			(api = await slothlet({ base: SCAN, mode, runtime, silent: true, permissions, api: { mutations: { freeze: true } } }));
 
 		/**
 		 * Run one of the caller module's changes, reporting `"done"` or the error code it was refused with.

@@ -175,7 +175,7 @@ async function withApi({ mode, runtime, perms, override = false, base = BASE }, 
 		mode,
 		runtime,
 		silent: true,
-		api: { mutations: { add: true, remove: true, reload: true }, ...(override ? { collision: { override: true } } : {}) },
+		api: { mutations: { add: true, remove: true, reload: true, freeze: true }, ...(override ? { collision: { override: true } } : {}) },
 		...(perms ? { permissions: { mode: "on" } } : {})
 	});
 	try {

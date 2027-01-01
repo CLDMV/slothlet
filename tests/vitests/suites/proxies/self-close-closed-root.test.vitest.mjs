@@ -45,7 +45,14 @@ afterEach(async () => {
 
 describe.each(matrix)("closing self on a closed root ($mode, $runtime, $name)", ({ mode, runtime, permissions }) => {
 	it.each(["preventExtensions", "seal", "freeze"])("Object.%s(self) after the host did the same to api", async (method) => {
-		api = await slothlet({ base: API, mode, runtime, silent: true, ...(permissions ? { permissions } : {}) });
+		api = await slothlet({
+			api: { mutations: { freeze: true } },
+			base: API,
+			mode,
+			runtime,
+			silent: true,
+			...(permissions ? { permissions } : {})
+		});
 		await api.closer;
 		expect(Object[method](api)).toBe(api);
 		const before = await api.closer.state();

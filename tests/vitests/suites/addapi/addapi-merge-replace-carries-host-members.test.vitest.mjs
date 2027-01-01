@@ -237,7 +237,7 @@ for (const { config, name } of getMatrixConfigs()) {
 				api: {
 					...config.api,
 					collision: { mode: { initial: "merge", api: "merge-replace" } },
-					mutations: { add: true, remove: true, reload: true }
+					mutations: { add: true, remove: true, reload: true, freeze: true }
 				}
 			});
 		}

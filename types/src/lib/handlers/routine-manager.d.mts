@@ -24,14 +24,16 @@ export class RoutineManager extends ComponentBase {
      * @param {object} slothlet - Slothlet class instance.
      */
     constructor(slothlet: object);
+    set raw(list: Array<{
+        apiPath: string;
+        moduleID: string;
+        fn: Function;
+    }>);
     /**
-     * Raw capture, in arrival (registration) order, deduplicated by `(apiPath, moduleID)`. A
-     * re-registration of the same pair (hot-reload, or an incidental re-touch from an unrelated
-     * later mount at the same parent path) replaces the existing entry in place — preserving its
-     * original position — rather than appending a duplicate.
+     * The raw capture list. Assigning a new list drops the lookup index (see {@link RoutineManager#rawIndex}).
      * @type {Array<{apiPath: string, moduleID: string, fn: Function}>}
      */
-    raw: Array<{
+    get raw(): Array<{
         apiPath: string;
         moduleID: string;
         fn: Function;
@@ -117,6 +119,23 @@ export class RoutineManager extends ComponentBase {
      * @public
      */
     public onImplRemoved(data: object): void;
+    /**
+     * Re-key one module's captured contributions from the path its mount was asked at to the path it
+     * landed at — a mount that ran through an alias (#1167). The captures are keyed by the api path
+     * the build gave the wrappers (the asked-for path), while ownership is recorded where the content
+     * landed (#673); a contribution still keyed at the asked-for path then fails the current-owner
+     * check and never joins the cascade. The api paths are rewritten in place, preserving order, and
+     * the wrapper map's keys follow.
+     * @param {string} moduleID - The mounted module's id.
+     * @param {string} fromPath - The path the mount was asked at.
+     * @param {string} toPath - The path the mount landed at.
+     * @returns {void}
+     * @public
+     *
+     * @example
+     * routineManager.rekeyModulePath(moduleID, "guest.x.ref", "victim.v");
+     */
+    public rekeyModulePath(moduleID: string, fromPath: string, toPath: string): void;
     /**
      * Prune every raw-captured contribution at or below a given api path for one moduleID — the
      * scoped-removal analog of {@link RoutineManager#pruneModule}, for when a whole SUBTREE (not

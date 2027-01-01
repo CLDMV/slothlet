@@ -86,7 +86,7 @@ describe.each(ROWS)("a described display hook as $runtime/$mode, rules $setting,
 		mkdirSync(join(rowDir, "vault"), { recursive: true });
 		for (const [name, source] of Object.entries(VAULT)) writeFileSync(join(rowDir, "vault", `${name}.mjs`), source);
 		writeFileSync(join(rowDir, "taker.mjs"), TAKER);
-		const options = { base: rowDir, runtime, mode, silent: true };
+		const options = { base: rowDir, runtime, mode, silent: true, api: { mutations: { freeze: true } } };
 		if (setting === "off") options.permissions = { mode: "off" };
 		else if (setting === "precise") options.permissions = { mode: "on", policy: "allow", rules: [] };
 		api = await slothlet(options);

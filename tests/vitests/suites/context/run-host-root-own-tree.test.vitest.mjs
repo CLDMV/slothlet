@@ -66,7 +66,7 @@ describe.each(CONFIGS)("the host's changes to the root in a run with a tree of i
 		 * @returns {Promise<object>} The api.
 		 */
 		async function load() {
-			api = await slothlet({ base: path.join(ROOTS, root), mode, runtime, silent: true });
+			api = await slothlet({ api: { mutations: { freeze: true } }, base: path.join(ROOTS, root), mode, runtime, silent: true });
 			return api;
 		}
 

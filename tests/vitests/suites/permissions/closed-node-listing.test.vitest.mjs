@@ -94,7 +94,14 @@ describe.each(configs)("closed node listing (#825) > $mode / $runtime", ({ mode,
 		 * @returns {Promise<object>} The node.
 		 */
 		const closedNode = async (give, how) => {
-			api = await slothlet({ base: NODE_FIXTURE, silent: true, mode, runtime, permissions: { policy: "deny", rules } });
+			api = await slothlet({
+				api: { mutations: { freeze: true } },
+				base: NODE_FIXTURE,
+				silent: true,
+				mode,
+				runtime,
+				permissions: { policy: "deny", rules }
+			});
 			await api.slothlet.api.add("lister", LISTER, { id: "lister" });
 			await api.leaf.only;
 			await api.lister;
@@ -138,7 +145,14 @@ describe.each(configs)("closed node listing (#825) > $mode / $runtime", ({ mode,
 		 * @returns {Promise<object>} The api.
 		 */
 		const closedRoot = async (rules, how) => {
-			api = await slothlet({ base: join(ROOT_FIXTURE, root), silent: true, mode, runtime, permissions: { policy: "deny", rules } });
+			api = await slothlet({
+				api: { mutations: { freeze: true } },
+				base: join(ROOT_FIXTURE, root),
+				silent: true,
+				mode,
+				runtime,
+				permissions: { policy: "deny", rules }
+			});
 			await api.slothlet.api.add("lister", LISTER, { id: "lister" });
 			for (const member of ["data", "pnum", "tool"]) await api[member];
 			await api.lister;

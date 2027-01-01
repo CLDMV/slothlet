@@ -21,6 +21,7 @@
  * @internal
  */
 
+import { handedNow, isFixedDefinition } from "#helpers/structure-close";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { segmentsOf } from "#helpers/segments";
@@ -329,6 +330,7 @@ let reservedKeysOwn,
 	WALK_SHAPES,
 	EXTRACT_MEMBERS,
 	enforcePermission,
+	refuseNodeStructureClose,
 	nodeInCycle,
 	capturedReader,
 	capturedView,
@@ -1821,7 +1823,7 @@ function definedValueNode(wrapper, target, prop, descriptor) {
 	const currentNode = current && "value" in current ? resolveWrapper(current.value) : null;
 	if (currentNode && hasOwn(currentNode.____slothletInternal, "sourceValue") && currentNode.____slothletInternal.sourceValue === value)
 		return current.value;
-	const wrapped = wrapper.___createChildWrapper(prop, value, null, true);
+	const wrapped = wrapper.___createChildWrapper(prop, value, null, true, handedNow(wrapper.____slothlet));
 	const wrappedInternal = wrapped === null || wrapped === undefined ? null : resolveWrapper(wrapped);
 	if (!wrappedInternal) return null;
 	wrappedInternal.____slothletInternal.userAssigned = true;
@@ -2046,6 +2048,7 @@ export function TrapsLayer(Base) {
 					reportsWritable = methods.nodes.reportsWritable;
 					valueOfFor = methods.nodes.valueOfFor;
 					enforcePermission = methods.rules.enforcePermission;
+					refuseNodeStructureClose = methods.rules.refuseNodeStructureClose;
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
 					NO_STORED_VALUE = methods.rules.NO_STORED_VALUE;
 					rulesShared = methods.rules.rulesShared;
@@ -6385,9 +6388,11 @@ export function TrapsLayer(Base) {
 				const sealShell = (target) => {
 					if (target !== wrapper && Reflect.isExtensible(target)) {
 						// A lazy node not loaded yet has no members to fix in place, and loading it would have to add
-						// them; it is sealed once loaded.
+						// them; it is sealed once loaded. A node a delete or a removal retired (#1795) never loads —
+						// its members were taken off and its materialization is refused — so its shell closes as the
+						// empty object the reference held still names, as the plain object does.
 						const lazyState = wrapper.____slothletInternal;
-						if (lazyState.mode === "lazy" && !lazyState.state.materialized) return false;
+						if (lazyState.mode === "lazy" && !lazyState.state.materialized && lazyState.removed !== true) return false;
 						// Each reported member, the shell's own `name` / `length` included, is fixed on the shell as the node
 						// reports it, so the sealed node describes, seals and freezes as an object of its own would. Every
 						// member is fixed, whoever seals the node: a sealed node lists one set of keys to every reader (proxy
@@ -6640,6 +6645,12 @@ export function TrapsLayer(Base) {
 							// and never a framework-reserved key (the built-in write rules).
 							const deferredToLoad = assertOwnedWrite(wrapper, prop);
 							fixPrototypeFirst(target, prop);
+							// A definition that fixes a member (non-configurable, or a new member with `configurable` left
+							// out) closes the node it is made on: refused on api structure — a function a module exports
+							// is structure with the folders — and allowed on data.
+							const fixes =
+								isFixedDefinition(target, prop, descriptor) &&
+								(descriptor.configurable === false || target === wrapper || Reflect.getOwnPropertyDescriptor(wrapper, prop) === undefined);
 							if (refusesClassPrototype(prop, descriptor)) return false;
 							// A view `self` handed out stands for its node: the node is what is defined (#625).
 							if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
@@ -6649,6 +6660,15 @@ export function TrapsLayer(Base) {
 							// is stored and nothing reads back (the framework's own `___materialize`, metadata and branded markers excepted).
 							const absorbed = absorbsFrameworkName(target, prop, descriptor, wrapper);
 							if (absorbed !== undefined) return absorbed;
+							// Absorbed before the structure check: a name that never becomes a member closes nothing. The kind
+							// is the one on the path's ownership entries (#1464).
+							// A definition a full-isolation run's view takes is judged by the view, on what the run reads.
+							if (fixes && !(runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper && runShared.RUN_WRITE.prop === prop))
+								refuseNodeStructureClose(
+									wrapper,
+									"STRUCTURE_CLOSE_WHERE_DEFINE_NODE",
+									`${wrapper.____slothletInternal.apiPath}.${String(prop)}`
+								);
 							// A framework-reserved key never reads through the node, so it stays off the wrapper's own state.
 							if (isFrameworkReservedKey(prop)) return Reflect.defineProperty(target, prop, descriptor);
 							// A member fixed in one step holding an object would be handed out as it is: refused while permissions are on.
@@ -6963,6 +6983,10 @@ export function TrapsLayer(Base) {
 							if (!closed) return false;
 							return sealShell(target);
 						}
+						// Closing api structure is refused, once the fronted node's own answers had their say and this node
+						// closes only itself: a refused close leaves the node as it was (#1259). The kind is the one on the path's
+						// ownership entries, and the permission refusal comes before the structure one (#1464).
+						refuseNodeStructureClose(wrapper, "STRUCTURE_CLOSE_WHERE_CLOSING_NODE", wrapper.____slothletInternal.apiPath);
 						// A node fronting a module's own object closes that object too, as closing the object does (#757): the
 						// object refusing it refuses it here, before the node changes. Composing never changes a module's value, and
 						// neither does a node of a run's own tree, which shares the module's values with the instance: it closes itself.

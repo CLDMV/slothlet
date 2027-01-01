@@ -57,7 +57,7 @@ const NODES = {
  * @returns {Promise<object>} The api.
  */
 async function build({ mode, runtime, hook }) {
-	const api = await slothlet({ base: FIXTURE, silent: true, mode, runtime, hook: { enabled: hook } });
+	const api = await slothlet({ api: { mutations: { freeze: true } }, base: FIXTURE, silent: true, mode, runtime, hook: { enabled: hook } });
 	await api.folder;
 	await api.inst;
 	await api.shapes;

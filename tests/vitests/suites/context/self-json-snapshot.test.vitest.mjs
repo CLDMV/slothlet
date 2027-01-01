@@ -139,7 +139,7 @@ describe.each(matrix)("JSON.stringify(self) ($mode, $runtime)", ({ mode, runtime
 	});
 
 	it("a held toJSON decides again on a closed root too", async () => {
-		api = await mount("gatingwindow", { mode, runtime, permissions: { policy: "allow", rules: [] } });
+		api = await mount("gatingwindow", { mode, runtime, permissions: { policy: "allow", rules: [] }, api: { mutations: { freeze: true } } });
 		await api.slothlet.api.add("gwowner", join(ROOT, "gwowner"), { id: "gwowner" });
 		await api.gwowner;
 		// The window off: the module grabs the toJSON the window answers, the plain one.

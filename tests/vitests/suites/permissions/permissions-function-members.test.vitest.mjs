@@ -112,10 +112,12 @@ describe.each(getMatrixConfigs())("Permissions > members of an api function (#63
 	/**
 	 * Build an instance over the fixture.
 	 * @param {object} [permissions] - The permissions config.
+	 * @param {object} [extra] - Extra instance options, e.g. the freeze option the rows that close the function
+	 *   leaves need.
 	 * @returns {Promise<object>} The api.
 	 */
-	const build = async (permissions = { policy: "allow", rules: DENY_CALLEE }) => {
-		api = await slothlet({ ...config, base: DIR, permissions });
+	const build = async (permissions = { policy: "allow", rules: DENY_CALLEE }, extra = {}) => {
+		api = await slothlet({ ...config, base: DIR, permissions, ...extra });
 		return api;
 	};
 
@@ -185,7 +187,9 @@ describe.each(getMatrixConfigs())("Permissions > members of an api function (#63
 	);
 
 	it("a frozen node hands its members out from its shell, checked as the unfrozen node's are", async () => {
-		await build();
+		// The option is on because closing the function and class leaves is refused without it; the row's checks are
+		// about the frozen node's members, not about the close.
+		await build(undefined, { api: { mutations: { freeze: true } } });
 		await load();
 		Object.freeze(api.callee.ops.Client);
 		Object.freeze(api.callee.ops.fn);
@@ -199,7 +203,9 @@ describe.each(getMatrixConfigs())("Permissions > members of an api function (#63
 	});
 
 	it("a frozen node's members reach a module allowed the node", async () => {
-		await build({ policy: "allow", rules: [] });
+		// The option is on because closing the function and class leaves is refused without it; the row's checks are
+		// about the frozen node's members, not about the close.
+		await build({ policy: "allow", rules: [] }, { api: { mutations: { freeze: true } } });
 		await load();
 		Object.freeze(api.callee.ops.Client);
 		Object.freeze(api.callee.ops.fn);

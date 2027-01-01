@@ -75,6 +75,7 @@ describe.each(getMatrixConfigs({}))("Permissions > Read Gating > a frozen callab
 
 	it("keeps a denied caller from the members' values, and the members live for the host", async () => {
 		api = await slothlet({
+			api: { mutations: { freeze: true } },
 			...config,
 			base: root,
 			permissions: { policy: "allow", rules: [{ caller: "rogue.**", target: "vault.**", effect: "deny" }] }
@@ -100,6 +101,7 @@ describe.each(getMatrixConfigs({}))("Permissions > Read Gating > a frozen callab
 
 	it("refuses a freeze from a caller denied some of the node's members, and keeps every member for the host", async () => {
 		api = await slothlet({
+			api: { mutations: { freeze: true } },
 			...config,
 			base: root,
 			// The members only: `vault.**` would name the callable node `vault` itself too (`**` matches zero segments), and

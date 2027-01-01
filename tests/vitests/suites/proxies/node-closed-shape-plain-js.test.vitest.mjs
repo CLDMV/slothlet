@@ -83,7 +83,14 @@ const withoutInspectHook = (keys) => keys.filter((key) => key !== util.inspect.c
  * @returns {Promise<object>} The api.
  */
 async function build({ mode, runtime, permissions }) {
-	const api = await slothlet({ base: FIXTURE, silent: true, mode, runtime, ...(permissions ? { permissions } : {}) });
+	const api = await slothlet({
+		api: { mutations: { freeze: true } },
+		base: FIXTURE,
+		silent: true,
+		mode,
+		runtime,
+		...(permissions ? { permissions } : {})
+	});
 	await api.folder;
 	await api.folder.alpha;
 	await api.valued;

@@ -60,7 +60,10 @@ import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
 const ROOT = path.join(process.cwd(), "tmp", "run-readonly-run-view");
 const BASE = path.join(ROOT, "api");
 
-const CONFIGS = getMatrixConfigs({ hook: { enabled: true } });
+const CONFIGS = getMatrixConfigs({ hook: { enabled: true } }).map(({ name, config }) => ({
+	name,
+	config: { ...config, api: { ...config.api, mutations: { ...config.api?.mutations, freeze: true } } }
+}));
 
 /**
  * The flows a write inside a run can take: a run, a full-isolation scope, a run nested in a run, and
@@ -3724,7 +3727,7 @@ describe.each(
 				// stored function or an object of the run's own it is left out.
 				const refused = config.permissions?.mode === "on" && !configurable && kind !== "primitive";
 				if (refused && !exported) continue;
-				const api = await slothlet({ ...config, base: DIR, silent: true });
+				const api = await slothlet({ ...config, base: DIR, silent: true, api: { mutations: { freeze: true } } });
 				const cell = `${kind}, configurable ${configurable}`;
 				const answers = await api.slothlet.context.run({}, async () => {
 					await api.d.put(source);

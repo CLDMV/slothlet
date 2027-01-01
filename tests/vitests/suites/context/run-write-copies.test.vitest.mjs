@@ -145,7 +145,7 @@ describe.each(CONFIGS)("full-isolation run keeps its writes in its own copy — 
 	 * @returns {Promise<object>} The api.
 	 */
 	async function load(warm = true) {
-		api = await slothlet({ base: BASE, mode, runtime, silent: true });
+		api = await slothlet({ api: { mutations: { freeze: true } }, base: BASE, mode, runtime, silent: true });
 		if (warm) await api.writer.evalIn("1");
 		return api;
 	}
@@ -259,7 +259,7 @@ describe.each(CONFIGS)("full-isolation run keeps its writes in its own copy — 
 		 * @returns {Promise<object>} The api.
 		 */
 		async function loadRoot() {
-			api = await slothlet({ base: path.join(ROOTS, root), mode, runtime, silent: true });
+			api = await slothlet({ api: { mutations: { freeze: true } }, base: path.join(ROOTS, root), mode, runtime, silent: true });
 			return api;
 		}
 
