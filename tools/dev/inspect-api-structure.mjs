@@ -179,6 +179,17 @@ function ensureDevEnvFlags() {
 const WITHHELD_PATHS = new Set(["slothlet.env"]);
 
 /**
+ * Paths withheld only for one fixture folder: a fixture whose shape would otherwise pin a volatile
+ * value the tool's walks read a different number of times per mode. The api-structures comparison
+ * needs both modes' shapes to answer from the same reads; a node whose contents change with how
+ * often it was read (module-internal bookkeeping, a counter its getters bump) cannot compare, so
+ * its node is withheld the way {@link WITHHELD_PATHS} withholds the root's own, per fixture.
+ * @type {Map<string, Set<string>>}
+ * @private
+ */
+const WITHHELD_PATHS_BY_FOLDER = new Map([["api_test_reload_accessors", new Set(["lib.state"])]]);
+
+/**
  * Whether a displayed path (the api folder's name, then the api path) names a node whose contents are withheld.
  * @param {string} displayPath - The path as the structure display builds it, e.g. `api_test.slothlet.env`.
  * @returns {boolean} True for a withheld node.
@@ -186,7 +197,13 @@ const WITHHELD_PATHS = new Set(["slothlet.env"]);
  */
 function isWithheldDisplayPath(displayPath) {
 	const dot = displayPath.indexOf(".");
-	return dot !== -1 && WITHHELD_PATHS.has(displayPath.slice(dot + 1));
+	if (dot === -1) return false;
+	const rest = displayPath.slice(dot + 1);
+	if (WITHHELD_PATHS.has(rest)) return true;
+	// The display path's first segment is the api folder's name: a per-folder withhold answers there.
+	const folderDot = displayPath.indexOf(".", dot + 1);
+	const folder = folderDot === -1 ? null : displayPath.slice(0, dot);
+	return folder !== null && (WITHHELD_PATHS_BY_FOLDER.get(folder)?.has(rest) ?? false);
 }
 
 /**
@@ -567,7 +584,7 @@ async function inspectApi(apiName, options = {}) {
 		// every lazy node is loaded first, down to WALK_DEPTH: past any real api's depth, and where a node that
 		// holds itself (`fn.me = fn`, read as `me.me…`) stops, the same in both modes.
 		await findCallablePaths(api, "api", new WeakSet(), false, 0, WALK_DEPTH);
-		console.log(`\nAPI Shape: ${JSON.stringify(describeApiShape(api, 0, WALK_DEPTH))}`);
+		console.log(`\nAPI Shape: ${JSON.stringify(describeApiShape(api, 0, WALK_DEPTH, new Set(), "", apiName))}`);
 
 		// Shutdown the API instance to clean up resources
 		if (typeof api.shutdown === "function") {
@@ -679,9 +696,10 @@ function isCallableNode(value) {
  * @returns {object} The node's shape.
  * @internal
  */
-function describeApiShape(value, depth, maxDepth, ancestors = new Set(), apiPath = "") {
+function describeApiShape(value, depth, maxDepth, ancestors = new Set(), apiPath = "", shapeFolder = "") {
 	// A withheld node keeps its type and nothing else, as the structures test blanks a volatile value (#759).
-	if (WITHHELD_PATHS.has(apiPath)) return { type: value === null ? "null" : typeof value, withheld: true };
+	if (WITHHELD_PATHS.has(apiPath) || (WITHHELD_PATHS_BY_FOLDER.get(shapeFolder)?.has(apiPath) ?? false))
+		return { type: value === null ? "null" : typeof value, withheld: true };
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) {
 		// JSON writes NaN and both infinities as null and -0 as 0, so they are kept as strings: two apis
 		// differing only in them would otherwise print the same shape (#585 review).
@@ -705,7 +723,7 @@ function describeApiShape(value, depth, maxDepth, ancestors = new Set(), apiPath
 	const members = {};
 	for (const key of Object.keys(value).sort()) {
 		try {
-			members[key] = describeApiShape(value[key], depth + 1, maxDepth, ancestors, apiPath ? `${apiPath}.${key}` : key);
+			members[key] = describeApiShape(value[key], depth + 1, maxDepth, ancestors, apiPath ? `${apiPath}.${key}` : key, shapeFolder);
 		} catch (error) {
 			members[key] = { type: "error", message: error?.message };
 		}
