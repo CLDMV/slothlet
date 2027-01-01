@@ -2065,7 +2065,10 @@ const UNREAD_GETTER_BUDGET = 256;
  * @param {string} moduleID - The module's id.
  * @param {number} epoch - The current rule epoch.
  * @param {number} version - The module's current unread-getter version.
- * @returns {{records: Array<UnreadGetter>, matters: boolean}} The getters, and whether any rule could refuse one.
+ * @returns {{records: Array<UnreadGetter>, matters: boolean, unloaded?: boolean, paths?: Array<string>}} The getters,
+ *   whether any rule could refuse one, and — for an incomplete derivation (#2579), when a mounted folder has not
+ *   loaded and its getters cannot be listed — the `unloaded` mark and the module's mounted paths. An incomplete
+ *   derivation is never cached.
  * @private
  */
 function unreadGettersOf(slothlet, from, moduleID, epoch, version) {
@@ -2082,14 +2085,26 @@ function unreadGettersOf(slothlet, from, moduleID, epoch, version) {
 	const ownership = slothlet.handlers.ownership;
 	const paths = ownership === undefined || ownership === null ? undefined : MapMethods.get(ownership.moduleToPath, moduleID);
 	const list = paths === undefined ? null : setToArray(paths);
+	// A lazy folder that has not loaded again holds no members to list (#2579): the derivation would answer an empty
+	// list, and that answer must not stand in for the module's getters once the folder has loaded — so an incomplete
+	// derivation is kept off the cache, and the resolution it feeds decides fail-closed (see unresolvedLeafOf). A
+	// path whose node is missing is no folder waiting to load: the module owns member paths that stand for no node,
+	// and they are skipped as they always were.
+	let unloaded = false;
 	for (let index = 0; list !== null && index < list.length; index++) {
 		const node = nodeAtPath(slothlet, list[index]);
 		if (node === null || node === undefined) continue;
+		const internal = node.____slothletInternal;
+		if (internal?.mode === "lazy" && internal?.state?.materialized !== true) {
+			unloaded = true;
+			continue;
+		}
 		collectUnreadGetters(node, records, seen, budget, UNREAD_GETTER_DEPTH);
 	}
 	const permissionManager = slothlet.handlers.permissionManager;
 	let matters = false;
 	for (let index = 0; index < records.length && !matters; index++) matters = permissionManager.unreadGetterMayRefuse(records[index].path);
+	if (unloaded === true) return { epoch, version, records, matters, unloaded, paths: list };
 	const derived = { epoch, version, records, matters };
 	MapMethods.set(byModule, moduleID, derived);
 	return derived;
@@ -2218,7 +2233,7 @@ function unresolvedLeafOf(slothlet, original, from, readers = null) {
 	const epoch = permissionManager.ruleEpoch;
 	const version = permissionManager.unreadModuleVersion(moduleID);
 	const unread = unreadGettersOf(slothlet, from, moduleID, epoch, version);
-	if (unread.records.length === 0 || !unread.matters) return undefined;
+	if (unread.unloaded !== true && (unread.records.length === 0 || !unread.matters)) return undefined;
 	const identity = readers === null ? slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID) : null;
 	const caller = readers === null ? identity?.currentWrapper : readers[0];
 	if (caller === undefined || caller === null) return undefined;
@@ -2232,6 +2247,21 @@ function unresolvedLeafOf(slothlet, original, from, readers = null) {
 	if (memo !== undefined) return memo.refuse === null ? undefined : { refuse: memo.refuse };
 	if (readers === null) readers = concatLists([caller], identityCeilings(identity));
 	if (readers.length === 0) return undefined;
+	// The module's getters cannot be asked while its folder is unloaded (#2579): nothing on record stands for the
+	// function yet, and the empty listing the walk made must not be kept for after the load. A reader a rule beneath
+	// one of the module's mounts could refuse is refused until the module has loaded and the getters can be asked;
+	// one no rule could refuse goes on as before.
+	if (unread.unloaded === true) {
+		const mounted = unread.paths ?? [];
+		for (let pathIndex = 0; pathIndex < mounted.length; pathIndex++) {
+			const mountedPath = mounted[pathIndex];
+			for (let readerIndex = 0; readerIndex < readers.length; readerIndex++) {
+				const readerPath = String(readers[readerIndex]?.____slothletInternal?.apiPath ?? "");
+				if (permissionManager.readMayRefuseBeneath(readerPath, mountedPath)) return { refuse: mountedPath };
+			}
+		}
+		return undefined;
+	}
 	return resolveUnreadGetters(slothlet, raw, from, moduleID, epoch, version, unread.records, readers, callerID, permissionManager);
 }
 
