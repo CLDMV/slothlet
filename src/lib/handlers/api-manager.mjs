@@ -1320,7 +1320,7 @@ export class ApiManager extends ComponentBase {
 	 *   of the member it changes, and `LOOSE_SET_NOT_OWNED` when the path is outside the caller's mount point.
 	 * @public
 	 */
-	assertOwnedWrite(parts, callerWrapper, inFlight = null, on = null, takesOverNode = true) {
+	assertOwnedWrite(parts, callerWrapper, inFlight = null, on = null, takesOverNode = true, operation = null) {
 		if (!this.frameworkProtected()) return false;
 		if (callerWrapper) {
 			const callerPath = String(callerWrapper.____slothletInternal?.apiPath ?? "");
@@ -1332,10 +1332,10 @@ export class ApiManager extends ComponentBase {
 			}
 			// An allowing write rule grants the write, whatever the module owns — to a module that is still there.
 			if (decision === "grant" && !this.isRemovedCaller(callerWrapper))
-				return this.#assertWriteAccess(parts, callerWrapper, inFlight, on, takesOverNode) === "deferred";
+				return this.#assertWriteAccess(parts, callerWrapper, inFlight, on, takesOverNode, operation) === "deferred";
 		}
 		if (!this.ownershipEnforced() || this.ownsPath(parts, callerWrapper, inFlight)) {
-			if (callerWrapper) return this.#assertWriteAccess(parts, callerWrapper, inFlight, on, takesOverNode) === "deferred";
+			if (callerWrapper) return this.#assertWriteAccess(parts, callerWrapper, inFlight, on, takesOverNode, operation) === "deferred";
 			return false;
 		}
 		// The caller has a recorded mount point (or it would own the whole tree), so it has a module; its
@@ -1372,7 +1372,7 @@ export class ApiManager extends ComponentBase {
 	 * @throws {SlothletError} `PERMISSION_DENIED` when the module would be refused a read of the target.
 	 * @private
 	 */
-	#assertWriteAccess(parts, callerWrapper, inFlight = null, on = null, takesOverNode = true) {
+	#assertWriteAccess(parts, callerWrapper, inFlight = null, on = null, takesOverNode = true, operation = null) {
 		const permissionManager = this.slothlet.handlers.permissionManager;
 		if (!permissionManager.isEnabled() || parts.length === 0) return;
 		const internal = callerWrapper.____slothletInternal;
@@ -1471,7 +1471,9 @@ export class ApiManager extends ComponentBase {
 		const unloaded = this.#unloadedWriteScan(parts, inFlight, callerFilePath);
 		let deferred = false;
 		if (unloaded !== null) {
-			deferred = this.#refuseUnloadedWrite(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode) === "deferred";
+			deferred =
+				this.#refuseUnloadedWrite(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode, operation) ===
+				"deferred";
 			this.#assertRecordedBeneath(targetPath, check, inFlight, new Set());
 		} else if (held) {
 			// A child of the node that has not loaded yet takes the same question the target does: the walk asks it for
@@ -1488,7 +1490,8 @@ export class ApiManager extends ComponentBase {
 					callerFilePath,
 					runtimeContext,
 					this.#unloadedWriteScanOf(childWrapper, callerFilePath),
-					takesOverNode
+					takesOverNode,
+					operation
 				);
 				if (answer == null) return;
 				if (answer.verdict === "rules" || answer.verdict === "deferred") {
@@ -1587,7 +1590,7 @@ export class ApiManager extends ComponentBase {
 	 *   and the paths an `"await"` names.
 	 * @private
 	 */
-	#unloadedWriteAsk(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode) {
+	#unloadedWriteAsk(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode, operation = null) {
 		const permissionManager = this.slothlet.handlers.permissionManager;
 		// The ask is about the path written (#2379), as the read the write is held to is the read of that path. A
 		// name a folder's sole file composes is one coming into being until the file loads — but a creation takes
@@ -1602,7 +1605,10 @@ export class ApiManager extends ComponentBase {
 			level.node != null &&
 			level.node !== targetPath;
 		const verdict = permissionManager.unloadedWriteRefuses(callerPath, targetPath, callerFilePath, runtimeContext, {
-			takesOverNode: createsMember ? false : takesOverNode,
+			// A delete is never a creation (#2597): a member that does not exist takes no delete over, and one that
+			// does is the load's to answer. The sole-file carve-out (#2379) holds for a write that brings a member,
+			// not for one that removes what may be there.
+			takesOverNode: createsMember && operation !== "delete" ? false : takesOverNode,
 			scan: unloaded.scan,
 			holderFilePath: unloaded.holderFilePath,
 			holderFolder: unloaded.folderPrivacy
@@ -1658,8 +1664,8 @@ export class ApiManager extends ComponentBase {
 	 * @throws {SlothletError} `PERMISSION_DENIED` when the gate refuses.
 	 * @private
 	 */
-	#refuseUnloadedWrite(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode) {
-		const answer = this.#unloadedWriteAsk(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode);
+	#refuseUnloadedWrite(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode, operation = null) {
+		const answer = this.#unloadedWriteAsk(targetPath, callerPath, callerFilePath, runtimeContext, unloaded, takesOverNode, operation);
 		// A write the ask admitted while holding it to the load (`"deferred"`, the member write a covering allow
 		// answers for, #2379) is not refused here: the caller queues it, and the loaded node's own check gives it
 		// eager's answer.

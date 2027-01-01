@@ -5894,8 +5894,9 @@ export function TrapsLayer(Base) {
 						return true; // silently ignore - do not expose the key's existence via TypeError
 					}
 					// Removing a member is a write to its path: a module removes only under the subtree it owns (#625),
-					// and never a framework-reserved key (the built-in write rules).
-					assertOwnedWrite(wrapper, prop);
+					// and never a framework-reserved key (the built-in write rules). The operation goes with the check:
+					// a delete of a member an unloaded folder may hold is never a creation (#2597).
+					assertOwnedWrite(wrapper, prop, "delete");
 					fixPrototypeFirst(target, prop);
 					// A full-isolation run's `self` removing a member of a node of the tree the run does not own yet (see
 					// runWrite): the removal is kept in the run's own record, and the node keeps the member. A member the node
