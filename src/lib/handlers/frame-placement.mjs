@@ -3050,6 +3050,13 @@ function resolveSupplier(record, capture = null) {
 	// Code a module handed out, run through the stand-in recording its definer: the stack names the definer wherever it
 	// can, and the record stands only where it cannot (#726).
 	if (record?.made && WeakSetMethods.has(trustedRootOwn.genuineWrappers, record.wrapper) && runtime_guardsForeignCode(record)) {
+		// The definer the frames place the code by is found by its file and its module id: once the module that handed
+		// the code out is removed, both name whatever stands there now — a module mounted again under the freed id, its
+		// old path included — and the code would run as that module's, standing it no longer has (#2592). A generation
+		// a removal took is answered as itself, and the caller checks refuse it: the removal contract holds even then.
+		// A generation a reload replaced is no removal, so the frames keep telling it (#1905).
+		if (record.wrapper.____slothlet?.handlers?.apiManager?.isRemovedGeneration(record.wrapper) === true)
+			return { wrapper: record.wrapper, ceiling: record.ceiling ?? undefined };
 		const told = runtime_madeCodeDefiner(record);
 		if (told !== undefined) return told;
 	}
