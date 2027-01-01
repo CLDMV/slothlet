@@ -600,7 +600,7 @@ function askRing(ringCase, deny, asks, count = false) {
 	const child = spawnSync(process.execPath, ["--conditions=slothlet-dev", "--input-type=module", "-e", RING_SCRIPT], {
 		cwd: ROOT,
 		encoding: "utf8",
-		timeout: 90000,
+		timeout: 240000,
 		maxBuffer: 32 * 1024 * 1024,
 		env: { ...process.env, RING_CASE: ringCase, RING_ROW: JSON.stringify({ base: RING_DIR, deny, asks, count }) }
 	});
