@@ -4915,6 +4915,16 @@ export function MaterializeLayer(Base) {
 					// specifically so an id may contain any character (a user `vine:abc` convention, an internal
 					// `versionDispatcher:<path>` id) without being truncated on recovery (#303).
 					childModuleId = parentMetadata.baseModuleID;
+				} else if (this.____slothletInternal.moduleID && typeof value === "function") {
+					// A node built at runtime whose metadata no lifecycle event has tagged (a member the root holds
+					// in place of what a module assigned or defined on it, #2281): the module the node's own record
+					// carries is who the members read off it belong to (#2541) — the placement built this node for
+					// the module, whoever calls what it holds. Code members only: a data member stamped with the
+					// module reads as the module's own to the reload's capture walk ("the module's, which the
+					// reload builds again from its file"), and a write the module made into its own placed value is
+					// dropped at the reload instead of kept (#2541's own rows, root-placement-reload-writer-records
+					// and write-same-value-unloaded).
+					childModuleId = this.____slothletInternal.moduleID;
 				}
 
 				const childSourceFolder = childExistingMetadata?.sourceFolder || parentMetadata?.sourceFolder || null;
