@@ -19,7 +19,7 @@ export const CREATED_SOURCE: string;
  * @extends ComponentBase
  * @public
  */
-export class OwnershipManager extends ComponentBase {
+export class OwnershipManager {
     static slothletProperty: string;
     /**
      * Create an OwnershipManager instance.
@@ -741,7 +741,7 @@ export class OwnershipManager extends ComponentBase {
      */
     public registerSubtree(api: object, moduleID: string, path: string, { collisionMode, visited }?: {
         collisionMode?: string | undefined;
-        visited?: WeakSet<any> | undefined;
+        visited?: any;
     }): void;
     /**
      * Snapshot the entries moduleID currently owns, keyed by apiPath, for later restoration
@@ -859,7 +859,7 @@ export class OwnershipManager extends ComponentBase {
         value: any;
         filePath: (string | null);
         source: string;
-    }>, visited?: WeakSet<any>): void;
+    }>, visited?: WeakSet): void;
     /**
      * Revert every speculative registration currently on record for a module, driven by the
      * module's own current ownership state rather than a candidate api-tree reference
@@ -988,5 +988,4 @@ export type UnregisterResult = {
         wasCurrent: boolean;
     }>;
 };
-import { ComponentBase } from "#factories/component-base";
 //# sourceMappingURL=ownership.d.mts.map

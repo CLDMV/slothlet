@@ -8,7 +8,7 @@ export const DELIVERY_REASONS: Readonly<{
     LISTENER_GONE: "listener-gone";
     DENIED: "denied";
 }>;
-export class EventManager extends ComponentBase {
+export class EventManager {
     [x: number]: () => EventManager;
     /**
      * Where this component mounts on the Slothlet instance (`slothlet.handlers.eventManager`).
@@ -195,5 +195,4 @@ export class EventManager extends ComponentBase {
     public shutdown(): void;
     #private;
 }
-import { ComponentBase } from "#factories/component-base";
 //# sourceMappingURL=event-manager.d.mts.map

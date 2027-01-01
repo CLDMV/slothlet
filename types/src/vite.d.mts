@@ -1,2 +1,2 @@
-export { slothletInstanceImports as plugin } from "#helpers/instance-imports";
+export {};
 //# sourceMappingURL=vite.d.mts.map

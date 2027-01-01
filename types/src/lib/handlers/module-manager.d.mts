@@ -32,7 +32,7 @@
  * @class
  * @extends ComponentBase
  */
-export class ModuleManager extends ComponentBase {
+export class ModuleManager {
     /**
      * Property name used by slothlet's auto-discovery initialization loop.
      * @type {string}
@@ -97,12 +97,14 @@ export class ModuleManager extends ComponentBase {
      *
      * @param {string|DiscoverResult} nameOrResult
      * @param {AddModuleOptions} [options]
+     * @param {number} [mountRank] - The mount rank the mount's caller took at its own entry, before its
+     *   first await; taken at the add itself when none was handed in (#2139).
      * @returns {Promise<MountResult>}
      * @throws {SlothletError} `MODULE_PACKAGE_NOT_FOUND` when a name cannot be resolved.
      * @throws {SlothletError} `INVALID_ARGUMENT` when `nameOrResult` is an object this instance's discover() did not return.
      * @throws {SlothletError} `MODULE_MOUNT_COLLISION` when the exact mountPath is already occupied and `collisionMode` is `"error"`.
      */
-    addModule(nameOrResult: string | DiscoverResult, options?: AddModuleOptions, writer?: any): Promise<MountResult>;
+    addModule(nameOrResult: string | DiscoverResult, options?: AddModuleOptions, writer?: any, mountRank?: number): Promise<MountResult>;
     /**
      * Mount a list of modules.
      *
@@ -161,7 +163,7 @@ export type AddModulesOptions = {
     /**
      * - Failure policy. `throw` (default): throw on first failure, leave mounted entries in place. `rollback`: throw on first failure, remove every entry mounted in this call. `best-effort`: collect failures, return aggregate `{ mounted, failed }`.
      */
-    failure?: "best-effort" | "throw" | "rollback" | undefined;
+    failure?: "throw" | "rollback" | "best-effort" | undefined;
     /**
      * - Mount concurrency. `1` (default) = serial. Higher values mount in parallel batches.
      */
@@ -199,5 +201,4 @@ export type FailureEntry = {
     item: DiscoverResult | string;
     error: Error;
 };
-import { ComponentBase } from "#factories/component-base";
 //# sourceMappingURL=module-manager.d.mts.map

@@ -12,7 +12,7 @@
  * const builder = new Builder(slothlet);
  * const api = await builder.buildAPI({ dir: "./api" });
  */
-export class Builder extends ComponentBase {
+export class Builder {
     static slothletProperty: string;
     /**
      * Create Builder instance.
@@ -43,10 +43,11 @@ export class Builder extends ComponentBase {
      * @param {Function|null} [options.fileFilter=null] - Optional filter function (fileName) => boolean to load specific files only
      * @param {Object|null} [options.syntheticExports=null] - Inline `{ default?, ...named }` exports to build
      *   from instead of scanning `dir` (synthetic / in-memory leaf, #117). When set, `dir` is not required.
-     * @param {string} [options.syntheticName="synthetic"] - Intermediate key name for the synthetic build.
-     * @param {boolean} [options.rootUnwrap=false] - The mount exposes the single root entry's exports
-     *   directly at the mount path (a single-file or synthetic `api.add()`), so that entry creates no api
-     *   level and must contribute no path segment either.
+     * @param {string} [options.syntheticName] - Intermediate key name for the synthetic build; the mount path's
+     *   last name when not given, or "synthetic" for a mount at the root.
+     * @param {boolean} [options.rootUnwrap] - The mount exposes the single root entry's exports directly at the
+     *   mount path, so that entry creates no api level and contributes no path segment. True when not given for a
+     *   build from one root entry (a file filter or synthetic exports).
      * @param {boolean} [options.noBase=false] - Build the empty root of an instance with no base directory
      *   (#471); requires `dir === null`. Without it a null `dir` is still rejected.
      * @returns {Promise<Object>} Raw API object (unwrapped)
@@ -86,5 +87,4 @@ export class Builder extends ComponentBase {
         noBase?: boolean | undefined;
     }): Promise<Object>;
 }
-import { ComponentBase } from "#factories/component-base";
 //# sourceMappingURL=builder.d.mts.map

@@ -124,7 +124,7 @@ export function normalizePermissionsConfig(permissions?: object | string | boole
  * @extends ComponentBase
  * @public
  */
-export class Config extends ComponentBase {
+export class Config {
     static slothletProperty: string;
     /**
      * Normalize collision configuration for handling property collisions
@@ -489,5 +489,4 @@ export class Config extends ComponentBase {
     normalizePermissions(permissions?: object | string | boolean | null): object | null;
     #private;
 }
-import { ComponentBase } from "#factories/component-base";
 //# sourceMappingURL=config.d.mts.map

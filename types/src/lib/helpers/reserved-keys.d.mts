@@ -99,6 +99,15 @@ export function isFrameworkWriteTarget(pattern: string): boolean;
  */
 export function dataMemberOf(owner: object | Function, key: string | symbol): any;
 /**
+ * Take a member off a node that is going away. A member defined non-configurable can't be deleted and stays where it is,
+ * so the removal or invalidation under way carries on.
+ * @param {object} owner - The node's wrapper.
+ * @param {string|symbol} key - The member's key.
+ * @returns {void}
+ * @internal
+ */
+export function dropMember(owner: object, key: string | symbol): void;
+/**
  * This file's internal bindings, for the files of slothlet's own that use them: each of those files takes them once, as
  * it loads, and anyone else is refused (see `ownBindingsRefusal` in `helpers/instance-imports`).
  * @param {string} consumer - The file asking: its path in slothlet's code folder, without its extension.

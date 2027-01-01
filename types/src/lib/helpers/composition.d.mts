@@ -1,4 +1,28 @@
 /**
+ * Record that the accessor an object carries at a key was taken from `holder`, which keeps deciding what the accessor
+ * is while it holds one there (see `implAccessorAt`).
+ * @param {object} carrier - The object now carrying the accessor.
+ * @param {PropertyKey} key - The member's key.
+ * @param {object} holder - The object the accessor was taken from.
+ * @returns {void}
+ * @package
+ *
+ * @example
+ * carryAccessorHolder(merged, "total", fileObject);
+ */
+export function carryAccessorHolder(carrier: object, key: PropertyKey, holder: object): void;
+/**
+ * The object the accessor an object carries at a key was taken from (see {@link carryAccessorHolder}).
+ * @param {unknown} carrier - The object carrying the accessor.
+ * @param {PropertyKey} key - The member's key.
+ * @returns {object|undefined} The holder, or undefined when none was recorded for the key.
+ * @package
+ *
+ * @example
+ * carriedAccessorHolder(merged, "total") === fileObject; // true
+ */
+export function carriedAccessorHolder(carrier: unknown, key: PropertyKey): object | undefined;
+/**
  * Whether a value is a layer {@link copyForComposition} or {@link relayer} returned.
  * @param {unknown} value - The value.
  * @returns {boolean} True for a composition layer.
@@ -76,6 +100,22 @@ export function isCompositionProxy(value: any): boolean;
  * layerMethodOriginal(layer.get) === Map.prototype.get; // true for a layer over a Map
  */
 export function layerMethodOriginal(value: any): Function | undefined;
+/**
+ * A display stand-in for the original a layer's bound form stands for, built fresh for every print (#632, #2070):
+ * an object of its own whose one member is an inspect hook answering `util.inspect(original, the same options)`,
+ * so the print reads as the plain member's and nothing of the original leaves the node — no kind, name, member or
+ * descriptor of it is copied, nothing is cached or shared between prints or readers, and the stand-in holds
+ * nothing callable or writable. A print runs nothing of the original beyond what plain util.inspect runs of it:
+ * its getters run only where inspect is asked to read them (`getters: true`), as they would on the member itself.
+ * @param {Function} original - The original function behind a bound form.
+ * @returns {object} The display stand-in, fresh for this print.
+ * @package
+ *
+ * @example
+ * layerMethodShown(layerMethodOriginal(layer.get)) === layerMethodShown(layerMethodOriginal(layer.get)); // false
+ * util.inspect(layerMethodShown(layerMethodOriginal(layer.get))); // "[Function: get]", as the member prints
+ */
+export function layerMethodShown(original: Function): object;
 /**
  * Whether a composition layer answers `key` from the value under it, reading or writing it on that value, which is
  * the receiver its getters and setters run on: a key the layer neither holds itself nor hides (#632).

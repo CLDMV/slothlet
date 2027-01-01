@@ -13,7 +13,7 @@
  * const manager = new ApiManager(slothlet);
  * await manager.addApiComponent({ apiPath: "plugins", folderPath: "./plugins" });
  */
-export class ApiManager extends ComponentBase {
+export class ApiManager {
     static slothletProperty: string;
     /**
      * Create an ApiManager instance.
@@ -407,6 +407,55 @@ export class ApiManager extends ComponentBase {
      * apiManager.incarnationOf("guest");
      */
     public incarnationOf(moduleID: string | null | undefined): object | undefined;
+    /**
+     * Retire the node a delete by code took off the tree, as `remove()` retires the node it takes off: its records are
+     * released, it is marked removed with the nodes under it and then invalidated, so a reference held to it reads as
+     * after a removal and storing it back is refused. Called once the delete has succeeded, for a delete that is neither
+     * the framework's nor a build's nor a run's own. A node stored at the path from another one (an alias, whose own api
+     * path is another) is left whole: the delete took only the member that held it.
+     * Does not emit `impl:removed`, clear user metadata or prune parents: those are the removal's own.
+     *
+     * @param {object} wrapper - The deleted node's wrapper.
+     * @param {string} atPath - The api path the member was deleted from.
+     * @returns {boolean} Whether the node was retired (false for an alias).
+     * @internal
+     *
+     * @example
+     * apiManager.retireDeleted(resolveWrapper(removedMember), "a.x");
+     */
+    retireDeleted(wrapper: object, atPath: string): boolean;
+    /**
+     * Refuse storing a node a delete or a removal took off the tree: it stands for nothing, so no member of the api may
+     * hold it as its own. A fresh value at the key is stored as any value is, and a node a reload replaced is not a
+     * removed one. Anything stored inside a new container is not looked into: it reads as the removed node reads. A
+     * node an array of the api already held is let through: its own methods move their members, which is not a
+     * put-back (#1795).
+     *
+     * @param {*} value - The value about to be stored, a view `self` handed out already unwrapped to its node.
+     * @param {object|null} [holder] - The node the value is stored on, which may hold itself.
+     * @returns {void}
+     * @throws {SlothletError} RETIRED_NODE_PUT_BACK when the value is a removed node.
+     * @internal
+     *
+     * @example
+     * apiManager.refuseRetiredPutBack(value, wrapper);
+     */
+    refuseRetiredPutBack(value: any, holder?: object | null): void;
+    /**
+     * Note a retired node standing at an array position about to be overwritten or taken off: the array's own
+     * methods (`reverse`, `sort`, a swap) may have put it there by a move this write follows, and what the array
+     * held it may keep moving once the write lands (#1795). Asked with the position still standing, so the read is
+     * the descriptor's own and no getter runs.
+     *
+     * @param {object} holder - The array node of the api the position stands on.
+     * @param {string|symbol} prop - The position about to be written or deleted.
+     * @returns {void}
+     * @internal
+     *
+     * @example
+     * apiManager.noteOverwritten(wrapper, prop);
+     */
+    noteOverwritten(holder: object, prop: string | symbol): void;
     /**
      * Record that a module has been removed from the instance: from now on code of a module that is gone may be calling, and
      * is refused whatever the rules say (see {@link ApiManager#isRemovedCaller}). Never lowered.
@@ -1154,5 +1203,4 @@ export type RunWrite = {
      */
     created?: string | null | undefined;
 };
-import { ComponentBase } from "#factories/component-base";
 //# sourceMappingURL=api-manager.d.mts.map
