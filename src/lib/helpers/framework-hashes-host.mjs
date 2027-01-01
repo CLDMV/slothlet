@@ -350,6 +350,23 @@ function featureOf(relative) {
 }
 
 /**
+ * Whether the runner's own compiles run the code (#714): vitest's worker is on the global and holds the modules it
+ * evaluated, so the files of slothlet's own run in the runner's compiles and no script hash answers for them. The
+ * load-time check stands down for this (see {@link checkFrameworkScript}), and so does every caller-script
+ * comparison (see `ownCallerScript` in `#helpers/instance-imports`): under the runner the frames of slothlet's own
+ * answer by their path, as they did before the pinned comparison.
+ * @returns {boolean} True when the runner's own compiles run the code.
+ * @internal
+ *
+ * @example
+ * frameworkRunnerCompiles(); // true under vitest's runner
+ */
+export function frameworkRunnerCompiles() {
+	const runner = copiesOf().vitestWorker;
+	return runner !== null && runner !== undefined && runner.evaluatedModules !== null && runner.evaluatedModules !== undefined;
+}
+
+/**
  * The load-time check every file of slothlet's own runs when it loads (#1756): the script the file's own code runs in
  * is compared with the hashes the list holds for the file. While the decision is open — the files loading before the
  * first instance starts loading modules — one the list does not hold stands the comparison down for the whole run: a
@@ -374,8 +391,7 @@ function featureOf(relative) {
  */
 export function checkFrameworkScript() {
 	if (list === null || list === undefined || list.size === 0) return;
-	const runner = copiesOf().vitestWorker;
-	if (runner !== null && runner !== undefined && runner.evaluatedModules !== null && runner.evaluatedModules !== undefined) return;
+	if (frameworkRunnerCompiles()) return;
 	// The feature a sealed mismatch refuses, thrown once the guarded read is done: the read's own failures say
 	// nothing and stay swallowed here, the refusal never does.
 	let upgraded = null;
