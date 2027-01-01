@@ -171,6 +171,7 @@ let runtime_unwrapClassInstance,
 	checkedStandIn,
 	ownsPrototype,
 	STAND_IN_RECORDS,
+	settledProxyMember,
 	methodHolderOf,
 	INTRINSICS,
 	isSharedValue,
@@ -5038,6 +5039,7 @@ export function ViewsLayer(Base) {
 					recordOrigin = methods.membrane.recordOrigin;
 					SEALED_SHELL_READER = methods.membrane.SEALED_SHELL_READER;
 					STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
+					settledProxyMember = methods.membrane.settledProxyMember;
 					methodHolderOf = methods.membrane.methodHolderOf;
 					checkedStandIn = methods.waiting.checkedStandIn;
 					ACTING_FOR = methods.uw.ACTING_FOR;
@@ -5194,7 +5196,12 @@ export function ViewsLayer(Base) {
 				const impl = wrapper.____slothletInternal.impl;
 				// An array's members include those a prototype the module gave it supplies (see isArrayMember).
 				if (Arrays.isArray(impl)) return isArrayMember(impl, prop);
-				// A user proxy answers through its own descriptor; reading one may run its trap, as a read of the member does.
+				// A module's own Proxy answers a descriptor ask with its own trap, which is the module's code (#1523):
+				// the membrane's settled state answers whether it holds the member with none of that run, and only a
+				// state that does not say leaves the ask to the Proxy — a user proxy answers through its own descriptor,
+				// and reading one may run its trap, as a read of the member does.
+				const settled = settledProxyMember(impl, prop);
+				if (settled !== null) return settled;
 				return (
 					impl !== null &&
 					(typeof impl === "object" || typeof impl === "function") &&

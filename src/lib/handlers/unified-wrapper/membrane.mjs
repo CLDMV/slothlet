@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T22:20:35-08:00 (1798525235)
+ *	@Last modified time: 2026-12-30T17:26:40-08:00 (1798680400)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -818,6 +818,54 @@ function isModuleProxyMember(value) {
 	const walked = WeakMapMethods.get(WALK_SHAPES, value);
 	if (walked !== undefined && walked.proxy === true) return true;
 	return moduleProxyUnderlying(value) !== undefined;
+}
+
+/**
+ * What a module's own stand-in knows of a member on the original it fronts, answered from its own record with none
+ * of the module's code run (#1523): `true` when the member was seen held, `false` when it was seen absent, `null`
+ * when the state does not say. The state is kept by the membrane's own asks (see `asked` in {@link membrane}); a
+ * member seen absent by the making sweep is answered `false`, and one the state has never seen is `null`, where the
+ * asker falls back to its own consult. A value that is not a stand-in — nor a view, crossing or layer standing over
+ * one — answers `null` the same way.
+ * @param {*} value - The value, a stand-in or something standing over one.
+ * @param {string|symbol} prop - The member.
+ * @returns {boolean|null} What the state says, or `null`.
+ * @private
+ */
+function settledProxyMember(value, prop) {
+	let at = value;
+	for (let depth = 0; depth < 64; depth++) {
+		if (at === null || at === undefined || (typeof at !== "object" && typeof at !== "function")) return null;
+		const record = WeakMapMethods.get(STAND_IN_RECORDS, at);
+		if (record !== undefined) {
+			if (record.asked === undefined || record.asked === null) return null;
+			if (MapMethods.has(record.asked, prop)) return MapMethods.get(record.asked, prop);
+			return record.swept === true ? false : null;
+		}
+		// The module's own Proxy itself (a node's impl is the module's value, and the stand-in is made when it is
+		// handed out): the state made for it answers, whichever module's stand-in asked it — what the original
+		// holds is the original's, not the asking module's.
+		const state = WeakMapMethods.get(PROXY_MEMBER_STATES, at);
+		if (state !== undefined) {
+			if (MapMethods.has(state.asked, prop)) return MapMethods.get(state.asked, prop);
+			return state.swept === true ? false : null;
+		}
+		if (isCompositionLayer(at)) {
+			at = layerUnderlying(at);
+			continue;
+		}
+		const next = rawBehind(at);
+		if (next === at) {
+			const crossing = WeakMapMethods.get(CROSSINGS, at);
+			if (crossing !== undefined) {
+				at = crossing.original;
+				continue;
+			}
+			return null;
+		}
+		at = next;
+	}
+	return null;
 }
 
 /**
@@ -1941,6 +1989,17 @@ function resultViews(wrapper, data, path, readers, kept, self = false, held = da
  * @private
  */
 const STAND_IN_RECORDS = new WeakMap();
+
+/**
+ * What a module's own Proxy was asked for and answered about its own members, by the Proxy itself: the state the
+ * membrane kept when it made a stand-in over it (see `asked` in {@link membrane}). A node's impl is the module's
+ * own value — the stand-in is made when the value is handed out — so the machinery's checks of a member consult it
+ * by the Proxy, with none of its traps run (#1523). What the original holds is the original's, not the asking
+ * module's, so one state per Proxy answers for every module that stands for it.
+ * @type {WeakMap<object, {asked: Map<string|symbol, boolean>, swept: boolean}>}
+ * @private
+ */
+const PROXY_MEMBER_STATES = new WeakMap();
 
 /**
  * For each stand-in of a function made for what a call returned to a call's own code (see `ownReceiver`), that call,
@@ -3356,6 +3415,28 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 	/** Run an operation on the original: as the module for its own Proxy. */
 	const exec = isProxy ? (operation) => asMaker(operation, false) : (operation) => operation();
 	const out = (value) => handOut(maker, owner, value);
+	// What the original was asked for and answered about its own members, kept beside the stand-in so the machinery's
+	// own checks of a member need no ask of the Proxy (#1523): a module's own Proxy answers a descriptor ask with its
+	// own trap, which is the module's code, and a reader held for a member must be refused with none of that run.
+	// `asked` holds true for a member seen held and false for one seen absent; `swept` marks that the stand-in was
+	// made over a full own-keys ask of the original, so a member it does not hold was seen absent as of that ask. A
+	// member the module adds to the original itself afterwards is seen when an ask of the stand-in reaches it (the
+	// descriptor ask below and the `set`, `defineProperty` and `deleteProperty` traps keep the state current); one
+	// added with no ask of the stand-in in between is answered from the state as it was, as a sealed original's
+	// settled copy is (see settle).
+	const asked = isProxy ? new Map() : null;
+	let swept = false;
+	/** Ask the original for every key it holds, once at the stand-in's making, as the module. */
+	const askSweep = () => {
+		const keys = exec(() => Reflect.ownKeys(original));
+		for (let i = 0; i < keys.length; i++) {
+			const key = keys[i];
+			const descriptor = exec(() => Reflect.getOwnPropertyDescriptor(original, key));
+			MapMethods.set(asked, key, descriptor !== undefined);
+			if (descriptor) sync(key, reported(descriptor));
+		}
+		swept = true;
+	};
 	/**
 	 * This object's own stand-ins of the methods read through it (D1), made when first read.
 	 * @type {WeakMap<Function, Function>|null}
@@ -3433,6 +3514,7 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 	};
 	/** Keep the shadow's copy of a member in step with the original, where the language fixes what is reported. */
 	const sync = (prop, descriptor) => {
+		if (asked !== null) MapMethods.set(asked, prop, descriptor !== undefined);
 		const held = Reflect.getOwnPropertyDescriptor(shadow, prop);
 		if (!descriptor) {
 			if (held?.configurable) Reflect.deleteProperty(shadow, prop);
@@ -3446,12 +3528,15 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 		for (let i = 0; i < keys.length; i++) {
 			const key = keys[i];
 			const descriptor = reported(exec(() => Reflect.getOwnPropertyDescriptor(original, key)));
+			if (asked !== null) MapMethods.set(asked, key, descriptor !== undefined);
 			if (descriptor) Reflect.defineProperty(shadow, key, descriptor);
 		}
 		for (let ofIndex = 0, ofList = Reflect.ownKeys(shadow); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
-			if (!(typeof keys === "string" ? StringMethods.includes(keys, key) : ArrayMethods.includes(keys, key)))
+			if (!(typeof keys === "string" ? StringMethods.includes(keys, key) : ArrayMethods.includes(keys, key))) {
+				if (asked !== null) MapMethods.set(asked, key, false);
 				Reflect.deleteProperty(shadow, key);
+			}
 		}
 		if (!Reflect.isExtensible(shadow)) return;
 		Reflect.setPrototypeOf(shadow, prototypeOut(exec(() => Reflect.getPrototypeOf(original))));
@@ -3627,11 +3712,18 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 			return keys;
 		},
 		getOwnPropertyDescriptor: (_shadow, prop) => {
+			// The framework's own marker is the stand-in's own record, asked to tell a stand-in from a wrapper by the
+			// machinery that walks values (#2001's `hasOwn` ask): the stand-in is not a wrapper, and the ask of it is
+			// slothlet's own, never the module's code to answer — the original is not consulted (#1523).
+			if (prop === "____slothletInternal") return Reflect.getOwnPropertyDescriptor(shadow, prop);
 			const snap = runSnap();
 			const descriptor =
 				snap !== null
 					? Reflect.getOwnPropertyDescriptor(rawContent(snap, original), prop)
 					: exec(() => Reflect.getOwnPropertyDescriptor(original, prop));
+			// The answer is the state's: what the original was asked and answered, so the machinery's own checks need
+			// no ask of the Proxy (#1523).
+			if (asked !== null) MapMethods.set(asked, prop, descriptor !== undefined);
 			if (!Reflect.isExtensible(shadow) || !exec(() => Reflect.isExtensible(original))) {
 				settle();
 				return Reflect.getOwnPropertyDescriptor(shadow, prop);
@@ -3682,6 +3774,14 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 	// A static whose receiver is argument 0 (`Atomics.*`) runs the same way with the object there, as reading or writing
 	// the element through the stand-in does; a typed array or `DataView` built over a buffer is built over the buffer
 	// itself, as in plain JavaScript (the stand-in reads and writes the object through).
+	// A module's own Proxy is asked for its whole member set once, as the module, at the stand-in's making (#1523):
+	// the machinery's own checks of a member are answered from the state then and after, and a reader held for a
+	// member is refused with none of the Proxy's traps run for it. Only while the permission system is on: with it
+	// off, no reader is refused and the asks would only add the module's trap runs at handout.
+	if (isProxy && owner.____slothlet.handlers?.permissionManager?.isEnabled() === true) {
+		askSweep();
+		WeakMapMethods.set(PROXY_MEMBER_STATES, original, { asked, swept });
+	}
 	standIn =
 		registryKind(original) === undefined
 			? new NativeProxy(shadow, handler)
@@ -3706,7 +3806,11 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 					}
 				}));
 	WeakMapMethods.set(made, original, standIn);
-	WeakMapMethods.set(STAND_IN_RECORDS, standIn, inRun === null ? { maker, owner, original } : { maker, owner, original, snap: inRun });
+	WeakMapMethods.set(
+		STAND_IN_RECORDS,
+		standIn,
+		inRun === null ? { maker, owner, original, asked, swept } : { maker, owner, original, snap: inRun, asked, swept }
+	);
 	if (!asNode) recordStandInOrigin(standIn);
 	// A leaf's own function stays recognisable as that leaf when it is handed over (see handedLeafFunctions).
 	const leaf = trustedRootOwn.implWrapperOf(original, owner.____slothlet);
@@ -5556,6 +5660,7 @@ export function MembraneLayer(Base) {
 					readGatingOn,
 					madeOriginal,
 					standInAnswer,
+					settledProxyMember,
 					CROSSING_ORIGINS,
 					recordOrigin,
 					asOneModule,

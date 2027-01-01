@@ -51,6 +51,12 @@ const DEPTHS = [
 	["showHidden", { depth: null, showHidden: true }]
 ];
 
+// The depths the print answers from the stand-in's own settled member state (#1523): the walk's marker ask is
+// answered locally, so the top-level print runs no ask of the value. The deeper prints still walk the value
+// through the read gate's probes, which the print half of #2001 has not answered yet.
+const DEPTHS_ANSWERED = [DEPTHS[0]];
+const DEPTHS_PINNED = DEPTHS.slice(1);
+
 // The permission settings the rows run under: off, on with the definer read precisely, on with it read the
 // fast way, and disabled outright. With the system off or disabled no read is gated; with it on the read
 // gate's walk classifies the members it lists.
@@ -198,9 +204,10 @@ describe.each(configs)(
 	({ mode, runtime, permissions, extra }) => {
 		let api;
 
-		// With permissions on, the read gate's walk makes asks of the value before the print or the ask is
-		// answered, so these rows stay red there until the print half of #2001 is fixed; `it.fails` flips them
-		// to a failure then.
+		// With permissions on, the read gate's walk makes asks of the value before the deeper prints and the run
+		// and scope views are answered, so those rows stay red there until the print half of #2001 is fixed;
+		// `it.fails` flips them to a failure then. The asks #1523 answers from the stand-in's own settled member
+		// state — the top-level print's marker ask, and the module's read and descriptor asks — run as plain rows.
 		const open = permissions === "on" || permissions === "fast";
 		const itOpen = open ? it.fails : it;
 
@@ -227,7 +234,13 @@ describe.each(configs)(
 			return api;
 		}
 
-		itOpen.each(DEPTHS)("shows the twin's rendering, %s", async (_label, options) => {
+		it.each(DEPTHS_ANSWERED)("shows the twin's rendering, %s", async (_label, options) => {
+			await build();
+			const { plain } = plainTwin();
+			expect(util.inspect(api.v, options)).toBe(util.inspect(plain, options));
+		});
+
+		itOpen.each(DEPTHS_PINNED)("shows the twin's rendering, %s", async (_label, options) => {
 			await build();
 			const { plain } = plainTwin();
 			expect(util.inspect(api.v, options)).toBe(util.inspect(plain, options));
@@ -279,20 +292,11 @@ describe.each(configs)(
 			api.w = { b: { p: live, q: 1 } };
 			hits.length = 0;
 			util.inspect(api.w, { depth: null });
-			// The one ask of the value is the hook ask. With the permission system on, the listing's classification of
-			// the member asks the value's descriptor and extensibility first, as the read gate's walk does; the display
-			// adds none of its own beyond what that walk made.
-			expect(hits).toEqual(
-				permissions === "off"
-					? ["get:Symbol(nodejs.util.inspect.custom)"]
-					: [
-							"gopd:____slothletInternal",
-							"isExtensible",
-							"gopd:____slothletInternal",
-							"isExtensible",
-							"get:Symbol(nodejs.util.inspect.custom)"
-						]
-			);
+			// The one ask of the value is the hook ask, under every config: with the permission system on, the
+			// listing's classification used to ask the value's descriptor and extensibility first, as the read
+			// gate's walk did; the marker ask is answered from the stand-in's own settled member state now (#1523),
+			// so the walk asks the value nothing of its own.
+			expect(hits).toEqual(["get:Symbol(nodejs.util.inspect.custom)"]);
 			// The plain twin's `util.inspect` runs none at all: it reads the Proxy's target, not its traps.
 			const plainHits = [];
 			const plainLive = new Proxy({ v: 1 }, countingHandler(plainHits));
@@ -340,7 +344,14 @@ describe.each(configs)(
 			expect(askOf((t) => JSON.stringify(t), api.v)).toMatch(REVOKED_ERROR);
 		});
 
-		itOpen.each(DEPTHS)("a module's read shows the twin's rendering, %s", async (_label, options) => {
+		it.each(DEPTHS_ANSWERED)("a module's read shows the twin's rendering, %s", async (_label, options) => {
+			await build();
+			const { plain } = plainTwin();
+			const shown = await api.guest.probe("v", options);
+			expect(shown).toBe(util.inspect(plain, options));
+		});
+
+		itOpen.each(DEPTHS_PINNED)("a module's read shows the twin's rendering, %s", async (_label, options) => {
 			await build();
 			const { plain } = plainTwin();
 			const shown = await api.guest.probe("v", options);
@@ -387,7 +398,7 @@ describe.each(configs)(
 			expect(await api.guest.probe("n.b.c.p", { depth: null })).toBe(util.inspect(proxy, { depth: null }));
 		});
 
-		itOpen("a module's read ask throws the engine's revocation TypeError", async () => {
+		it("a module's read ask throws the engine's revocation TypeError", async () => {
 			await build();
 			expect(await api.guest.throws("v.b.p", "v")).toMatch(REVOKED_ERROR);
 		});
@@ -399,7 +410,7 @@ describe.each(configs)(
 			expect(await api.guest.throws("own", "v")).toMatch(REVOKED_ERROR);
 		});
 
-		itOpen("a module's descriptor ask shows the twin's descriptor", async () => {
+		it("a module's descriptor ask shows the twin's descriptor", async () => {
 			await build();
 			const { plain } = plainTwin();
 			expect(await api.guest.descriptor("v.b", "p")).toBe(Object.keys(Object.getOwnPropertyDescriptor(plain.b, "p")).join(","));

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-30T13:59:57-08:00 (1798667997)
+ *	@Last modified time: 2026-12-31T18:32:54-08:00 (1798770774)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -147,6 +147,7 @@ let trustedRootOwn,
 	isArrayMember,
 	ANY_MEMBER_SEGMENT,
 	memberPathOf,
+	settledProxyMember,
 	rootGate,
 	capturedViewShadows,
 	capturedView,
@@ -1501,7 +1502,9 @@ function readGateDecision(
 		}
 		return { allowed: true, caller: null };
 	}
-	if (decision.verdict === "deny") return { allowed: false, caller: null };
+	if (decision.verdict === "deny") {
+		return { allowed: false, caller: null };
+	}
 	const { callerWrapper, ceilings, ctx } = decision;
 	// Code of a module that is gone is allowed no call: the rules naming its old path are another module's now (#625).
 	if (wrapper.____slothlet.handlers.apiManager.isRemovedCaller(callerWrapper)) {
@@ -1647,6 +1650,59 @@ function moduleProxyTrapsOpen(wrapper, memberPath, kept) {
 	const decideCall = (path, report = "none") => readGateDecision(wrapper, path, undefined, kept, null, null, "call", true, report);
 	const nodePath = String(wrapper.____slothletInternal?.apiPath ?? "");
 	return moduleProxyCallOpen(wrapper, memberPath, memberPath, nodePath, decideCall) ?? decideCall(memberPath, null);
+}
+
+/**
+ * The get path's own checks of a member ask the value for its own descriptor (see {@link hasOwnMember} and
+ * `___hasOwnSymbolMember`), and a module's own Proxy answers those asks with its descriptor trap, which is the
+ * module's code (#1523): a reader the rules refuse is held to the traps before any of them is asked, so the
+ * refusal precedes every probe and nothing of the module's runs. The decision is the one the read itself is
+ * answered under (see {@link moduleProxyTrapsOpen}), asked silently, so an allowed read runs no more of the
+ * module's than it did.
+ * @param {object} wrapper - The node the read went through.
+ * @param {string|symbol} prop - The member read.
+ * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making.
+ * @returns {void}
+ * @throws {SlothletError} `PERMISSION_DENIED` when the module's traps may not be asked for the member.
+ * @private
+ */
+function refuseClosedProxyMember(wrapper, prop, kept) {
+	const pm = wrapper.____slothlet.handlers?.permissionManager;
+	if (!pm || !pm.isEnabled()) return;
+	const impl = wrapper.____slothletInternal?.impl;
+	if (!moduleProxyMember(impl)) return;
+	const memberPath = memberPathOf(wrapper, prop);
+	// A member the module's own Proxy holds of its own is decided by its member read: a reader whose traps the
+	// rules close for the member is refused here, before the Proxy is asked anything (#1523). The membrane's
+	// settled state answers whether the Proxy holds the member, with none of its traps run.
+	if (settledProxyMember(impl, prop) === true) {
+		const open = moduleProxyTrapsOpen(wrapper, memberPath, kept);
+		if (!open.allowed) throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: open.caller, target: segmentsOf(memberPath) });
+		return;
+	}
+	// A member the state does not answer held may still be one the module added to its own Proxy's target since
+	// the state was made: the state answers what the stand-in asked, and the module writes its target with none
+	// of those asks (#1523). A reader the rules deny the member's read is refused here all the same, with none
+	// of the Proxy's traps run to learn whether the member is there — refused is the only answer that hands
+	// them nothing, held or not. `then` is not held here: an await of the node settles with it when the Proxy
+	// holds no `then` of its own (DECISION 2), and the then branch answers it from the settled state.
+	if (prop !== "then") {
+		const decision = readGateDecision(wrapper, memberPath, undefined, kept, null, null, "read", true, "none");
+		if (!decision.allowed)
+			throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: decision.caller, target: segmentsOf(memberPath) });
+	}
+	// A module's own Proxy over a function is the node's callable itself (#632): the conversion reads the
+	// language makes of it — `String`'s `Symbol.toPrimitive` and `toString`, `valueOf`, `JSON.stringify`'s
+	// `toJSON` — hand out the node's code or answer nothing, and reading one is held to the call of the node
+	// (see enforceCodeMember). The reader is held here, before the Proxy is asked for the member: the conversion
+	// of a node the reader may not call runs nothing of the module's, and refuses as it did (#1540). `then` is
+	// not held here: an await of the node settles with it when the Proxy holds no `then` of its own (DECISION 2).
+	if (typeof impl === "function" && (prop === "toString" || prop === "valueOf" || prop === "toJSON" || prop === Symbol.toPrimitive)) {
+		const nodePath = String(wrapper.____slothletInternal?.apiPath ?? "");
+		const decision = readGateDecision(wrapper, nodePath, undefined, kept, null, null, "call", true, "none");
+		if (!decision.allowed)
+			throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: decision.caller, target: segmentsOf(nodePath) });
+	}
 }
 
 /**
@@ -2465,6 +2521,11 @@ function eventPayloadFor(payload, listener, emitter, slothlet) {
  */
 function hasOwnMember(wrapper, prop) {
 	if (typeof prop !== "string") return false;
+	// A module's own Proxy fronts the impl: whether it holds the member is answered from the membrane's settled
+	// state, with none of the Proxy's traps run (#1523). `true` decides it — the member is the Proxy's own, so the
+	// read resolves to it; `false` or an unknown member leaves the checks below to answer, the wrapper's own
+	// members among them.
+	if (settledProxyMember(wrapper.____slothletInternal?.impl, prop) === true) return true;
 	if (hasOwn(wrapper, prop)) return true;
 	const internal = wrapper.____slothletInternal;
 	// The folder's entry names only stand in for members that are not composed yet: once the wrapper
@@ -2483,6 +2544,11 @@ function hasOwnMember(wrapper, prop) {
 	// the function's own `name` or `length`), not the function's built-in (#585 review).
 	if (typeof impl === "function" && isCompositionLayer(impl) && ArrayMethods.includes(layerHeldKeys(impl), prop)) return true;
 	if (Arrays.isArray(impl)) return isArrayMember(impl, prop) && hasOwn(impl, prop);
+	// A module's own Proxy answers a has-own ask with its own trap, which is the module's code (#1523): the settled
+	// state answers whether it holds the member with none of that run, and only a state that does not say leaves the
+	// ask to the Proxy.
+	const settled = settledProxyMember(impl, prop);
+	if (settled !== null) return settled;
 	return impl !== null && typeof impl === "object" && hasOwn(impl, prop);
 }
 
@@ -3766,6 +3832,7 @@ export function RulesLayer(Base) {
 					enforceNodeReportRead,
 					enforceRead,
 					enforceCodeMember,
+					refuseClosedProxyMember,
 					pinnedCodeMember,
 					onImpl,
 					noteInstanceSource,
@@ -3806,8 +3873,10 @@ export function RulesLayer(Base) {
 					codeMemberAllowed,
 					runNodeCode,
 					moduleProxyCallOpen,
+					moduleProxyTrapsOpen,
 					moduleProxyMemberOpen,
 					gateFor: readGateFor,
+					readGateDecision,
 					onBehalf: readOnBehalf,
 					asReader: readAsReader
 				});
@@ -3881,6 +3950,7 @@ export function RulesLayer(Base) {
 					carryTo = methods.membrane.carryTo;
 					crossTo = methods.membrane.crossTo;
 					memberPathOf = methods.membrane.memberPathOf;
+					settledProxyMember = methods.membrane.settledProxyMember;
 					uncross = methods.membrane.uncross;
 					searchBudget = methods.membrane.searchBudget;
 					searchDepth = methods.membrane.searchDepth;

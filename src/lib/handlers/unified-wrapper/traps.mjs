@@ -331,6 +331,7 @@ let reservedKeysOwn,
 	EXTRACT_MEMBERS,
 	enforcePermission,
 	refuseNodeStructureClose,
+	refuseClosedProxyMember,
 	nodeInCycle,
 	capturedReader,
 	capturedView,
@@ -387,6 +388,8 @@ let reservedKeysOwn,
 	withheldOf,
 	SEALED_SHELL_READER,
 	standInAnswer,
+	settledProxyMember,
+	memberPathOf,
 	callingModule,
 	isSlothletValue,
 	ownOrigin,
@@ -423,6 +426,7 @@ let reservedKeysOwn,
 	replacedAccessor,
 	isModuleStandIn,
 	moduleProxyRoute,
+	readGateDecision,
 	moduleProxyShapeEntry,
 	definesOnInstance,
 	frontsLiveValue,
@@ -1988,6 +1992,7 @@ export function TrapsLayer(Base) {
 					frontsLiveValue = methods.rules.frontsLiveValue;
 					isModuleStandIn = methods.is.moduleStandIn;
 					moduleProxyRoute = methods.is.moduleProxyRoute;
+					readGateDecision = methods.read.readGateDecision;
 					moduleProxyShapeEntry = methods.is.moduleProxyShapeEntry;
 					isModuleAdoptedAccessor = methods.nodes.isModuleAdoptedAccessor;
 					moduleWriteDecision = methods.nodes.moduleWriteDecision;
@@ -2049,6 +2054,7 @@ export function TrapsLayer(Base) {
 					valueOfFor = methods.nodes.valueOfFor;
 					enforcePermission = methods.rules.enforcePermission;
 					refuseNodeStructureClose = methods.rules.refuseNodeStructureClose;
+					refuseClosedProxyMember = methods.rules.refuseClosedProxyMember;
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
 					NO_STORED_VALUE = methods.rules.NO_STORED_VALUE;
 					rulesShared = methods.rules.rulesShared;
@@ -2152,6 +2158,8 @@ export function TrapsLayer(Base) {
 					givenViewOn = methods.given.viewOn;
 					SEALED_SHELL_READER = methods.membrane.SEALED_SHELL_READER;
 					standInAnswer = methods.membrane.standInAnswer;
+					settledProxyMember = methods.membrane.settledProxyMember;
+					memberPathOf = methods.membrane.memberPathOf;
 					callingModule = methods.views.callingModule;
 					isSlothletValue = methods.is.slothletValue;
 					ownOrigin = methods.is.ownOrigin;
@@ -2556,6 +2564,11 @@ export function TrapsLayer(Base) {
 					// A removed node's own members stay on the wrapper for the kept read (the ruling above); an ungated
 					// reader is not told by them which of the wrapper's own answers they shadow — the taken node's
 					// answers below are what it settles with, as before the content was kept.
+					// The member check below asks the impl for its own descriptor (see hasOwnMember), and a module's own
+					// Proxy answers that ask with its descriptor trap, which is the module's code (#1523): the reader is
+					// held to the traps first, so a refused read runs none of them before it refuses.
+					if (!extract && !retiredHostRead && (prop === "then" || SetMethods.has(WRAPPER_ANSWERED_PROPS, prop)))
+						refuseClosedProxyMember(wrapper, prop, kept);
 					const memberShadowsWrapperProp =
 						!retiredHostRead &&
 						(prop === "then" || SetMethods.has(WRAPPER_ANSWERED_PROPS, prop)) &&
@@ -2635,6 +2648,40 @@ export function TrapsLayer(Base) {
 								thenImpl !== null &&
 								(typeof thenImpl === "object" || typeof thenImpl === "function")
 							) {
+								// A module's own Proxy is asked for an inherited `then` with its own trap, which is the
+								// module's code (#1523). A reader the rules deny the node — its read, or its call (a
+								// module's own Proxy over a function is the node's callable itself, #632) — is answered
+								// without the ask: the node stays thenable to it, as when nothing is inherited, and the
+								// await settles with the node, nothing of the module's run for it (DECISION 2 pending:
+								// whether it may refuse instead). Only where the membrane keeps a settled state for the
+								// Proxy: without one, nothing has asked the Proxy as the module yet, and the consult
+								// below answers as it did.
+								if (!extract && settledProxyMember(thenImpl, "then") !== null) {
+									const nodePath = String(wrapper.____slothletInternal?.apiPath ?? "");
+									const held = readGateDecision(wrapper, nodePath, undefined, kept, null, null, "call", true, "none");
+									if (
+										(held.allowed ? readGateDecision(wrapper, nodePath, undefined, kept, null, null, "read", true, "none") : held)
+											.allowed === false
+									)
+										return undefined;
+									// A reader the rules deny the member's `then` read is answered without the ask of the
+									// Proxy the consult below makes — its traps are the module's code (#1523). The state
+									// says the Proxy holds no `then` of its own, so the await settles with the node, as
+									// the node-denied readers above do (DECISION 2): nothing of the module's runs to
+									// learn whether one was added since, and nothing the rules deny is handed out.
+									const thenGate = readGateDecision(
+										wrapper,
+										memberPathOf(wrapper, "then"),
+										undefined,
+										kept,
+										null,
+										null,
+										"read",
+										true,
+										"none"
+									);
+									if (!thenGate.allowed) return undefined;
+								}
 								// One the impl inherits (a prototype's data `then`) is read off the impl, as native.
 								const inherited = findThen(thenImpl);
 								if (inherited && !isAwaitableThen(inherited)) {
@@ -2854,6 +2901,12 @@ export function TrapsLayer(Base) {
 					// prototype set on it, or one the value holds or inherits, is read below, as a member by any other key
 					// is — the decision is the one the tag branch above took (`holdsSymbolMember`), run once (#2059).
 					if (typeof prop === "symbol") {
+						// The checks below ask the impl for its own descriptor (`___hasOwnSymbolMember`, `___symbolOnImpl`),
+						// and a module's own Proxy answers those asks with its descriptor trap, which is the module's code
+						// (#1523): the reader is held to the traps first, so a refused read runs none of them before it
+						// refuses. Taken only where the consult below would run, as the tag branch above may have decided
+						// it already.
+						if (!extract && holdsSymbolMember === undefined) refuseClosedProxyMember(wrapper, prop, kept);
 						holdsSymbolMember ??=
 							isModuleProxy(wrapperInternal.impl) ||
 							wrapper.___hasOwnSymbolMember(prop) ||
@@ -3217,6 +3270,13 @@ export function TrapsLayer(Base) {
 							// A walk taking the node's data looks into no module's own Proxy: its traps are the module's code,
 							// which the walk leaves to the gated read it makes as its module, and the view decides each key by path.
 							if (extract) return WALK_CODE;
+							// The read below asks the Proxy for the member, and its get trap is the module's code (#1523):
+							// when the state does not answer the member held, it may be one the module added to its own
+							// target since the state was made, so a reader the rules refuse for the member is held before
+							// the ask, and the refusal runs none of them (see refuseClosedProxyMember). A member the state
+							// answers held reads through the membrane's settled copy, with none of the Proxy's traps run,
+							// and is gated after as it was.
+							if (settledProxyMember(wrapperInternal.impl, prop) !== true) refuseClosedProxyMember(wrapper, prop, kept);
 							// A module's own Proxy answers as that module, whoever reads it (#597). What it hands out is not a node of its
 							// own, so the module's code among it — a method of a class instance behind a composition layer — is checked
 							// as a call of the node before it is handed out (#632).
@@ -6967,6 +7027,19 @@ export function TrapsLayer(Base) {
 						// Closing a node already closed changes nothing, as on a plain object (#667).
 						syncArrayIntegrity(wrapper, target);
 						if (!Reflect.isExtensible(target)) return true;
+						// A node over a module's own Proxy answers every operation on it with the Proxy's traps, and the
+						// close asks them (below), so whoever closes it is held to the call of the node BEFORE anything of
+						// the module's runs — the owned-write check beneath walks the value's members, and its asks are the
+						// module's traps too (#1523): refused, no trap runs and the node is left exactly as it was.
+						const closedProxy = layerUnderlying(wrapper.____slothletInternal.impl);
+						const overModuleProxy =
+							!(wrapper.____slothlet.____buildDepth > 0) &&
+							!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
+							!inRunTree(wrapper) &&
+							util.types.isProxy(closedProxy) &&
+							!runtime_isWrappedClassInstance(closedProxy) &&
+							(isModuleProxy(closedProxy) || isModuleStandIn(closedProxy));
+						if (overModuleProxy) enforcePermission(wrapper, [], false, null);
 						// Sealing or freezing a node changes what its owner may write to it, so a module may do it only to a
 						// node it owns (#625). Checked before anything is sealed: a refused freeze leaves the node as it was.
 						assertOwnedWrite(wrapper, null);
@@ -6997,24 +7070,9 @@ export function TrapsLayer(Base) {
 						if (moduleObject !== null && !Reflect.preventExtensions(moduleObject)) return false;
 						// So does a node over a module's own Proxy, which answers every operation on the node with its traps, behind the
 						// layer the build put over it or not: one that refuses to be closed leaves the node open, as it stays open
-						// itself (#972).
-						const closedProxy = layerUnderlying(wrapper.____slothletInternal.impl);
-						const closesModuleProxy =
-							moduleObject === null &&
-							!(wrapper.____slothlet.____buildDepth > 0) &&
-							!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
-							!inRunTree(wrapper) &&
-							util.types.isProxy(closedProxy) &&
-							!runtime_isWrappedClassInstance(closedProxy) &&
-							(isModuleProxy(closedProxy) || isModuleStandIn(closedProxy));
+						// itself (#972). The reader was held to the call of the node before anything of the module's ran (#1523).
+						const closesModuleProxy = moduleObject === null && overModuleProxy;
 						if (closesModuleProxy && !onImpl(wrapper, () => Reflect.preventExtensions(closedProxy))) return false;
-						if (closesModuleProxy) {
-							// A closing changes what the node's holder may write afterwards, so whoever closes it must be
-							// allowed the node itself: held to the call of the node, as the seal's own reads were before its
-							// members were decided fresh at their own paths (#1994 own-path rule). Refused after the module's
-							// own trap ran (see the held-fronted-agree rows): the closing leaves the node as it was.
-							enforcePermission(wrapper, [], false, null);
-						}
 						// Sealing reads the node's own descriptors, which must not start a sync of the half-sealed shell.
 						const internalState = wrapper.____slothletInternal;
 						const syncing = internalState.integritySyncing;
