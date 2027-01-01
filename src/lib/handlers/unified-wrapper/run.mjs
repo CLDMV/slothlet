@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-30T13:03:20-08:00 (1798664600)
+ *	@Last modified time: 2026-12-31T15:08:32-08:00 (1798758512)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1946,6 +1946,9 @@ function asOwnRun(record, access) {
  * @internal
  */
 function hostOnInstance(slothlet, gate) {
+	// A partial run's view is the run's `self` once the run has a tree of its own (see {@link sharedRunView}): what is
+	// changed through it, marked there, lands in that tree.
+	if (SHARED_VIEW_CHANGE !== 0) return false;
 	if (VIEW_TRAP_DEPTH !== 0 || HOST_CHANGE_DEPTH !== 0 || runShared.RUN_WRITE !== null) return false;
 	// A build (the run's tree being made, and what the run kept written into it) and the framework's own changes are not
 	// the host's. A run's copy of a tree is made, and what was written into the tree it copies carried into it, before the
@@ -1959,6 +1962,148 @@ function hostOnInstance(slothlet, gate) {
 	// root, as `api.slothlet.api.add()` does (see asFrameworkOp).
 	if (record.frameworkOps > 0) return false;
 	return isHostRead(gate);
+}
+
+/**
+ * How deep in a read or change made through a partial run's view the code running is (see {@link sharedRunView}): what
+ * such an access changes, once the run has a tree of its own, lands in that tree, so it is not the host's on the
+ * instance (see {@link hostOnInstance}).
+ * @type {number}
+ * @private
+ */
+let SHARED_VIEW_CHANGE = 0;
+
+/**
+ * The view a partial run's `run.self()` hands its caller: the shared `self` (`slothlet.boundApi`) read as `api` is,
+ * wrapped so that, once the run has a tree of its own, its reads and changes are the run's own (see
+ * {@link SHARED_VIEW_CHANGE}) — a change through it lands in that tree, as a change through a full run's view does,
+ * instead of reaching the instance (#2017). The access is the run's whoever makes it: it runs for the run the view
+ * belongs to, as one of the run's views does (#1277), so a change made through the view from a run nested in it lands
+ * in this run's tree too. Until the run has a tree of its own the view is the shared `self`, and what is changed
+ * through it reaches the instance, as it did before; a view kept past its run answers as the host's reads now. Members
+ * a node holds are handed out wrapped the same way, so a change made through one of them is the run's too; anything
+ * that is no node is handed out as it is.
+ * @param {*} node - The bound api, or a node read through the view.
+ * @param {WeakMap} [views] - The views this view has handed out, by node.
+ * @param {object|null} [record=null] - The record of the run the view belongs to.
+ * @returns {*} The view, or the value as it is when it is no node.
+ * @internal
+ */
+function sharedRunView(node, views = new WeakMap(), record = null) {
+	const known = WeakMapMethods.get(views, node);
+	if (known !== undefined) return known;
+	const marked = (act, writes = false) => {
+		// The view acts for its run once the run has a tree of its own, and the access is marked so it is not the
+		// host's on the instance; before then, and for a view kept past its run, it is the host's, as it was.
+		if (record === null || record.torn || record.ownsTree !== true) return act();
+		const owner = record.owner;
+		// Decided here, where code enters the view, before the view marks itself as the one answering (see
+		// {@link viewTraps}, whose routing this mirrors for the shared view).
+		const forwarded = takeForward(record);
+		const store = forwarded ? undefined : actingStore(record);
+		const previous = owner?._viewRun;
+		SHARED_VIEW_CHANGE++;
+		if (owner !== undefined && !forwarded) owner._viewRun = record;
+		try {
+			return store === undefined ? act() : owner.contextManager.runInRunStore(owner.instanceID, store, act, () => rvTold(owner, writes));
+		} finally {
+			if (owner !== undefined) owner._viewRun = previous;
+			SHARED_VIEW_CHANGE--;
+		}
+	};
+	// The view is over a shell of its own, not the node: what the node holds fixed is held on the shell with the values
+	// the view hands out, which is what the engine checks a read of it against.
+	const shell = typeof node === "function" ? FunctionMethods.bind(/* v8 ignore next */ function () {}) : Arrays.isArray(node) ? [] : {};
+	if (typeof shell === "function") {
+		Reflect.deleteProperty(shell, "name");
+		Reflect.deleteProperty(shell, "length");
+	}
+	// Node's `util.inspect` prints a Proxy's target: it is shown the node.
+	Objects.defineProperty(shell, INSPECT_KEY, {
+		__proto__: null,
+		value: (depth, options, inspect) => (typeof inspect === "function" ? inspect(node, { ...options, depth }) : node),
+		writable: false,
+		enumerable: false,
+		configurable: true
+	});
+	const handed = (value) =>
+		value === null || (typeof value !== "object" && typeof value !== "function") || resolveWrapper(value) === null
+			? value
+			: sharedRunView(value, views, record);
+	const pinned = (prop) => {
+		const held = Reflect.getOwnPropertyDescriptor(shell, prop);
+		return held !== undefined && !held.configurable && "value" in held && !held.writable ? held : undefined;
+	};
+	const describe = (prop) => {
+		const described = marked(() => Reflect.getOwnPropertyDescriptor(node, prop));
+		if (described === undefined) return undefined;
+		const shown = { __proto__: null, ...described };
+		if ("value" in described) shown.value = pinned(prop)?.value ?? handed(marked(() => Reflect.get(node, prop, node)));
+		if (!described.configurable) Reflect.defineProperty(shell, prop, shown);
+		return shown;
+	};
+	const close = () => {
+		if (!Reflect.isExtensible(shell) || Reflect.isExtensible(node)) return;
+		Reflect.deleteProperty(shell, INSPECT_KEY);
+		Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(node));
+		for (let index = 0, keys = Reflect.ownKeys(node); index < keys.length; index++) {
+			const shown = describe(keys[index]);
+			if (shown !== undefined) Reflect.defineProperty(shell, keys[index], shown);
+		}
+		Reflect.preventExtensions(shell);
+	};
+	const change = (name, a, b, writes = false) => marked(() => Reflect[name](node, a, b), writes);
+	const handler = {
+		__proto__: null,
+		// An object inheriting from the view reads and writes as one inheriting from the node does: it stays the receiver.
+		get: (_shell, prop, receiver) => {
+			const held = pinned(prop);
+			return held !== undefined ? held.value : handed(marked(() => Reflect.get(node, prop, receiver === view ? node : receiver)));
+		},
+		has: (_shell, prop) => marked(() => Reflect.has(node, prop)),
+		ownKeys: () =>
+			marked(() => {
+				close();
+				return Reflect.ownKeys(node);
+			}),
+		getPrototypeOf: () => marked(() => Reflect.getPrototypeOf(node)),
+		isExtensible: () =>
+			marked(() => {
+				close();
+				return Reflect.isExtensible(shell);
+			}),
+		getOwnPropertyDescriptor: (_shell, prop) => {
+			close();
+			return describe(prop);
+		},
+		set: (_shell, prop, value, receiver) =>
+			receiver === view
+				? marked(() => Reflect.set(node, prop, unwrapSelfView(value), node), true)
+				: marked(() => Reflect.set(node, prop, value, receiver), true),
+		defineProperty: (_shell, prop, described) => {
+			const given = { __proto__: null, ...described };
+			if ("value" in given) given.value = unwrapSelfView(given.value);
+			if (!change("defineProperty", prop, given, true)) return false;
+			if (described.configurable === false) {
+				const now = marked(() => Reflect.getOwnPropertyDescriptor(node, prop));
+				if (now !== undefined && !now.configurable)
+					Reflect.defineProperty(shell, prop, "value" in described ? { __proto__: null, ...now, value: given.value } : now);
+			}
+			return true;
+		},
+		deleteProperty: (_shell, prop) => change("deleteProperty", prop, undefined, true),
+		setPrototypeOf: (_shell, prototype) => change("setPrototypeOf", prototype, undefined, true),
+		preventExtensions: () => {
+			const closed = change("preventExtensions", undefined, undefined, true);
+			close();
+			return closed && !Reflect.isExtensible(shell);
+		},
+		apply: (_shell, thisArg, args) => Reflect.apply(node, unwrapSelfView(thisArg), args),
+		construct: (_shell, args, target) => Reflect.construct(node, args, target === view ? node : target)
+	};
+	const view = registerRunView(new NativeProxy(shell, handler), node);
+	WeakMapMethods.set(views, node, view);
+	return view;
 }
 
 /**
@@ -9747,6 +9892,7 @@ export function RunLayer(Base) {
 					guardPromotedResult,
 					unwrapError,
 					makeRunSelf,
+					sharedRunView,
 					RUN_VIEW_ACCESS,
 					hostOnInstance,
 					hostChange,

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T21:45:05-08:00 (1798436705)
+ *	@Last modified time: 2026-12-31T15:08:28-08:00 (1798758508)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -109,6 +109,7 @@ const {
 	nodeReport,
 	unwrapSelfView,
 	makeRunSelf,
+	sharedRunView,
 	nodeAtPath
 } = unifiedWrapperInternals("lib/builders/api_builder");
 const { markCallerLocked } = callerPinningInternals("lib/builders/api_builder");
@@ -144,20 +145,22 @@ function ruleTargetFor(permissionManager, target, callerPath) {
 /**
  * The view a `run.self()` / `scope({ self: true })` callback is handed: what module code's `self` resolves to in the
  * run. Opened by module code, that is the module's own `self`; opened by the host, the run's own `self`, which a write
- * through stays in the run under `isolation: "full"` and reaches the instance under `"partial"`, as a module's does.
- * Either way a write through the view is judged by who makes it, not by who was handed the view.
+ * through stays in the run under `isolation: "full"`, and under `"partial"` reaches the instance until the run has a
+ * tree of its own — from then on it stays in the run, as a full run's does (#2017). Either way a write through the view
+ * is judged by who makes it, not by who was handed the view.
  * @param {object} slothlet - The instance.
  * @param {object} store - The run's store.
  * @param {object|null|undefined} identity - The caller identity of the code that opened the run.
+ * @param {object} record - The record of the run the view belongs to.
  * @returns {object|Function} The view.
  * @private
  */
-function runViewFor(slothlet, store, identity) {
+function runViewFor(slothlet, store, identity, record) {
 	if (identity?.currentWrapper || identity?.unresolved) {
 		const form = moduleSelfForm(slothlet.instanceID, identity.currentWrapper?.____slothletInternal?.filePath ?? null);
 		if (form) return form;
 	}
-	return store.self;
+	return store.self === slothlet.boundApi ? sharedRunView(store.self, undefined, record) : store.self;
 }
 
 /** The key `util.inspect` reads a custom hook from (the platform shim gives the same one in a browser). */
@@ -5133,7 +5136,6 @@ export class ApiBuilder extends ComponentBase {
 				if (handView && !forRun) slothlet._enforceInternalPermission?.(RUN_SELF_TARGET);
 				// Who opens the run, read in the flow that opens it: module code is handed its own `self`, the host the run's.
 				const opener = handView ? slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID) : null;
-				const callArgs = (store) => (handView ? concatLists([runViewFor(slothlet, store, opener)], args) : args);
 
 				// Validate merge strategy
 				if (merge !== "shallow" && merge !== "deep") {
@@ -5326,6 +5328,9 @@ export class ApiBuilder extends ComponentBase {
 					trackFlowStore(childStore.slothlet, childStore);
 					// The run's own store, told apart from its calls' copies of it (see hostKeepsMadeIn).
 					recordRunStore(childStore, currentStore);
+					// The run's callback's leading arguments, the run's view first (see runViewFor): the view is handed
+					// with the run's record, which it acts for (see sharedRunView).
+					const callArgs = (store) => (handView ? concatLists([runViewFor(slothlet, store, opener, runCopy)], args) : args);
 
 					try {
 						// Execute callback in the child store, marked on the stack as a run()/scope() callback (see runParent). The
@@ -5440,6 +5445,9 @@ export class ApiBuilder extends ComponentBase {
 					trackFlowStore(childStore.slothlet, childStore);
 					// The run's own store, told apart from its calls' copies of it (see hostKeepsMadeIn).
 					recordRunStore(childStore, currentStore);
+					// The run's callback's leading arguments, the run's view first (see runViewFor): the view is handed
+					// with the run's record, which it acts for (see sharedRunView).
+					const callArgs = (store) => (handView ? concatLists([runViewFor(slothlet, store, opener, runCopy)], args) : args);
 
 					try {
 						// Run the callback in the run's store. Its result is taken up there too: a thenable that is no native

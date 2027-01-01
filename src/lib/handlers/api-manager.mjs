@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T20:55:20-08:00 (1798520120)
+ *	@Last modified time: 2026-12-31T15:08:29-08:00 (1798758509)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -50,7 +50,8 @@ import {
 } from "#handlers/unified-wrapper";
 import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { dataMemberOf, isFrameworkName, memberKeys } from "#helpers/reserved-keys";
-import { builtinCopy, CURRENT, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
+import { builtinCopy, CURRENT, handOutRaw, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
+import { copyForComposition } from "#helpers/composition";
 import { MODULE_ID_SEPARATOR, MODULE_MANIFEST } from "#handlers/metadata";
 
 // Node-only static imports resolved via top-level await so `node:*` never
@@ -9844,7 +9845,22 @@ export class ApiManager extends ComponentBase {
 		const carryValue = (value) => {
 			const wrapper = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
 			// A node written at runtime is carried as what was written, for the copy to make its own node of.
-			return wrapper !== null ? (wrapper.____impl ?? value) : value;
+			const impl = wrapper !== null ? (wrapper.____impl ?? value) : value;
+			// A layer's write state — the members it holds and hides — is mutable state inside the impl (#2017): a
+			// copy that shared the layer would answer the run's writes on the instance. A carry for a run lays its
+			// own layer over the same value, holding the layer's members as its own; a member neither the copy's
+			// layer nor the value holds of its own (`inherited`) is handed out through the run's own hand-out
+			// (`handOutRaw`), as a read of the value outside the layer is, and a write that reaches the copy's layer
+			// lands on the copy instead of being forwarded to the value — no member the value holds is written
+			// there, and one the value holds read-only as its own, the copy not holding it, is refused at the layer,
+			// as a write to the value's own would be. A member of the layer's or the value's own is handed out by
+			// the node over the copy, as at every other path. A carry without a snapshot (a plain reload's) carries
+			// the layer as the tree holds it, as it did before (#2017) — the layer is the instance's state there.
+			return snap !== null && isCompositionLayer(impl)
+				? copyForComposition(impl, {
+						handOut: (handed, inherited = false) => (inherited || builtinBehind(handed) !== null ? handOutRaw(snap, handed) : handed)
+					})
+				: impl;
 		};
 		const createdBy = (path) => {
 			// A member under a symbol key has no api path: no module is recorded as having created it.

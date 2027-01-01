@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T11:52:37-08:00 (1798487557)
+ *	@Last modified time: 2026-12-31T15:08:33-08:00 (1798758513)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1260,6 +1260,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 }
 
 /**
+ * Forwards to the Run layer's `sharedRunView`: this file hands it out (see {@link internals}) before the chain may exist.
+ * @returns {*} What it returns.
+ * @internal
+ */
+function sharedRunView(node, views, record) {
+	return M.run.sharedRunView(node, views, record);
+}
+
+/**
  * The first index whose plain value is `value`, found from the array's own descriptors: neither an
  * `indexOf` the array holds nor an element's getter runs.
  * @param {Array} array - The array.
@@ -2492,6 +2501,7 @@ export function internals(consumer) {
 		case "lib/builders/api_builder":
 			return {
 				resolveWrapper,
+				sharedRunView,
 				makeRunSelf,
 				// Read when called: the node layer hands nodeAtPath over once the layers are composed.
 				nodeAtPath: (slothlet, apiPath) => nodeAtPath(slothlet, apiPath),
