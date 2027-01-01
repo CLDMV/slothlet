@@ -122,3 +122,32 @@ describe.each(CONFIGS)("a read deny on a cyclic member holds the read and its de
 		expect(seen.plain).toBe("PERMISSION_DENIED");
 	});
 });
+
+describe.each(CONFIGS)("a deny beneath the object holds the reference as a view — $mode / $runtime", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		if (api) await api.shutdown();
+		api = null;
+	});
+
+	it("the read hands the held view and reports its denial once at the gate", async () => {
+		// A deny sitting only beneath the object (things.x.conn.** names the object, no path above it) does not
+		// refuse the reference's read: it hands the node held to the reader, the view's denied members stripped
+		// from every view of it. The read reports its denial once at the gate's ask — the answering routes ask
+		// the same verdict with the reporting off. The description redaction's own consults report beside it,
+		// so the row pins the read's whole count (3) until those consults change with it.
+		api = await slothlet({
+			base: BASE,
+			mode,
+			runtime,
+			silent: true,
+			permissions: { mode: "on", policy: "allow", rules: [{ caller: "reader.**", target: "things.x.conn.**:read", effect: "deny" }] }
+		});
+		const denials = [];
+		api.slothlet.lifecycle.on("permission:denied", (payload) => denials.push(payload));
+		const answer = await api.reader.one.probeRef();
+		expect(answer).toBe("handed");
+		expect(denials).toHaveLength(3);
+	});
+});

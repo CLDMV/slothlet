@@ -38,3 +38,12 @@ export function probe() {
 	}
 	return seen;
 }
+
+export function probeRef() {
+	try {
+		const v = self.things.x.conn.self;
+		return v === undefined ? "undefined" : "handed";
+	} catch (error) {
+		return error?.code ?? error?.name ?? "threw";
+	}
+}
