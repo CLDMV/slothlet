@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T12:57:50-08:00 (1798837070)
+ *	@Last modified time: 2027-01-01T13:53:51-08:00 (1798840431)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -8731,6 +8731,10 @@ export class ApiManager extends ComponentBase {
 			// or a nested routine capture (e.g. "auth.initialize" under a removed "auth") outlives
 			// its own subtree (#372/#373 review, suppressed finding).
 			this.slothlet.handlers.routineManager?.pruneSubtree?.(normalizedPath, moduleIDKey);
+			// A lazy namespace on the way that a reload re-armed holds no members until it loads again: load it, as
+			// reading the path would, so the removal finds the member it takes (#1101) — the same load the owner
+			// lookup above and the scoped removal run when their walk would otherwise find nothing.
+			await this.#materializeAlong(pathParts);
 			await this.deletePath(this.slothlet.api, pathParts);
 			await this.deletePath(this.slothlet.boundApi, pathParts);
 			// The subtree left the api whoever owned its nodes, so nothing below the path stays recorded: a later add
@@ -9819,9 +9823,15 @@ export class ApiManager extends ComponentBase {
 		}
 		if (plan.kind === "level" && atRoot && plan.target.length === 0) {
 			// The root's own files: each root key the build made is put on the root, as a reload of the module does it.
+			// The module's previous build at the root is what the root holds now: the stale-key sweep reads it to take a
+			// root file the unit's files no longer make off the root, and the per-key carry reads it (#1427) so the file's
+			// own members are left to the fresh apply instead of being restored over it with their old values. The keys
+			// the unit's build left out of the level (`plan.keep`) are not this reload's to take, and neither are other
+			// modules': the sweep reads only the rest, and takes only keys whose node is this module's.
 			await this._restoreApiTree(freshApi, ".", moduleID, entry.collisionMode, true, {
 				reloadGroup: scope.reloadGroup,
-				previousApi: null,
+				previousApi: this.slothlet.api,
+				previousKeys: filterList(Objects.keys(this.slothlet.api), (k) => !(plan.keep && SetMethods.has(plan.keep, k))),
 				ownershipBefore: scope.ownershipBefore,
 				placement: scope.placement
 			});
@@ -9832,7 +9842,11 @@ export class ApiManager extends ComponentBase {
 		const wrapper = resolveWrapper(existing);
 		if (!wrapper) return;
 		const path = ArrayMethods.join(targetParts, ".");
-		const customProps = this._collectCustomProperties(existing, fresh);
+		// The module's previous build at this node is the node's own record: what its adoption noted as built members.
+		// The carry reads it (#1427), so the file's own members are left to the fresh apply — collected without it, the
+		// carry would put the old build's values back over what the apply wrote, and would resurrect members the fresh
+		// build no longer has.
+		const customProps = this._collectCustomProperties(existing, fresh, existing);
 		const freshWrapper = resolveWrapper(fresh);
 		const isLazyFresh =
 			freshWrapper &&
@@ -11145,7 +11159,10 @@ export class ApiManager extends ComponentBase {
 		const carriedReset = carriedCallableImpl(previousImpl, implForReload);
 		// Only the module that supplies the node's function resets it; a reload of another module of the
 		// path leaves the node as it stands.
-		if (!carriedReset) wrapper.___setImpl(implForReload, moduleID, reuse, true, unitReload);
+		// The adopt reads its reload answer to take off what the fresh impl does not have, as a module reload's set
+		// always did: a unit reload carries that in unitReload, and every other reload here carries it in forceReplace
+		// — either one means the fresh impl is the node's whole answer, so a member it lacks goes.
+		if (!carriedReset) wrapper.___setImpl(implForReload, moduleID, reuse, true, unitReload || forceReplace);
 		else if (this.slothlet.handlers.ownership?.suppliesValue(wrapper.____slothletInternal.apiPath, moduleID) ?? true)
 			wrapper.___resetCarry(implForReload, moduleID, false, true);
 
