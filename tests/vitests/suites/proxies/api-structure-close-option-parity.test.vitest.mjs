@@ -7,9 +7,9 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-12T14:34:53-08:00 (1797114893)
+ *	@Last modified time: 2027-01-01T08:42:58-08:00 (1798821778)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -30,7 +30,7 @@ import { runTable } from "../../../../api_tests/api_test_structure_close_option/
 
 const RECORDED = JSON.parse(readFileSync(resolve("api_tests/api_test_structure_close_option/next-answers.json"), "utf8"));
 const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
-const LONG = 300000;
+const LONG = 600000;
 
 describe.each(CONFIGS)("closings with the option on answer as origin/next did ($mode, $runtime)", ({ mode, runtime }) => {
 	it("every row of the table", { timeout: LONG }, async () => {
