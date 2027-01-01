@@ -750,8 +750,6 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		}
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 		const writer = identity && !identity.unresolved ? (identity.currentWrapper ?? null) : null;
-		// The host's write is no module's, so it takes no owner.
-		if (writer === null) return FunctionMethods.apply(trap, undefined, args);
 		// An accessor defined on the node stores no value: it is read by running its getter, which no gate checks, and
 		// nothing is created for anyone to own.
 		const stored = valueOf(args);
