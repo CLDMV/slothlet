@@ -310,13 +310,13 @@ describe.each(CONFIGS)(
 			expect(read.arrayCycle).toBe("ok: s");
 		});
 
-		it("a class instance that holds itself answers as the node, as a file export does", async () => {
+		it("a class instance that holds itself refuses through its reference, as the array does", async () => {
 			const denied = await probe(config, RULES.all, "inline", "inst");
-			expect(denied.instIdentity).toBe("node");
-			expect(denied.instTwice).toBe("node");
+			expect(denied.instIdentity).toBe(DENIED);
+			expect(denied.instTwice).toBe(DENIED);
 			const folder = await probe(config, RULES.all, "folder", "inst");
-			expect(folder.instIdentity).toBe("node");
-			expect(folder.instTwice).toBe("node");
+			expect(folder.instIdentity).toBe(DENIED);
+			expect(folder.instTwice).toBe(DENIED);
 		});
 	}
 );

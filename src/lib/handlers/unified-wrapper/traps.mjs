@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-30T16:04:32-08:00 (1798675472)
+ *	@Last modified time: 2026-12-31T15:04:24-08:00 (1798758264)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -335,6 +335,8 @@ let reservedKeysOwn,
 	capturedReader,
 	capturedView,
 	heldCaller,
+	leadsBackToOwnObject,
+	referenceReadShape,
 	readAsReader,
 	codeReadAllowed,
 	INSPECT_HOOKS,
@@ -2102,6 +2104,8 @@ export function TrapsLayer(Base) {
 					capturedReader = methods.captured.reader;
 					capturedView = methods.captured.view;
 					heldCaller = methods.views.heldCaller;
+					leadsBackToOwnObject = methods.read.leadsBackToOwnObject;
+					referenceReadShape = methods.read.referenceReadShape;
 					emitterOwnPrototype = methods.views.emitterOwnPrototype;
 					functionOf = methods.function.of;
 					readsEngineProto = methods.views.readsEngineProto;
@@ -3506,7 +3510,24 @@ export function TrapsLayer(Base) {
 					// A function member that is this node's own function, or an ancestor's, is that node, as in plain JS: it closes
 					// the cycle where a new node below would open another level on every read.
 					const cycle = nodeInCycle(wrapper, value);
-					if (cycle !== null) return cycle.___createProxy();
+					if (cycle !== null) {
+						// A member whose value is the object this node fronts leads back to it (#2180): the read is a
+						// reference, and the shape split (see referenceReadShape) decides it — the same verdict the read
+						// gate asked, never a second copy of the decision. A read the gate refused never reaches here; one
+						// a deny sitting only beneath the object covers hands the node held to its reader, the view's denied
+						// members stripped from every listing, copy and print of it — never the node itself (#1951's shape
+						// split). An allowed read, and a read no gate decided, hands the node as plain JS does. A walk reads
+						// no member through the gate (the gate returns on a walk's extract), so the walk's shape hands the
+						// node as it is: what the walk builds, the view over it decides for each reader.
+						if (cycle === wrapper && !extract && leadsBackToOwnObject(wrapper, value)) {
+							const shape = referenceReadShape(wrapper, prop, undefined, kept, access, false, "none");
+							if (shape.shape === "strip") {
+								const reader = capturedReader(wrapper);
+								if (reader !== null) return capturedView(cycle.___createProxy(), reader.wrapper, "held", reader.ceiling ?? null);
+							}
+						}
+						return cycle.___createProxy();
+					}
 
 					// An inherited member read before with the same value is the node made for it then (#913).
 					if (isInherited) {

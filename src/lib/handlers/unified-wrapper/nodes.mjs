@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-30T16:17:22-08:00 (1798676242)
+ *	@Last modified time: 2026-12-31T15:04:23-08:00 (1798758263)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2296,7 +2296,10 @@ function objectNodeInCycle(wrapper, member, walkUp) {
 	// member with the node its own walk placed above it, as the add's walk does.
 	if (pathAtOrAbove(owner, wrapper.____slothlet, path) === null && member !== null && typeof member === "object") {
 		const internal = wrapper.____slothletInternal;
-		if ((isClassInstance(member) || Arrays.isArray(member)) && (member === internal.impl || member === layerUnderlying(internal.impl)))
+		// The class-instance ask reads the member value's own prototype, which would run a Proxy member's traps; the
+		// identity checks answer first and for free, so the ask only ever runs on a member that is already the object
+		// the node itself fronts — a description or listing never probes a foreign member value's traps (#2323).
+		if ((member === internal.impl || member === layerUnderlying(internal.impl)) && (Arrays.isArray(member) || isClassInstance(member)))
 			return wrapper;
 		let key = member;
 		for (let depth = 0; depth < 8; depth++) {
