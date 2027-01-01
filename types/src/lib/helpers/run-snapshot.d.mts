@@ -40,6 +40,13 @@ export function anyRunOpen(): boolean;
  */
 export function runsOpen(domain: Domain | null): boolean;
 /**
+ * Note that a run's snapshot is a full-isolation run's: only those read what an accessor's object held at their start.
+ * @param {RunSnapshot|null|undefined} snap - The snapshot.
+ * @returns {void}
+ * @internal
+ */
+export function noteFullRun(snap: RunSnapshot | null | undefined): void;
+/**
  * Open the snapshot of a new run: O(1), nothing is copied.
  * @param {object} owner - The instance object.
  * @param {RunSnapshot|null|undefined} parent - The snapshot of the run it is opened in, if any.
@@ -235,6 +242,16 @@ export function originOf(snap: RunSnapshot, value: object): object;
  */
 export function ownCopy(snap: RunSnapshot, raw: object): object;
 /**
+ * For a call the host makes, note where the host has its objects from: an argument slothlet has not seen before is the
+ * host's own, and what the call returns is the api's. Both context managers enter a leaf's call through this.
+ * @param {object|null} owner - The instance object when the host is the caller, or null.
+ * @param {ArrayLike<*>} args - The call's arguments.
+ * @param {function(*): *} handOut - What the caller is handed for the call's result (of an async call, what it settles with).
+ * @returns {function(*): *} `handOut`, noting the result first when the host is the caller.
+ * @internal
+ */
+export function noteHostCall(owner: object | null, args: ArrayLike<any>, handOut: (arg0: any) => any): (arg0: any) => any;
+/**
  * Note the objects the run's code hands a call as themselves (its arguments): what the call keeps or returns of them is
  * handed back to the run as itself (see {@link handOutRaw}), as plain JavaScript hands back what it was given.
  * @param {RunSnapshot|null} snap - The run.
@@ -244,14 +261,16 @@ export function ownCopy(snap: RunSnapshot, raw: object): object;
  */
 export function noteHandedIn(snap: RunSnapshot | null, args: ArrayLike<any> | null | undefined): void;
 /**
- * What a run hands out for a raw value it read (not a node of the tree): a shared live object as itself, a built-in as
- * the run's own copy of it, any other object as the run's view of it, read as of the run's start.
+ * What a run hands out for a raw value it read (not a node of the tree): an object it holds as itself (see
+ * {@link handedInBy}), a shared live object as itself, a built-in as the run's own copy of it, any other
+ * object as the run's view of it, read as of the run's start.
  * @param {RunSnapshot|null} snap - The run.
  * @param {*} value - The value.
+ * @param {boolean} [returned=false] - True when the value is what a call itself returned.
  * @returns {*} What the run is handed.
  * @internal
  */
-export function handOutRaw(snap: RunSnapshot | null, value: any): any;
+export function handOutRaw(snap: RunSnapshot | null, value: any, returned?: boolean): any;
 /**
  * What a run is handed for a promise a call handed it: a promise of what the run is handed for the value it settles
  * with (see {@link handOutRaw}), the same one each time for the same promise. A rejection is handed on as it is.
@@ -342,6 +361,8 @@ export type ReaderGroup = {
 declare class Domain {
     /** The last tick handed out. */
     clock: number;
+    /** How many runs under full isolation are open (see {@link noteFullRun}). */
+    fullRuns: number;
     /** How many times an object's stamp has been written: it differs between two reads only if an object changed between them. */
     saves: number;
     /** Start → how many open runs started on it. */
@@ -366,6 +387,11 @@ declare class Domain {
      * versions: a version goes with the object it is a version of.
      */
     readers: any;
+    /**
+     * Object → where the host first had it from: true when it handed it to a call itself, false when a call had
+     * returned it to the host (see {@link noteHostCall}).
+     */
+    firstSeen: any;
 }
 /**
  * The snapshot state of one run: its start on its domain, the start it reads the instance at, and its own copies and
@@ -407,6 +433,7 @@ declare class RunSnapshot extends Domain {
     /** An object the run's code handed a call as itself → true: the run holds it as itself (see {@link noteHandedIn}). */
     handedIn: any;
     closed: boolean;
+    full: boolean;
 }
 export {};
 //# sourceMappingURL=run-snapshot.d.mts.map

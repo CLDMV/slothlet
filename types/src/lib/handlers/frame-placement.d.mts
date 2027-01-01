@@ -1098,10 +1098,16 @@ declare function runtime_codeWritersOnStack(slothlet: object): Array<object> | n
  * instance's loader is loading (see `Loader#loadingFile`). Its top-level code runs as its module path (S4).
  * @param {object} slothlet - The instance.
  * @param {string|null} [importer=null] - The importing file's URL, for an import being resolved as the file links.
+ * @param {boolean} [evaluatingHelpers=false] - Count a helper file's frame only while the copy of the helper it runs in
+ *   may still be evaluating: once an api file that imported that very copy has been built, the copy has evaluated, and
+ *   its code runs for whoever called it, so the walk goes on to the code further out. A copy loaded for one api file
+ *   (`helpers: "module"`) is that file's alone, and a full reload loads every helper again under the instance's new ID:
+ *   a file built from another copy, or before the reload, says nothing of this one.
+ * @param {object|null} [loader=null] - The loader to ask; null for the one the running code reads through the instance.
  * @returns {{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null.
  * @internal
  */
-declare function runtime_loadingFileRunning(slothlet: object, importer?: string | null): {
+declare function runtime_loadingFileRunning(slothlet: object, importer?: string | null, evaluatingHelpers?: boolean, loader?: object | null): {
     path: string;
     moduleID: string | null;
     paths: ReadonlyArray<string> | null;

@@ -260,10 +260,11 @@ declare class UnifiedWrapper {
      *   anything the wrapper or its proxy target would answer for it (`session/name/` →
      *   `api.session.name`, `session/prototype/` → `api.session.prototype`), including before an
      *   unloaded lazy wrapper has loaded (#571), and is what the folder lists before it loads (#1248).
-     * @param {Map<string, {names: Set<string>, sole: string|null, self: boolean, folders: Map<string, object>}>|null} [options.entryFolders=null] -
+     * @param {Map<string, {names: Set<string>, sole: string|null, self: boolean, joined: boolean, folders: Map<string, object>}>|null} [options.entryFolders=null] -
      *   The folder entries of this wrapper's folder, when the build already scanned them (#1248): each
-     *   subdirectory's member names, the file a subfolder composes as its own module (Rule 8, F05), and
-     *   its own folder entries the same way. What a stand-in for a member of this folder lists while it
+     *   subdirectory's member names, the file a subfolder composes as its own module (Rule 8, F05), whether
+     *   a file's exports join the subfolder's own (`joined`, #2379), the subfolder's directory, and its own
+     *   folder entries the same way. What a stand-in for a member of this folder lists while it
      *   has not loaded, since the stood-for wrapper does not exist yet; a file's exports are known only
      *   once its module loads, so files record nothing.
      * @param {string|null} [options.soleEntry=null] - The file this wrapper's folder composes as its own
@@ -274,6 +275,9 @@ declare class UnifiedWrapper {
      * @param {boolean} [options.selfFile=false] - Whether this wrapper's folder holds a file it composes as
      *   itself beside its other entries: a self-named or `addapi` file. What the folder loads as is then
      *   known only once it loads, so it lists the function form it stands in as before the load (#1293).
+     * @param {boolean} [options.joinedFile=false] - Whether a file's exports join this wrapper's folder's own beside
+     *   what the scan lists (#2379): a file named like the folder beside it in the folder's parent, or a generically
+     *   named file that is the folder's only entry. Unknown until the folder loads.
      * @param {boolean} [options.__quiet=false] - Internal: the node stands for what a run held, so it emits no event and registers no owner.
      * @param {WeakSet<object>|null} [options.__adoptVisited=null] - Internal: one-shot cycle-guard set
      *   threaded through the eager child-adoption recursion so a self-referential value cannot recurse
@@ -306,7 +310,7 @@ declare class UnifiedWrapper {
      * 	materializeFunc: async () => import("./math.mjs")
      * });
      */
-    constructor(slothlet: Object, { mode, apiPath, initialImpl, materializeFunc, isCallable, filePath, exportPath, moduleID, sourceFolder, memberNames, entryFolders, soleEntry, selfFile, __adoptVisited, __quiet, deferChildAdopt, __position, __unindexed, nullishDefault, handed, holdsMounts, belowData }: {
+    constructor(slothlet: Object, { mode, apiPath, initialImpl, materializeFunc, isCallable, filePath, exportPath, moduleID, sourceFolder, memberNames, entryFolders, soleEntry, selfFile, joinedFile, __adoptVisited, __quiet, deferChildAdopt, __position, __unindexed, nullishDefault, recordsCreation, handed, holdsMounts, belowData }: {
         mode: string;
         apiPath: string;
         initialImpl?: Object | Function | null | undefined;
@@ -321,10 +325,12 @@ declare class UnifiedWrapper {
             names: Set<string>;
             sole: string | null;
             self: boolean;
+            joined: boolean;
             folders: Map<string, object>;
         }> | null | undefined;
         soleEntry?: string | null | undefined;
         selfFile?: boolean | undefined;
+        joinedFile?: boolean | undefined;
         __quiet?: boolean | undefined;
         __adoptVisited?: WeakSet<object> | null | undefined;
         deferChildAdopt?: boolean | undefined;
