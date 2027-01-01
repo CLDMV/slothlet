@@ -7,9 +7,9 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T11:26:52-08:00 (1797967612)
+ *	@Last modified time: 2027-01-01T13:55:20-08:00 (1798840520)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -115,7 +115,7 @@ describe.each(getMatrixConfigs({}))("fixing an accessor keeps what the member ho
 	 * @returns {Promise<object>} The composed api.
 	 */
 	async function load() {
-		api = await slothlet({ ...config, base: path.join(FIXTURE, "base"), silent: true });
+		api = await slothlet({ ...config, base: path.join(FIXTURE, "base"), silent: true, api: { mutations: { freeze: true } } });
 		await api.slothlet.api.add("guest", path.join(FIXTURE, "guest"), { id: "guest" });
 		void api.obj;
 		void api.fn;

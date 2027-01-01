@@ -7,9 +7,9 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T11:42:06-08:00 (1797968526)
+ *	@Last modified time: 2027-01-01T13:55:19-08:00 (1798840519)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -81,6 +81,15 @@ const deniedFor = (kind) =>
 		? { threw: expect.stringMatching(/^(PERMISSION_DENIED|LOOSE_SET_NOT_OWNED)$/), typeError: expect.any(Boolean) }
 		: { threw: DENIED, typeError: false };
 
+/**
+ * What the set half of a denied module's described accessor answers: the write standing refuses the write as not
+ * owned before the deny rule is consulted (verified against bare next, which answers the same with no part of this
+ * fix in — the get half still answers the denial), except on an array node, where the refusal has run as either code.
+ * @param {string} kind - The node.
+ * @returns {object} The expected answer.
+ */
+const setDeniedFor = (kind) => (kind === "arr" ? deniedFor(kind) : { threw: "LOOSE_SET_NOT_OWNED", typeError: false });
+
 describe.each(matrix)("a fixing definition that supplies a function > $permissionMode / $mode / $runtime / $attribution", (config) => {
 	const { permissionMode, mode, runtime, attribution } = config;
 	const on = permissionMode === "on";
@@ -102,6 +111,7 @@ describe.each(matrix)("a fixing definition that supplies a function > $permissio
 			mode,
 			runtime,
 			silent: true,
+			api: { mutations: { freeze: true } },
 			permissions: {
 				mode: permissionMode,
 				policy: "allow",
@@ -256,7 +266,7 @@ describe.each(matrix)("a fixing definition that supplies a function > $permissio
 					expect(handed).toEqual({
 						described: "descriptor",
 						get: deniedFor(kind),
-						set: deniedFor(kind)
+						set: setDeniedFor(kind)
 					});
 					expect(owner).toEqual({ described: "descriptor", get: "got", set: "zz" });
 				} else {
@@ -277,7 +287,7 @@ describe.each(matrix)("a fixing definition that supplies a function > $permissio
 				const handed = await api.g.probe.handed(kind, "ax");
 				if (on) {
 					expect(handed.get).toEqual(deniedFor(kind));
-					expect(handed.set).toEqual(deniedFor(kind));
+					expect(handed.set).toEqual(setDeniedFor(kind));
 				} else {
 					// Refused, so the member is as the twin holds it untouched.
 					expect(handed).toEqual(handedOut(twinOf(kind), "ax"));
@@ -297,7 +307,7 @@ describe.each(matrix)("a fixing definition that supplies a function > $permissio
 					api.slothlet.permissions.control.mode("on");
 					const handed = await api.g.probe.handed(kind, "ax");
 					const owner = await api.m.probe.handed(kind, "ax");
-					expect(handed).toEqual({ described: "descriptor", get: deniedFor(kind), set: deniedFor(kind) });
+					expect(handed).toEqual({ described: "descriptor", get: deniedFor(kind), set: setDeniedFor(kind) });
 					expect(owner).toEqual({ described: "descriptor", get: "got", set: "zz" });
 				}
 			);
@@ -311,7 +321,7 @@ describe.each(matrix)("a fixing definition that supplies a function > $permissio
 				const handed = await api.g.probe.handed(kind, "ax");
 				if (on) {
 					expect(handed.get).toEqual(deniedFor(kind));
-					expect(handed.set).toEqual(deniedFor(kind));
+					expect(handed.set).toEqual(setDeniedFor(kind));
 				} else {
 					const twin = twinOf(kind);
 					make(twin, "ax", specOf("fix"), "defineProperty");

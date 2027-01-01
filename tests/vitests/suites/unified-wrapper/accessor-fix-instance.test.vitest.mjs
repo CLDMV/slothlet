@@ -7,9 +7,9 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T11:42:06-08:00 (1797968526)
+ *	@Last modified time: 2027-01-01T13:55:21-08:00 (1798840521)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -83,6 +83,7 @@ describe.each(matrix)(
 				mode,
 				runtime,
 				silent: true,
+				api: { mutations: { freeze: true } },
 				permissions: { mode: permissionMode, policy: "allow", caller: { attribution } }
 			});
 			await api.slothlet.api.add("m", join(FIXTURE, "m"), { id: "m" });
