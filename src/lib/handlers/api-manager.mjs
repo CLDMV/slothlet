@@ -8212,9 +8212,19 @@ export class ApiManager extends ComponentBase {
 			}
 			if (childSources.length > 0 && !SetMethods.has(context.restored, liveChildRaw)) {
 				// The child takes the value its owner on the registry holds (#2523): the first module waiting
-				// for it, the same entry a removal's hand-over names — not the last contribution merged, which
-				// is the last module added.
-				const childOwner = ownership.getCurrentOwner?.(`${apiPath}.${key}`) ?? null;
+				// for it — the same entry a removal's hand-over names — not the last contribution merged,
+				// which is the last module added. A path the removal rolled back reads the hand-over answer,
+				// not a fresh walk: for a container the walk's topmost entry can be a later contributor the
+				// composition never displaced, and the ancestor's restore marks the child restored before the
+				// child's own rollback entry runs.
+				const childPath = `${apiPath}.${key}`;
+				const handOverModuleId = MapMethods.get(context.handOverByPath, childPath) ?? null;
+				const childOwner =
+					handOverModuleId !== null
+						? (ArrayMethods.findLast(ownership.getPathHistory?.(childPath) ?? [], (entry) => entry.moduleID === handOverModuleId) ??
+							ownership.getCurrentOwner?.(childPath) ??
+							null)
+						: (ownership.getCurrentOwner?.(childPath) ?? null);
 				const childTarget =
 					childOwner === null
 						? null
@@ -8223,7 +8233,7 @@ export class ApiManager extends ComponentBase {
 								moduleID: childOwner.moduleID,
 								filePath: childOwner.filePath
 							};
-				await this.#restoreInto(liveChildRaw, childSources, `${apiPath}.${key}`, context, childTarget);
+				await this.#restoreInto(liveChildRaw, childSources, childPath, context, childTarget);
 			}
 			listPush(layout, [key, readOnly(liveChild)]);
 		}
@@ -8525,7 +8535,14 @@ export class ApiManager extends ComponentBase {
 				// The module is going away entirely: its principals (#459), rules (#625), and event listeners (#497) with it.
 				this.#forgetRemovedModule(scopedModuleIDKey, recordHistory);
 			}
-			const restoreContext = { restored: new Set(), removedPaths: setFrom(targets), removedModuleID: scopedModuleIDKey };
+			const restoreContext = {
+				restored: new Set(),
+				removedPaths: setFrom(targets),
+				removedModuleID: scopedModuleIDKey,
+				// The removal's hand-over per path, filled as the scoped loop removes them (#2523): a child
+				// restore under a rolled-back ancestor reads the same answer the path's own revert does.
+				handOverByPath: mapFrom([])
+			};
 			const unchangedAt = setFrom(filterList(targets, (path) => this.#standsWithout(path, scopedModuleIDKey)));
 			// The paths this module took outright when its adds ran — its own record of them (#1733): a mount that
 			// stood where nothing was leaves the spot gone when this module's share of it goes, so nothing is
@@ -8558,6 +8575,9 @@ export class ApiManager extends ComponentBase {
 				);
 				const unchanged = SetMethods.has(unchangedAt, target);
 				const scopedResult = ownership.removePath(target, scopedModuleIDKey);
+				// The hand-over answer this target's own revert and any child restore beneath it read (#2523);
+				// a path the removal deletes or leaves alone has no hand-over, and its children read the walk.
+				if (scopedResult.action === "restore") MapMethods.set(restoreContext.handOverByPath, target, scopedResult.restoreModuleId ?? null);
 				// A merge-loser's raw routine contribution at this exact path is never pruned by
 				// impl:removed on a "restore" outcome (the live tree already showed the current
 				// owner's value, unchanged) — prune it explicitly, matching the whole-module
@@ -8582,8 +8602,10 @@ export class ApiManager extends ComponentBase {
 					// displaced, so the hand-over entry, not a fresh walk, is what the revert restores.
 					const handOverEntry =
 						scopedResult.restoreModuleId != null
-							? (ArrayMethods.find(ownership.getPathHistory?.(target) ?? [], (entry) => entry.moduleID === scopedResult.restoreModuleId) ??
-								null)
+							? (ArrayMethods.findLast(
+									ownership.getPathHistory?.(target) ?? [],
+									(entry) => entry.moduleID === scopedResult.restoreModuleId
+								) ?? null)
 							: null;
 					const revertEntryTop = handOverEntry ?? ownership.getCurrentOwner?.(target) ?? null;
 					// Shared node: revert the tree value to the owner it fell back to — the owner's own impl,
@@ -8992,7 +9014,14 @@ export class ApiManager extends ComponentBase {
 			// since the restores below replace the live impl with the current owner's contribution.
 			const rolledBackNodes = this.#collectRolledBackNodes(pathsToRollback);
 			const restoredWrappers = new Set();
-			const restoreContext = { restored: restoredWrappers, removedPaths: setFrom(uniquePaths), removedModuleID: moduleIDKey };
+			// The hand-over map rides the restore context, so a child restore under a rolled-back ancestor
+			// reads the same answer the path's own rollback does (#2523).
+			const restoreContext = {
+				restored: restoredWrappers,
+				removedPaths: setFrom(uniquePaths),
+				removedModuleID: moduleIDKey,
+				handOverByPath
+			};
 			const restoredRoots = [];
 			for (let ofIndex = 0, ofList = pathsToRollback; ofIndex < ofList.length; ofIndex++) {
 				const rollback = ofList[ofIndex];
@@ -9003,7 +9032,7 @@ export class ApiManager extends ComponentBase {
 				// contributors the walk names.
 				const removalOwnership = this.slothlet.handlers.ownership;
 				const handOverHistory = removalOwnership?.getPathHistory?.(rollback.apiPath) ?? [];
-				const handOverEntry = ArrayMethods.find(handOverHistory, (entry) => entry.moduleID === rollback.restoredTo) ?? null;
+				const handOverEntry = ArrayMethods.findLast(handOverHistory, (entry) => entry.moduleID === rollback.restoredTo) ?? null;
 				const previousImpl =
 					handOverEntry !== null && handOverEntry.impl !== undefined
 						? handOverEntry.impl

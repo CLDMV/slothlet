@@ -1855,17 +1855,18 @@ export class OwnershipManager extends ComponentBase {
 		// #2523's third scenario goes back to the module whose object the later merge joined, not to the
 		// last module added). A leaf keeps the topmost remaining entry that is on the api when one stands
 		// below the removed holder (the rollback chain core → v1 → v2 → v1 → core pins this; a merge loser
-		// stays suppressed, #372); when the topmost remaining entry is itself a merge loss — its value
-		// never reached the api — the first module still waiting takes it, in the order the waiting
-		// contributors arrived (#2523). The entry that takes over registers as the one the walk reads — no
-		// longer a loss (its value is the member's now) and positioned above the rest, as a replace's
+		// stays suppressed, #372). When no standing entry is left at all — every remaining entry lost its
+		// merge, its value never reached the api — the first module still waiting takes the member, in the
+		// order the waiting contributors arrived (#2523): the container branch falls into the same hand-over
+		// the leaf branch makes. The entry that takes over registers as the one the walk reads — no longer
+		// a loss (its value is the member's now) and positioned above the rest, as a replace's
 		// re-registration positions itself (#372). The stack order itself never changes for a container:
 		// the members keep the order they arrived in.
 		let previous = this.#currentEntry(stack);
 		if (wasCurrent) {
 			const removedIsContainer = removed.value !== undefined && !isLeafValue(removed.value);
+			let standing = null;
 			if (removedIsContainer) {
-				let standing = null;
 				for (let i = stack.length - 1; i >= 0; i--) {
 					const entry = stack[i];
 					if (entry.shadowedBy !== undefined || entry.absent === true || entry.isMergeLoss) continue;
@@ -1883,6 +1884,8 @@ export class OwnershipManager extends ComponentBase {
 						break;
 					}
 				}
+			}
+			if (standing !== null) {
 				previous = standing;
 			} else if (previous && previous.isMergeLoss) {
 				for (let i = 0; i < stack.length; i++) {
