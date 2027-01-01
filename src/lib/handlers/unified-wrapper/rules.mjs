@@ -811,11 +811,11 @@ function placingTrapOf(wrapper, trap, valueOf) {
  *   `LOOSE_SET_UNATTRIBUTED` when the live runtime cannot tell which call is executing.
  * @private
  */
-function assertOwnedWrite(wrapper, prop) {
+function assertOwnedWrite(wrapper, prop, operation = null) {
 	if (MapMethods.has(FRAMEWORK_WRITES, wrapper)) return false;
 	const parts = filterList(splitText(String(wrapper.____slothletInternal.apiPath), "."), Boolean);
 	if (typeof prop === "string") listPush(parts, prop);
-	return assertOwnedWriteAt(wrapper, parts, null, wrapper) === true;
+	return assertOwnedWriteAt(wrapper, parts, null, wrapper, true, operation) === true;
 }
 
 /**
@@ -905,7 +905,7 @@ function enforceUnloadedCall(wrapper, targetPath, args) {
  *   {@link assertOwnedWrite}.
  * @private
  */
-function assertOwnedWriteAt(wrapper, parts, by = null, on = null, takesOverNode = true) {
+function assertOwnedWriteAt(wrapper, parts, by = null, on = null, takesOverNode = true, operation = null) {
 	const slothlet = wrapper.____slothlet;
 	if (!slothlet.handlers.apiManager.writeChecked(parts)) return false;
 	// The executing call's identity, never the store's own caller field: under the live runtime that field
@@ -920,14 +920,14 @@ function assertOwnedWriteAt(wrapper, parts, by = null, on = null, takesOverNode 
 	if (!caller) {
 		// No module's call runs: a module's function the host runs writes by its own module's rules (#1979).
 		const writer = hostRunDefiner(slothlet, false, null, { write: true }, identity);
-		if (writer !== null) return slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, on);
+		if (writer !== null) return slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, on, takesOverNode, operation);
 		return false;
 	}
 	// Code a caller supplied to another module's call writes only where every module it acts for owns (#597).
 	let deferred = false;
 	for (let ofIndex = 0, ofList = concatLists([caller], identityCeilings(identity)); ofIndex < ofList.length; ofIndex++) {
 		const writer = ofList[ofIndex];
-		if (slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, on, takesOverNode)) deferred = true;
+		if (slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, on, takesOverNode, operation)) deferred = true;
 	}
 	// A function another module handed over to run, which runs none of that module's code (a bound built-in), makes the
 	// write for that module too, which has to be allowed it.

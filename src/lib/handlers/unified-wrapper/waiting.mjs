@@ -1021,10 +1021,10 @@ export function WaitingLayer(Base) {
 				// loaded node applies, then made on the node through its own traps — at once when it has loaded, and as it loads,
 				// as whoever made it, when it has not (see replayStandInChanges).
 				const nodePath = () => standInPath(wrapper, propChain);
-				const assertChange = (prop, takesOverNode = true) => {
+				const assertChange = (prop, takesOverNode = true, operation = null) => {
 					const parts = filterList(splitText(nodePath(), "."), Boolean);
 					if (typeof prop === "string") listPush(parts, prop);
-					assertOwnedWriteAt(wrapper, parts, null, null, takesOverNode);
+					assertOwnedWriteAt(wrapper, parts, null, null, takesOverNode, operation);
 				};
 				// What the code reading now (its module, or the host) last did to `prop` through a stand-in for this node while it
 				// has not loaded: the member it assigned or defined, as a descriptor, or that it deleted — the last change it made
@@ -1090,7 +1090,9 @@ export function WaitingLayer(Base) {
 					return setToArray(written);
 				};
 				const changeThroughStandIn = (op, prop, payload) => {
-					assertChange(prop);
+					// The operation goes with the check: a delete of a member an unloaded folder may hold is never a
+					// creation, so the sole-file carve-out (#2379) does not hold it back from the wait (#2597).
+					assertChange(prop, true, op);
 					// A full-isolation run's `self` changing a node that has not loaded yet (see runWrite): checked as above,
 					// and kept in the run's own record instead of being made on the node as it loads. A set the run's own
 					// record refuses (#1493) is refused here as the loaded node's set trap refuses it: a member the record
