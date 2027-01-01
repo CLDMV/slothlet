@@ -8212,6 +8212,25 @@ function makeRunSelf(slothlet, parentSelf, record) {
 										return viewToJSON;
 								}
 								if (on === receiver && value === receiver) return value;
+								// A built-in data object the run's tree holds — its copy, which stands unwrapped where a node would — is
+								// handed to the module reading it as the view is, as the same read answers before the run has a tree of
+								// its own (see handOut): a copy holding a private member of its own is read, listed and changed only
+								// through the view whose privacy answers for the reader (#2585), and a module the write rules hold at
+								// the path is judged as each change through the view is made (#2367). The bare copy would answer and
+								// take the member ungated (#2584).
+								if (typeof prop === "string" && value !== null && (typeof value === "object" || typeof value === "function")) {
+									const copy = builtinBehind(value);
+									if (copy !== null) {
+										const writer = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID)?.currentWrapper ?? null;
+										const writeParts = concatLists(parts, [prop]);
+										if (
+											writer !== null &&
+											slothlet.handlers.apiManager.ownershipEnforced() &&
+											(holdsPrivateRefused(copy, writer, slothlet, writeParts) || !mayWritePath(slothlet, writer, writeParts))
+										)
+											return selfDataView(copy, writer, slothlet, writeParts, undefined, true);
+									}
+								}
 								// A member of the root is handed to a reader as `self` hands it, as before the run had a tree of its own: a
 								// view keeping who read it, also for a run opened in this one, which reads it through this view.
 								if (parts.length === 0 && typeof prop === "string" && !SetMethods.has(RUN_FRAMEWORK_ROOTS, prop))
