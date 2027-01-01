@@ -157,11 +157,12 @@ export function runCopyCounts(): {
  * stay apart.
  * @param {object|null|undefined} slothlet - The instance object.
  * @param {object|null|undefined} parentStore - The store the run is opened in.
+ * @param {boolean} full - Whether the run is opened with full isolation.
  * @returns {{from: {values: object|null}, parent: object|null, ns: object|null, values: object|null, work: number, done: boolean}|null} The
  *   record, or null when the instance hands out no copy token.
  * @internal
  */
-export function copyForRun(slothlet: object | null | undefined, parentStore: object | null | undefined): {
+export function copyForRun(slothlet: object | null | undefined, parentStore: object | null | undefined, full: boolean): {
     from: {
         values: object | null;
     };

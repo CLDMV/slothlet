@@ -56,7 +56,7 @@ export class ModesProcessor extends ComponentBase {
      * @returns {Proxy} Lazy unified wrapper
      * @public
      */
-    public createLazySubdirectoryWrapper(dir: Object, apiPath: string, moduleID?: string, sourceFolder?: string, cacheBust?: any, fileFolderCollisionImpl?: Object, collisionMode?: string, collisionContext?: string): ProxyConstructor;
+    public createLazySubdirectoryWrapper(dir: Object, apiPath: string, moduleID?: string, sourceFolder?: string, cacheBust?: any, fileFolderCollisionImpl?: Object, collisionMode?: string, collisionContext?: string, joinedFile?: boolean): ProxyConstructor;
     /**
      * Apply root contributor pattern - merge API into root function
      * @param {Object} api - API object with properties

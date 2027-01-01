@@ -169,6 +169,15 @@ export class Loader extends ComponentBase {
      */
     public isLoading(): boolean;
     /**
+     * Whether this loader is importing a file under a URL that carries an instance tag now.
+     * @param {string} tag - The tag.
+     * @returns {boolean} True when it is.
+     * @public
+     * @example
+     * loader.loadsUnderTag("slothlet_1"); // false
+     */
+    public loadsUnderTag(tag: string): boolean;
+    /**
      * Every load of a file this loader is running now, by the file's comparable path (see {@link Loader#loadingFile}),
      * however many there are.
      * @param {string} path - The file, in comparable form.

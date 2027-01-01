@@ -249,10 +249,17 @@ export class AsyncContextManager {
      * @param {string} instanceID - Instance to run against.
      * @param {object} runStore - The run's store.
      * @param {function(): *} fn - What to run.
+     * @param {function(): {wrapper: object, ceiling: object|null}|null} [told=null] - Which module's code the frames name,
+     *   read before the run is entered and only outside any flow (#2565). It is kept on the run's store for the gates that
+     *   ask who makes a call no call names, so through the view that code gets the answer it gets through the api. Null
+     *   for the host's own code.
      * @returns {*} What `fn` returned.
      * @internal
      */
-    runInRunStore(instanceID: string, runStore: object, fn: () => any): any;
+    runInRunStore(instanceID: string, runStore: object, fn: () => any, told?: () => {
+        wrapper: object;
+        ceiling: object | null;
+    } | null): any;
     /**
      * Run `fn` attributed to no module (#597): inside a module's call, the flow keeps its context but no module is
      * executing and it is not the host's, so a permission check made from it fails closed. Outside any module's call
