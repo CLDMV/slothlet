@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-30T13:59:57-08:00 (1798667997)
+ *	@Last modified time: 2026-12-30T16:27:29-08:00 (1798676849)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3218,6 +3218,10 @@ function shellValue(wrapper, prop) {
 	// (a cycle read) answers with that node's proxy without a read caching it first (#2072): no route hands out a
 	// raw module value because a lookup came back empty.
 	if (Arrays.isArray(impl) && !held()) Reflect.get(proxy, prop);
+	// A plain object member of a closed node gets its node from a read the same way an array's element does (#2391):
+	// without it the fixed descriptor would hold the module's own object, and nothing beneath the member would be
+	// read, listed or written under the rules.
+	else if (!Arrays.isArray(impl) && !held() && isPlainData(raw)) Reflect.get(proxy, prop);
 	const cycle = nodeInCycle(wrapper, raw);
 	if (cycle !== null) return cycle.___createProxy();
 	const cached = held();
