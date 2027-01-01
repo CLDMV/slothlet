@@ -8215,8 +8215,10 @@ export class ApiManager extends ComponentBase {
 				// for it — the same entry a removal's hand-over names — not the last contribution merged,
 				// which is the last module added. A path the removal rolled back reads the hand-over answer,
 				// not a fresh walk: for a container the walk's topmost entry can be a later contributor the
-				// composition never displaced, and the ancestor's restore marks the child restored before the
-				// child's own rollback entry runs.
+				// composition never displaced. Which of the child's own rollback entry and this site puts the
+				// value back depends on the flow's order — the whole-module restore runs shallow-first (an
+				// ancestor's restore marks the child restored before the child's own entry runs), the scoped
+				// one deepest-first — so both read the same answer here.
 				const childPath = `${apiPath}.${key}`;
 				const handOverModuleId = MapMethods.get(context.handOverByPath, childPath) ?? null;
 				const childOwner =
