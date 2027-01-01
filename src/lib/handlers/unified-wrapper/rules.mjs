@@ -750,8 +750,6 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		}
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 		const writer = identity && !identity.unresolved ? (identity.currentWrapper ?? null) : null;
-		// An accessor defined on the node stores no value: it is read by running its getter, which no gate checks, and
-		// nothing is created for anyone to own.
 		const stored = valueOf(args);
 		// A definition that names no value and no accessor (`{ enumerable: false }`) holds no member to own. An
 		// accessor defined on the node stores no value, but it is a member the writer creates, so it is the
