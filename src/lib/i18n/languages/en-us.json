@@ -385,6 +385,8 @@
 		"HINT_WARNING_LAZY_WRITE_REFUSED_REPLAYED": "The change was made on the reloaded node while an earlier load was still running, and could not be made again on the object a queued change had put there. No await rejects for it.",
 		"WARNING_LAZY_REPOINT_FAILED": "The reload of '{path}' could not hand over what was written on it while it loaded.",
 		"HINT_WARNING_LAZY_REPOINT_FAILED": "The load itself ended. Reload the node again, or write the change again after the reload.",
+		"WARNING_LAZY_LOAD_FAILED": "The background load of '{path}' failed: {error}. The node stays unmaterialized until it is loaded again.",
+		"HINT_WARNING_LAZY_LOAD_FAILED": "The node stays on the api and its own callers see the error. Load it again, or reload the instance, to materialize it.",
 		"TYPESCRIPT_ESBUILD_NOT_INSTALLED": "TypeScript {mode} mode requires 'esbuild' to be installed.",
 		"HINT_TYPESCRIPT_ESBUILD_NOT_INSTALLED": "Install it with: npm install esbuild",
 		"TYPESCRIPT_TSC_NOT_INSTALLED": "TypeScript {mode} mode requires 'typescript' to be installed.",

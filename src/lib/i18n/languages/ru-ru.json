@@ -385,6 +385,8 @@
 		"HINT_WARNING_LAZY_WRITE_REFUSED_REPLAYED": "Изменение было сделано на перезагруженном узле, пока ещё шла более ранняя загрузка, и не могло быть повторено на объекте, который туда поместило изменение из очереди. Ни один await из-за него не отклоняется.",
 		"WARNING_LAZY_REPOINT_FAILED": "Перезагрузка '{path}' не смогла передать то, что было записано в него во время загрузки.",
 		"HINT_WARNING_LAZY_REPOINT_FAILED": "Сама загрузка завершена. Перезагрузите узел ещё раз или повторите запись после перезагрузки.",
+		"WARNING_LAZY_LOAD_FAILED": "Фоновая загрузка '{path}' не удалась: {error}. Узел остаётся нематериализованным, пока не будет загружен снова.",
+		"HINT_WARNING_LAZY_LOAD_FAILED": "Узел остаётся на api, и его собственные вызывающие видят ошибку. Загрузите его снова или перезагрузите экземпляр, чтобы его материализовать.",
 		"TYPESCRIPT_ESBUILD_NOT_INSTALLED": "Для режима TypeScript {mode} требуется 'esbuild'.",
 		"HINT_TYPESCRIPT_ESBUILD_NOT_INSTALLED": "Установите: npm install esbuild",
 		"TYPESCRIPT_TSC_NOT_INSTALLED": "Для режима TypeScript {mode} требуется 'typescript'.",

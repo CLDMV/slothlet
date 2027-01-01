@@ -385,6 +385,8 @@
 		"HINT_WARNING_LAZY_WRITE_REFUSED_REPLAYED": "이 변경은 이전 로드가 아직 진행 중일 때 다시 로드된 노드에 이루어졌으며, 대기 중이던 변경이 놓은 객체에는 다시 적용할 수 없었습니다. 이로 인해 거부되는 await는 없습니다.",
 		"WARNING_LAZY_REPOINT_FAILED": "'{path}'의 다시 로드가 로드 중에 기록된 내용을 넘기지 못했습니다.",
 		"HINT_WARNING_LAZY_REPOINT_FAILED": "로드 자체는 끝났습니다. 노드를 다시 로드하거나 다시 로드 후에 변경을 다시 기록하세요.",
+		"WARNING_LAZY_LOAD_FAILED": "'{path}'의 백그라운드 로드가 실패했습니다: {error}. 이 노드는 다시 로드될 때까지 미실체화 상태로 유지됩니다.",
+		"HINT_WARNING_LAZY_LOAD_FAILED": "노드는 api에 남아 있고 자체 호출자에게 오류가 표시됩니다. 실체화하려면 노드를 다시 로드하거나 인스턴스를 다시 로드하세요.",
 		"TYPESCRIPT_ESBUILD_NOT_INSTALLED": "TypeScript {mode} 모드에는 'esbuild' 설치가 필요합니다.",
 		"HINT_TYPESCRIPT_ESBUILD_NOT_INSTALLED": "설치 명령: npm install esbuild",
 		"TYPESCRIPT_TSC_NOT_INSTALLED": "TypeScript {mode} 모드에는 'typescript' 설치가 필요합니다.",

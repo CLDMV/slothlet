@@ -385,6 +385,8 @@
 		"HINT_WARNING_LAZY_WRITE_REFUSED_REPLAYED": "Die Änderung wurde am neu geladenen Knoten vorgenommen, während ein früheres Laden noch lief, und konnte auf dem Objekt, das eine eingereihte Änderung dort abgelegt hatte, nicht erneut vorgenommen werden. Kein await wird dafür abgelehnt.",
 		"WARNING_LAZY_REPOINT_FAILED": "Das Neuladen von '{path}' konnte nicht übergeben, was während des Ladens darauf geschrieben wurde.",
 		"HINT_WARNING_LAZY_REPOINT_FAILED": "Das Laden selbst ist beendet. Laden Sie den Knoten erneut oder schreiben Sie die Änderung nach dem Neuladen erneut.",
+		"WARNING_LAZY_LOAD_FAILED": "Das Laden von '{path}' im Hintergrund ist fehlgeschlagen: {error}. Der Knoten bleibt unmaterialisiert, bis er erneut geladen wird.",
+		"HINT_WARNING_LAZY_LOAD_FAILED": "Der Knoten bleibt auf dem api und seine eigenen Aufrufer sehen den Fehler. Laden Sie ihn erneut oder laden Sie die Instanz neu, um ihn zu materialisieren.",
 		"TYPESCRIPT_ESBUILD_NOT_INSTALLED": "Der TypeScript {mode} Modus erfordert die Installation von 'esbuild'.",
 		"HINT_TYPESCRIPT_ESBUILD_NOT_INSTALLED": "Installieren Sie es mit: npm install esbuild",
 		"TYPESCRIPT_TSC_NOT_INSTALLED": "Der TypeScript {mode} Modus erfordert die Installation von 'typescript'.",
