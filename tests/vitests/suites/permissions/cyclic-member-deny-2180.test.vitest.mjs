@@ -150,4 +150,26 @@ describe.each(CONFIGS)("a deny beneath the object holds the reference as a view 
 		expect(answer).toBe("handed");
 		expect(denials).toHaveLength(3);
 	});
+
+	it("a deny aimed at another caller decides nothing about the reference's shape", async () => {
+		// An exact deny on the member for a caller the reader is not (admin.**) must not flip the reader's strip
+		// verdict into a refusal: the shape is the posture the reading caller's own rules give it. The reader's own
+		// subtree deny strips, so the read hands the held view.
+		api = await slothlet({
+			base: BASE,
+			mode,
+			runtime,
+			silent: true,
+			permissions: {
+				mode: "on",
+				policy: "allow",
+				rules: [
+					{ caller: "admin.**", target: "things.x.conn.self:read", effect: "deny" },
+					{ caller: "reader.**", target: "things.x.conn.**:read", effect: "deny" }
+				]
+			}
+		});
+		const answer = await api.reader.one.probeRef();
+		expect(answer).toBe("handed");
+	});
 });

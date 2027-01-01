@@ -1467,7 +1467,7 @@ function referenceReadShape(wrapper, prop, callerOverride, kept = null, access =
 	const sent = report ?? (moduleProxyMember(impl) && !Arrays.isArray(impl) ? "refusal" : undefined);
 	const decision = readGateDecision(wrapper, targetPath, callerOverride, kept, access, null, "read", moduleOnly, sent);
 	if (decision.allowed || !pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return { shape: "hand", decision, targetPath };
-	if (pm.denyingReadRefusesReference(targetPath, String(wrapper.____slothletInternal.apiPath ?? "")))
+	if (pm.denyingReadRefusesReference(targetPath, String(wrapper.____slothletInternal.apiPath ?? ""), decision.caller))
 		return { shape: "refuse", decision, targetPath };
 	return { shape: "strip", decision, targetPath };
 }

@@ -870,11 +870,11 @@ export class PermissionManager extends ComponentBase {
 	#exactDenyPrefixes = new Map();
 
 	/**
-	 * The read-level deny rules' path patterns, for the rule epoch (see {@link #denyingReadPatterns}).
-	 * @type {Set<string>|null}
+	 * The read-level deny rules, for the rule epoch (see {@link #denyingReadDenies}).
+	 * @type {Set<{caller: string, pathPattern: string}>|null}
 	 * @private
 	 */
-	#denyingReadPatternCache = null;
+	#denyingReadDenyCache = null;
 
 	/**
 	 * Whether who calls a target can matter to a rule, by target path (see {@link PermissionManager#callerMatters}). Cleared with the
@@ -5311,52 +5311,60 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
-	 * Whether a read-level deny rule that matches `targetPath` refuses the read of a member whose value is the object
-	 * its own node fronts (a reference, #2180): one that names the member's own path exactly (no wildcard in the
-	 * pattern), or one whose pattern matches a path strictly above `objectPath` — the object's own node path — so the
-	 * traversal to the object itself is denied. A deny that matches the member's path only from beneath the object (a
-	 * subtree rule matching it through a wildcard) does not refuse the reference: the view handed back strips the
-	 * members it denies (#1951's shape split, user ruling 2026-12-31).
+	 * Whether a read-level deny rule that decides for the reading caller refuses the read of a member whose value is
+	 * the object its own node fronts (a reference, #2180): one that names the member's own path exactly (no wildcard
+	 * in the pattern, and the rule's caller pattern matches the reading caller), or one whose pattern matches a path
+	 * strictly above `objectPath` — the object's own node path, with the pattern also matching the member path — so
+	 * the traversal to the object itself is denied. A deny that matches the member's path only from beneath the
+	 * object (a subtree rule matching it through a wildcard) does not refuse the reference: the view handed back
+	 * strips the members it denies (#1951's shape split, user ruling 2026-12-31). A deny aimed at another caller
+	 * decides nothing here: the shape is the posture the reading caller's own rules give it. When no caller is
+	 * resolved, no rule is filtered by caller and the refusal stands (the read is denied with no one to attribute).
 	 * @param {string} targetPath - The member's api path.
 	 * @param {string} objectPath - The api path of the node the member's value leads back to.
+	 * @param {string|null} [callerPath=null] - The resolved reading caller's path, or null when no caller resolved.
 	 * @returns {boolean} Whether a matching deny refuses the reference's read.
 	 * @internal
 	 *
 	 * @example
 	 * // rules: deny reader.** → things.x.conn.self:read, deny reader.** → things.**:read
-	 * pm.denyingReadRefusesReference("things.x.conn.self", "things.x.conn"); // true
+	 * pm.denyingReadRefusesReference("things.x.conn.self", "things.x.conn", "reader.one.probe"); // true
 	 * // rules: deny reader.** → syn.x.**
-	 * pm.denyingReadRefusesReference("syn.x.self", "syn.x"); // false — the reference is stripped, not refused
+	 * pm.denyingReadRefusesReference("syn.x.self", "syn.x", "reader.one.probe"); // false — the reference is
+	 *   // stripped, not refused
+	 * // rules: deny admin.** → things.x.conn.self:read — a rule for another caller decides nothing here
+	 * pm.denyingReadRefusesReference("things.x.conn.self", "things.x.conn", "reader.one.probe"); // false
 	 */
-	denyingReadRefusesReference(targetPath, objectPath) {
-		const patterns = this.#denyingReadPatterns();
-		for (const pattern of setValues(patterns)) {
-			if (!this.#getCompiledPattern(pattern)(targetPath)) continue;
-			if (!(RegExpMethods.exec(/[*?{!]/, pattern) !== null) && pattern === targetPath) return true;
+	denyingReadRefusesReference(targetPath, objectPath, callerPath = null) {
+		for (const entry of setValues(this.#denyingReadDenies())) {
+			if (callerPath !== null && !this.#getCompiledPattern(entry.caller)(callerPath)) continue;
+			if (!this.#getCompiledPattern(entry.pathPattern)(targetPath)) continue;
+			if (!(RegExpMethods.exec(/[*?{!]/, entry.pathPattern) !== null) && entry.pathPattern === targetPath) return true;
 			for (let end = StringMethods.lastIndexOf(objectPath, "."); end > 0; end = StringMethods.lastIndexOf(objectPath, ".", end - 1)) {
-				if (this.#getCompiledPattern(pattern)(StringMethods.slice(objectPath, 0, end))) return true;
+				if (this.#getCompiledPattern(entry.pathPattern)(StringMethods.slice(objectPath, 0, end))) return true;
 			}
 		}
 		return false;
 	}
 
 	/**
-	 * The path patterns of the read-level deny rules, for the rule epoch: only a deny that takes the read away, the
-	 * same set {@link #exactDenyPrefixesOf} draws its exact members from.
-	 * @returns {Set<string>} The patterns.
+	 * The read-level deny rules, for the rule epoch: only a deny that takes the read away, the same rules
+	 * {@link #exactDenyPrefixesOf} draws its exact members from, with each rule's caller pattern beside its path
+	 * pattern so the query can decide for the reading caller.
+	 * @returns {Set<{caller: string, pathPattern: string}>} The deny rules.
 	 * @private
 	 */
-	#denyingReadPatterns() {
-		let patterns = this.#denyingReadPatternCache;
-		if (patterns === null) {
-			patterns = new Set();
+	#denyingReadDenies() {
+		let denies = this.#denyingReadDenyCache;
+		if (denies === null) {
+			denies = new Set();
 			for (const entry of mapValues(this.#callRules)) {
 				if (!entry.read || entry.id === this.#reachRuleId || entry.id === this.#globalMetadataRuleId) continue;
-				if (entry.effect === "deny") SetMethods.add(patterns, entry.pathPattern);
+				if (entry.effect === "deny") SetMethods.add(denies, entry);
 			}
-			this.#denyingReadPatternCache = patterns;
+			this.#denyingReadDenyCache = denies;
 		}
-		return patterns;
+		return denies;
 	}
 
 	/**
@@ -5441,7 +5449,7 @@ export class PermissionManager extends ComponentBase {
 	#clearCache() {
 		MapMethods.clear(this.#resolvedCache);
 		this.#exactDenyTargets = null;
-		this.#denyingReadPatternCache = null;
+		this.#denyingReadDenyCache = null;
 		MapMethods.clear(this.#exactDenyPrefixes);
 		MapMethods.clear(this.#callerMatters);
 		MapMethods.clear(this.#allowsBeneath);
