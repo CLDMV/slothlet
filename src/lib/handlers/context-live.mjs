@@ -2651,6 +2651,18 @@ export class LiveContextManager {
 			// Registered by a file's own top level while slothlet loads it (#726): pinned to the load, so what the file
 			// starts runs as the file's module, as the async runtime's store for the load has it.
 			if (!registration?.wrapper && SetMethods.size(this.#loads)) {
+				// A callback the load pinned runs as no one until its load's record resolves (#1175): what its own code
+				// registers in that window is the load's (#2458) — the load it was pinned to, which the running callback
+				// carries — never whichever load happens to be pending when the stack is read. The load's own top level
+				// resolves through loadOnStack below; the window's callback is not that code.
+				if (this.#loadPinRunning) {
+					const loading = this.#loadPinRunning;
+					return mapList(listeners, (listener) => {
+						if (typeof listener !== "function") return listener;
+						recordRegisteredOwner(listener, loading.record()?.wrapper ?? null);
+						return pinLoad(listener, loading);
+					});
+				}
 				const loading = loadOnStack(this.#loads);
 				// False: the registering code is a loading instance's, and no pending load could be told to own it —
 				// several loads of the instance are pending and the import graph cannot say which one evaluated the
@@ -2831,7 +2843,20 @@ export class LiveContextManager {
 				// record() is null while the file loads, so the pin re-reads it whenever it runs and holds it once it
 				// resolves — what the emitter's listeners() hand back is then held to the module the load evaluated.
 				if (record) recordRegisteredOwner(listener, record.wrapper);
-				if (!record) return manager.#runAsNoOne(instanceID, listener, this, args);
+				if (!record) {
+					// The load's record has not resolved yet, so the callback runs as no one (#1175). What its own code
+					// registers meanwhile is still the load's (#2458): the callback is the load's pinned code, and the
+					// load it was pinned to — not whichever load happens to be pending when the registration reads the
+					// stack — is what owns it. The window lasts for the run, so code the callback calls into as itself
+					// (a leaf's call entered with a wrapper) resolves as any registration does.
+					const previousPin = manager.#loadPinRunning;
+					manager.#loadPinRunning = loading;
+					try {
+						return manager.#runAsNoOne(instanceID, listener, this, args);
+					} finally {
+						manager.#loadPinRunning = previousPin;
+					}
+				}
 				return manager.runInContext(
 					instanceID,
 					listener,
@@ -3474,6 +3499,15 @@ export class LiveContextManager {
 	 * @private
 	 */
 	#loads = new Set();
+
+	/**
+	 * The load whose load-pinned callback is running as no one right now, because the load's record has not resolved
+	 * yet (#1175): what that callback's own code registers is pinned to this load, not read off the stack (#2458).
+	 * Null outside such a run.
+	 * @type {object|null}
+	 * @private
+	 */
+	#loadPinRunning = null;
 
 	/**
 	 * Run the load of a module file, remembered as in progress until it settles (#726): what the file's top level
