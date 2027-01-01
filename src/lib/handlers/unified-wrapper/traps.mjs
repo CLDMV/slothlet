@@ -431,6 +431,7 @@ let reservedKeysOwn,
 	readGatingOn,
 	isModuleProxy,
 	moduleProxyMember,
+	wrapsAssignedChild,
 	noteAnswerNode,
 	forgetAnswerNode,
 	answerNode;
@@ -1816,8 +1817,9 @@ function givenShellPrototype(wrapper, prototype) {
 function definedValueNode(wrapper, target, prop, descriptor) {
 	if (!("value" in descriptor) || wrapper.____slothlet.____buildDepth > 0) return null;
 	const value = descriptor.value;
-	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
-	if (util.types.isProxy(value) || resolveWrapper(value) !== null) return null;
+	if (!wrapsAssignedChild(value)) return null;
+	// A Proxy defined on the node is wrapped as a node of its own too (#2300): reads through it are gated at its
+	// path, and a change to it still goes through the Proxy's own traps (#1394).
 	if (wrapper.___definitionFixes(target, prop, descriptor)) return null;
 	const current = Reflect.getOwnPropertyDescriptor(wrapper, prop);
 	const currentNode = current && "value" in current ? resolveWrapper(current.value) : null;
@@ -1981,6 +1983,7 @@ export function TrapsLayer(Base) {
 				Base.linkLayer(this, (methods, registered) => {
 					isModuleProxy = methods.is.moduleProxy;
 					moduleProxyMember = methods.membrane.isModuleProxyMember;
+					wrapsAssignedChild = methods.is.assignedChild;
 					runMirrored = methods.membrane.runMirrored;
 					readGatingOn = methods.membrane.readGatingOn;
 					ordinaryKeyOrder = methods.ordinary.keyOrder;

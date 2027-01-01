@@ -2101,6 +2101,10 @@ export class ApiManager extends ComponentBase {
 		const visited = new WeakSet();
 		const walk = (path, current, currentFile) => {
 			const raw = resolveWrapper(current);
+			// A node the tree wrapped for a stored Proxy (#2300) the walk does not enter, as it did not enter the
+			// raw Proxy: the change takes the Proxy over as the value it is, and what its members answer comes
+			// from the module's traps, which a permission check consults none of (#625).
+			if (raw !== null && raw.____slothletInternal.storedProxy === true) return;
 			const holder = raw ?? current;
 			if (WeakSetMethods.has(visited, holder)) return;
 			WeakSetMethods.add(visited, holder);
@@ -2151,6 +2155,12 @@ export class ApiManager extends ComponentBase {
 					check(childPath, childFile);
 					walk(childPath, child, childFile);
 				} else if (child === null || typeof child !== "object") {
+					check(childPath, childFile, false, true);
+				} else if (childWrapper !== null && childWrapper.____slothletInternal.storedProxy === true) {
+					// A node the tree wrapped for a stored Proxy (#2300) is held as the value it is, as the raw Proxy
+					// was: the change takes it over, held to the read of it, and its members answer from the module's
+					// traps, which a permission check consults none of (#625) — so it is classified before anything
+					// asks the impl anything.
 					check(childPath, childFile, false, true);
 				} else if (childWrapper !== null && this.#holdsDataValue(childWrapper)) {
 					// A node holding a data value (a primitive, a Date, a Map, an instance) is read, not traversed.
@@ -2373,6 +2383,9 @@ export class ApiManager extends ComponentBase {
 		if (raw === null) return holder !== this.slothlet.api && versionDispatcherRecord(holder) === null;
 		const internal = raw.____slothletInternal;
 		if (internal.mode === "lazy" && !internal.state.materialized) return false;
+		// A node wrapped for a stored Proxy (#2300) is held as the value it is, as the raw Proxy was: the walks stop
+		// at it (#625), and the change takes the Proxy over, held to the read of it.
+		if (internal.storedProxy === true) return true;
 		if (this.#holdsDataValue(raw)) return true;
 		if (Arrays.isArray(internal.impl)) return true;
 		const at = ArrayMethods.join(copyList(parts, 0, parts.length - 1), ".");
@@ -2405,6 +2418,10 @@ export class ApiManager extends ComponentBase {
 	#holdsDataValue(wrapper) {
 		const internal = wrapper.____slothletInternal;
 		if (internal.isCallable || (internal.mode === "lazy" && !internal.state.materialized)) return false;
+		// A node wrapped for a stored Proxy (#2300) holds no data value the walk can see: its members answer from the
+		// module's traps, which a permission check consults none of (#625) — and asking here would run the Proxy's
+		// getPrototypeOf trap, as #isPlainObject does.
+		if (internal.storedProxy === true) return false;
 		const impl = internal.impl;
 		if (impl === null || impl === undefined || typeof impl === "function") return false;
 		if (typeof impl !== "object") return true;
@@ -3243,7 +3260,9 @@ export class ApiManager extends ComponentBase {
 
 	/**
 	 * The member `key` a node of the live tree holds, read off the node itself rather than through its proxy, so no
-	 * read gate, captured view, or lazy load is involved; an accessor is not followed (#625).
+	 * read gate, captured view, or lazy load is involved; an accessor is not followed (#625). A node wrapped for a
+	 * stored Proxy (#2300) answers every member as an accessor and holds none of them: its members are as unknown
+	 * here as a raw Proxy's are.
 	 *
 	 * @param {*} node - The node: a wrapper proxy, or a plain object.
 	 * @param {string} key - The member.
@@ -3267,6 +3286,11 @@ export class ApiManager extends ComponentBase {
 		) {
 			return { found: false, value: undefined, accessor: true };
 		}
+		// A node the tree wrapped for a module's own Proxy (#2300) is as unknown to this walk as the raw Proxy is: its
+		// members answer from the module's traps, so the walk stops as opaque rather than mounting or landing where the
+		// Proxy was stored (#625). The module's own exported Proxy node is not one of these — the walk reads the members
+		// its impl describes, as the #1394 routes hold.
+		if (raw && raw.____slothletInternal.storedProxy === true) return { found: false, value: undefined, accessor: true };
 		const holders = raw ? [raw, raw.____slothletInternal.impl] : [node];
 		for (let ofIndex = 0, ofList = holders; ofIndex < ofList.length; ofIndex++) {
 			const holder = ofList[ofIndex];
@@ -10807,6 +10831,10 @@ export class ApiManager extends ComponentBase {
 		const adoptedCallableBefore = wrapper.____slothletInternal.adoptedCallableFrom;
 		// A function the api was handed stays handed when it is put back (#1464).
 		const handedBefore = holdsHanded(wrapper.____slothletInternal) ? wrapper.____slothletInternal.handed : null;
+		// A node a stored Proxy was wrapped into (#2300) keeps the walk stop with the impl the restore puts back:
+		// the set's own re-derivation takes the mark off the reload's value, so it is captured here with the impl
+		// it describes and restored with it, as the adopted function's provenance is.
+		const storedProxyBefore = wrapper.____slothletInternal.storedProxy === true;
 
 		// A node a merge-replace carries the host's members on (#1732) no longer holds the host's value: the
 		// module's function took the slot. The reload re-applies the module's function and the carry runs again
@@ -10822,6 +10850,7 @@ export class ApiManager extends ComponentBase {
 		if (keepForeignCallable) {
 			holdImpl(wrapper.____slothletInternal, previousImpl, handedBefore);
 			wrapper.____slothletInternal.adoptedCallableFrom = adoptedCallableBefore;
+			wrapper.____slothletInternal.storedProxy = storedProxyBefore;
 		}
 
 		// Rebuild each subfolder both sides contribute to, one level down.
