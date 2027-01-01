@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-30T17:26:41-08:00 (1798680401)
+ *	@Last modified time: 2026-12-31T18:32:54-08:00 (1798770774)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1679,6 +1679,17 @@ function refuseClosedProxyMember(wrapper, prop, kept) {
 		const open = moduleProxyTrapsOpen(wrapper, memberPath, kept);
 		if (!open.allowed) throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: open.caller, target: segmentsOf(memberPath) });
 		return;
+	}
+	// A member the state does not answer held may still be one the module added to its own Proxy's target since
+	// the state was made: the state answers what the stand-in asked, and the module writes its target with none
+	// of those asks (#1523). A reader the rules deny the member's read is refused here all the same, with none
+	// of the Proxy's traps run to learn whether the member is there — refused is the only answer that hands
+	// them nothing, held or not. `then` is not held here: an await of the node settles with it when the Proxy
+	// holds no `then` of its own (DECISION 2), and the then branch answers it from the settled state.
+	if (prop !== "then") {
+		const decision = readGateDecision(wrapper, memberPath, undefined, kept, null, null, "read", true, "none");
+		if (!decision.allowed)
+			throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: decision.caller, target: segmentsOf(memberPath) });
 	}
 	// A module's own Proxy over a function is the node's callable itself (#632): the conversion reads the
 	// language makes of it — `String`'s `Symbol.toPrimitive` and `toString`, `valueOf`, `JSON.stringify`'s

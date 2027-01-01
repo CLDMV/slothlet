@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-30T17:17:09-08:00 (1798679829)
+ *	@Last modified time: 2026-12-31T18:24:30-08:00 (1798770270)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -68,18 +68,21 @@ const trap = {
 		return Reflect.setPrototypeOf(t, p);
 	}
 };
-/** The module's own Proxy: a forwarding handler over a target with data, toJSON and a getter. */
-export const p = new Proxy(
-	{
-		s: "v",
-		toJSON: () => "J",
-		get g() {
-			log.push("getter-g");
-			return "G";
-		}
-	},
-	trap
-);
+/** The module's own Proxy: a forwarding handler over a target with data and a getter. */
+const target = {
+	s: "v",
+	get g() {
+		log.push("getter-g");
+		return "G";
+	}
+};
+export const p = new Proxy(target, trap);
+/** The module adds members to its own Proxy's target itself, with none of the stand-in's asks in between. @returns {void} Nothing. */
+export const addLate = () => {
+	target.toJSON = () => "J2";
+	target.late = () => "L";
+	Object.setPrototypeOf(target, { then: "DATA" });
+};
 /** The traps that ran since the last clear. @returns {string[]} The trap log. */
 export const trapLog = () => [...log];
 /** Clears the trap log. @returns {void} Nothing. */

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-30T17:31:17-08:00 (1798680677)
+ *	@Last modified time: 2026-12-31T18:36:56-08:00 (1798771016)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -53,6 +53,13 @@ const CALL = [
 const CALLER = [
 	{ caller: "caller.**", target: "host.parent.fn:call", effect: "deny" },
 	{ caller: "caller.**", target: "host.parent.frozen:call", effect: "deny" }
+];
+
+/** The stale-state deny: the node's `toJSON` and `then` reads, and the member the module adds to its own target afterwards. */
+const LATE = [
+	{ caller: "reader.**", target: "owner.p.toJSON", effect: "deny" },
+	{ caller: "reader.**", target: "owner.p.then", effect: "deny" },
+	{ caller: "reader.**", target: "owner.p.late", effect: "deny" }
 ];
 
 /**
@@ -122,10 +129,21 @@ describe.each(CONFIGS)("a refused operation on a module's own Proxy runs none of
 		await api.reader.capture();
 		const rows = await api.reader.rows();
 		for (const name of ["nodeRead1", "nodeRead2"]) {
-			if (refusalOf(rows[name].answer) !== null) {
-				expect(rows[name].traps, `${name} runs no traps when it is refused`).toEqual([]);
-			}
+			expect(refusalOf(rows[name].answer), `${name} is refused`).toBe("PERMISSION_DENIED");
+			expect(rows[name].traps, `${name} runs no traps`).toEqual([]);
 		}
+	});
+
+	it("a member the module adds to its own Proxy's target after the state was made is refused with none of its traps", async () => {
+		await load(LATE);
+		await api.reader.capture();
+		const rows = await api.reader.rows();
+		expect(refusalOf(rows.lateJson.answer), "the stale toJSON read is refused").toBe("PERMISSION_DENIED");
+		expect(rows.lateJson.traps, "the stale toJSON read runs no traps").toEqual([]);
+		expect(refusalOf(rows.readLate.answer), "the stale member read is refused").toBe("PERMISSION_DENIED");
+		expect(rows.readLate.traps, "the stale member read runs no traps").toEqual([]);
+		expect(rows.thenAwait.answer, "the awaited node settles, nothing of the module's asked").toBe("object");
+		expect(rows.thenAwait.traps, "the await asks no trap of the Proxy").toEqual([]);
 	});
 
 	it("a refused Object.freeze under a :call deny runs no traps and leaves the target unfrozen", async () => {

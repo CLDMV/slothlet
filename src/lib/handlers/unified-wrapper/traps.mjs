@@ -389,6 +389,7 @@ let reservedKeysOwn,
 	SEALED_SHELL_READER,
 	standInAnswer,
 	settledProxyMember,
+	memberPathOf,
 	callingModule,
 	isSlothletValue,
 	ownOrigin,
@@ -2158,6 +2159,7 @@ export function TrapsLayer(Base) {
 					SEALED_SHELL_READER = methods.membrane.SEALED_SHELL_READER;
 					standInAnswer = methods.membrane.standInAnswer;
 					settledProxyMember = methods.membrane.settledProxyMember;
+					memberPathOf = methods.membrane.memberPathOf;
 					callingModule = methods.views.callingModule;
 					isSlothletValue = methods.is.slothletValue;
 					ownOrigin = methods.is.ownOrigin;
@@ -2662,6 +2664,23 @@ export function TrapsLayer(Base) {
 											.allowed === false
 									)
 										return undefined;
+									// A reader the rules deny the member's `then` read is answered without the ask of the
+									// Proxy the consult below makes — its traps are the module's code (#1523). The state
+									// says the Proxy holds no `then` of its own, so the await settles with the node, as
+									// the node-denied readers above do (DECISION 2): nothing of the module's runs to
+									// learn whether one was added since, and nothing the rules deny is handed out.
+									const thenGate = readGateDecision(
+										wrapper,
+										memberPathOf(wrapper, "then"),
+										undefined,
+										kept,
+										null,
+										null,
+										"read",
+										true,
+										"none"
+									);
+									if (!thenGate.allowed) return undefined;
 								}
 								// One the impl inherits (a prototype's data `then`) is read off the impl, as native.
 								const inherited = findThen(thenImpl);
@@ -3251,6 +3270,13 @@ export function TrapsLayer(Base) {
 							// A walk taking the node's data looks into no module's own Proxy: its traps are the module's code,
 							// which the walk leaves to the gated read it makes as its module, and the view decides each key by path.
 							if (extract) return WALK_CODE;
+							// The read below asks the Proxy for the member, and its get trap is the module's code (#1523):
+							// when the state does not answer the member held, it may be one the module added to its own
+							// target since the state was made, so a reader the rules refuse for the member is held before
+							// the ask, and the refusal runs none of them (see refuseClosedProxyMember). A member the state
+							// answers held reads through the membrane's settled copy, with none of the Proxy's traps run,
+							// and is gated after as it was.
+							if (settledProxyMember(wrapperInternal.impl, prop) !== true) refuseClosedProxyMember(wrapper, prop, kept);
 							// A module's own Proxy answers as that module, whoever reads it (#597). What it hands out is not a node of its
 							// own, so the module's code among it — a method of a class instance behind a composition layer — is checked
 							// as a call of the node before it is handed out (#632).
