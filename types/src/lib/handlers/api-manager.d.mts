@@ -1,4 +1,25 @@
 /**
+ * Whether a scan level can hold a name its scan does not list (#2379): a level whose members are unknown, one a
+ * file's exports join (`joined`, or `self` on a raw entry record — the same question before the fold), or one whose
+ * only file composes the folder (`sole` — the file's other exports are the folder's members, and the scan lists no
+ * such name until the load). The write gate's entry walk and the permission manager's reach walk ask it of the same
+ * levels, so one place answers.
+ * @param {object|null} level - The scan level, or a raw entry record.
+ * @returns {boolean} Whether it can.
+ * @package
+ */
+export function scanLevelHoldsUnlisted(level: object | null): boolean;
+/**
+ * The form two names are compared in when one may stand for the other (#2379): lower-case, with a `-` and a `_`
+ * left out — the ways a file's name and the member it brings can differ (API-RULES Rule 9), `auto-ip.mjs` bringing
+ * `autoIP` while the scan lists `autoIp`. A member's own name is exact; this comparison is for a name the scan only
+ * lists, whose member may carry another spelling of it, and it only ever answers in doubt.
+ * @param {string} text - The name to fold.
+ * @returns {string} The folded name.
+ * @package
+ */
+export function foldNameText(text: string): string;
+/**
  * Manages runtime API component lifecycle (add/remove/reload).
  * @class ApiManager
  * @extends ComponentBase
@@ -238,7 +259,15 @@ export class ApiManager extends ComponentBase {
      * @param {object|null} callerWrapper - The executing module's wrapper, or null for host code.
      * @param {{moduleID: string, prior: Map<string, *>}|null} [inFlight=null] - An add in flight whose content is
      *   being checked (see {@link ApiManager#ownsPath}).
-     * @returns {void}
+     * @param {object|null} [on=null] - The node the write is made on, when it answers for the paths around it: an object a run
+     *   stored holds members the instance's api holds no node for (see `dataReadOptions`).
+     * @param {boolean} [takesOverNode=true] - Whether the write takes the node at the path itself over (a delete or a
+     *   replace does, a member set through one does, and a freeze through a stand-in does not on its own ask: it lands
+     *   on the view, #625 — the node's own traps answer the freeze's takeover when it reaches them, #2379), which
+     *   decides whether an unloaded target waits for the load on the private member the file may hold beneath it (#2379).
+     * @returns {boolean} Whether the write was admitted but held to the load (`"deferred"`, #2379): the rules answered
+     *   for it, and what the file holds beneath is still the load's to answer — the caller makes it as a queued change,
+     *   whose replay runs the loaded node's own check, instead of landing on the node before it has loaded.
      * @throws {SlothletError} `PERMISSION_DENIED` when a write rule denies the write or the module would be refused a read
      *   of the member it changes, and `LOOSE_SET_NOT_OWNED` when the path is outside the caller's mount point.
      * @public
@@ -246,11 +275,14 @@ export class ApiManager extends ComponentBase {
     public assertOwnedWrite(parts: string[], callerWrapper: object | null, inFlight?: {
         moduleID: string;
         prior: Map<string, any>;
-    } | null): void;
+    } | null, on?: object | null, takesOverNode?: boolean): boolean;
     /**
      * Who owns what a module's write at `parts` stores: the module that owns the member already there, or, for a member
-     * that does not exist yet where the module writes by its own mount, the writing module, which creates it. Replacing
-     * another module's member transfers nothing, and neither does creating one through a write grant.
+     * that does not exist yet, the writing module, which creates it, wherever the write lands: on a node of its own, or
+     * on another module's node through a write rule granting it or with permissions off. Replacing another module's
+     * member transfers nothing, and neither does adding a key inside a value another module holds (an element of its
+     * array, a key of its data object): that key is part of the value. Modules mounted at the same point share what is
+     * under it, the creator's member included.
      * A node built for an object or function the write stores is attributed to that owner, and a member it creates is
      * recorded for it once written ({@link ApiManager#recordCreated}).
      *
@@ -300,12 +332,35 @@ export class ApiManager extends ComponentBase {
      * @example
      * apiManager.recordCreated(["p", "counter"], "B", 1);
      */
-    public recordCreated(parts: string[], moduleID: string, value: any): void;
+    public recordCreated(parts: string[], moduleID: string, value: any, beneath?: boolean): void;
+    /**
+     * Make one write to a node as the module that owns what it places: the nodes built for the value are registered to
+     * that module, not to the node's own. A write a module makes ({@link unified-wrapper/rules}` placingTrap`) and a
+     * write that carries a member into a tree at runtime ({@link ApiManager#carryRuntimeMembers},
+     * {@link ApiManager#carryRunWrites}) all place through here, so a member another module owns stands as its owner's
+     * in the tree too (#1736).
+     *
+     * @param {object} node - The node written: a wrapper or its proxy, or an api root, which has none.
+     * @param {string|null} owner - The owner of what is placed; null leaves it to the node.
+     * @param {function(): *} write - The write; synchronous.
+     * @param {boolean} [createsMember=false] - Whether the write creates the member it places: a wrap-on-set inside
+     *   the write carries it on the construction event, so the ownership subscriber registers nothing beside the
+     *   created record the caller makes for the write (#1736).
+     * @returns {*} What `write` returns.
+     * @internal
+     *
+     * @example
+     * apiManager.placeAs(parent, "C", () => (parent[key] = value));
+     */
+    placeAs(node: object, owner: string | null, write: () => any, createsMember?: boolean): any;
     /**
      * Keep, after a full reload, the owner a module had for the members it created at runtime that the reload keeps
      * (#707): each `created` ownership entry the replaced tree's ownership held at one of `paths`, or below one, is
      * registered again, so the member stays its creator's as it was before the reload. A lazy node that has not loaded
-     * yet holds its kept members until it does, and their owner is recorded now.
+     * yet holds its kept members until it does, and their owner is recorded now. A member the tree does not hold,
+     * whose parent it does not hold either, is not recorded: the write that kept it had nothing to land on (see
+     * {@link ApiManager#buildCreatedParents}), and an owner for a path nothing stands at would take the name from
+     * whoever creates it there next (#1736).
      *
      * @param {object|null} fromOwnership - The replaced tree's ownership records.
      * @param {string[]} paths - The api paths of the members the reload kept.
@@ -314,18 +369,63 @@ export class ApiManager extends ComponentBase {
      */
     keepCreatedOwners(fromOwnership: object | null, paths: string[]): void;
     /**
+     * Put back the members the record says were created at runtime and the kept writes no longer carry (the reload
+     * after the one that replayed them): the member is read off the old tree at its path, the parents are built for no
+     * module (see {@link ApiManager#buildCreatedParents}), and the member is placed with its creator as the owner, as
+     * the write that made it was (#1736).
+     * @param {object} fromOwnership - The old registry.
+     * @param {object} fromRoot - The old tree.
+     * @param {object} toRoot - The reloaded tree.
+     * @param {string[]} paths - The record's paths and the kept writes' paths.
+     * @param {string[]} carried - The paths the kept writes carry; those are left to the replay.
+     * @returns {void}
+     * @public
+     */
+    public putCreatedBack(fromOwnership: object, fromRoot: object, toRoot: object, paths: string[], carried?: string[]): void;
+    /**
+     * Build, on a reloaded tree, the parent a member's write needs to land on when the module that held the parent is
+     * gone (#1736): the write that keeps a member a module created at runtime writes it back at its path, and where
+     * the reloaded tree holds no parent for it, the write has nothing to land on, so the member is lost. The parent is
+     * built as an add builds one (see {@link ApiManager#ensureParentPath}), for the member's creator, so the member
+     * stands and its owner is recorded for one that stands (see {@link ApiManager#keepCreatedOwners}).
+     *
+     * @param {object|null} fromOwnership - The replaced tree's ownership records.
+     * @param {object} root - The reloaded tree's root.
+     * @param {string[]} paths - The api paths of the members the reload keeps (see {@link ApiManager#keepCreatedOwners}).
+     * @param {string[]} [carried=[]] - The paths the kept writes carry, which are replayed before anything is put back.
+     * @returns {void}
+     * @internal
+     *
+     * @example
+     * apiManager.buildCreatedParents(oldOwnership, api, keptPaths);
+     */
+    buildCreatedParents(fromOwnership: object | null, root: object, paths: string[], carried?: string[]): void;
+    /**
+     * Whether what module code created is all the registry records at `parts`.
+     * @param {string[]} parts - Segments of the api path.
+     * @param {boolean} [stored=false] - Read the registry's own records, not what a run keeps for the path: a delete a
+     *   full-isolation run made is replayed into the tree it gets while the run still holds its record, which answers
+     *   the member deleted — the replay asks what the tree records, as a delete outside a run does (#1736).
+     * @returns {boolean} True when it is.
+     * @public
+     * @example
+     * apiManager.createdOnly(["p", "counter"]); // true
+     */
+    public createdOnly(parts: string[], stored?: boolean): boolean;
+    /**
      * Drop the record of a member module code created at runtime once it is deleted: nothing is left to own, and a module
      * that creates the member anew creates it as its own. A member anything else contributed to keeps its record, as a
      * loaded member deleted at runtime does.
      *
      * @param {string[]} parts - Segments of the api path deleted.
+     * @param {boolean} [stored=false] - Ask the registry's own records, as {@link ApiManager#createdOnly} does.
      * @returns {void}
      * @public
      *
      * @example
      * apiManager.forgetCreated(["p", "counter"]);
      */
-    public forgetCreated(parts: string[]): void;
+    public forgetCreated(parts: string[], stored?: boolean): void;
     /**
      * Whether module writes are held to the ownership rule at all: only while the permission system is on. With no
      * permissions, nothing restricts where a module writes.
@@ -421,16 +521,41 @@ export class ApiManager extends ComponentBase {
      */
     private takeOffForReplay;
     /**
-     * Retire the node a delete by code took off the tree, as `remove()` retires the node it takes off: its records are
-     * released, it is marked removed with the nodes under it and then invalidated, so a reference held to it reads as
-     * after a removal and storing it back is refused. Called once the delete has succeeded, for a delete that is neither
+     * Whether taking a member off takes what the module put at its path, the one answer a removal, a delete and a delete
+     * queued for a node's load give. It does not where a value written over the module's member stands there, or where
+     * a queued change made before this one, or one a reload kept for a node that has not loaded again, has written or
+     * deleted the member or one above it: what a written value takes off with it is only itself.
+     * @param {object|null} holder - The wrapper the path is read below; not asked when the member's node is given.
+     * @param {Array<string|symbol>} path - The member, as the members leading to it below the holder.
+     * @param {object|null} node - The member's node, or null when it has none or is not loaded.
+     * @param {Array<object>} [earlier] - The changes queued on the holder before this one.
+     * @returns {boolean} Whether it does.
+     * @public
+     *
+     * @example
+     * apiManager.takesModulesMember(holder, ["d2", "a"], null, pending);
+     */
+    public takesModulesMember(holder: object | null, path: Array<string | symbol>, node: object | null, earlier?: Array<object>): boolean;
+    /**
+     * Retire the node a delete by code took off the tree, as `remove()` retires the node it takes off: its path is
+     * recorded and its records are released, it is marked removed with the nodes under it and then invalidated — with
+     * its content kept, so a reference held to it answers through the wrapper under the read gate (the user ruling of
+     * 2026-12-28) while storing it back is refused. Called once the delete has succeeded, for a delete that is neither
      * the framework's nor a build's nor a run's own. A node stored at the path from another one (an alias, whose own api
      * path is another) is left whole: the delete took only the member that held it.
      * Does not emit `impl:removed`, clear user metadata or prune parents: those are the removal's own.
+     * A delete that takes a module's own member off records one operation at its place in the order (#1711): a reload
+     * replays it the way it replays a remove, so the member stays off across one — a full reload replays the delete
+     * before anything that mounted where the delete left empty, and a reload by path rebuilds the module that still
+     * provides the member, which the replay does not stand against (#1851). The record stands only where the api
+     * path names the deleted member and nothing else: a member whose key holds a dot — or that sits under one —
+     * shares its api path's spelling with the nested member that spelling also names, so such a delete records
+     * nothing and keeps the base behavior (see the guard at the record below).
      *
      * @param {object} wrapper - The deleted node's wrapper.
      * @param {string} atPath - The api path the member was deleted from.
-     * @returns {boolean} Whether the node was retired (false for an alias).
+     * @returns {boolean} Whether the node was retired (false for an alias). A value written by code is retired with no
+     *   record: taking it off takes nothing of what the module put at the path.
      * @internal
      *
      * @example
@@ -469,6 +594,99 @@ export class ApiManager extends ComponentBase {
      * apiManager.noteOverwritten(wrapper, prop);
      */
     noteOverwritten(holder: object, prop: string | symbol): void;
+    /**
+     * Record what the deletes among changes leaving a node's queue take, where their delete is carried out: by its replay
+     * at the node's load, or by a write of the member landing over it.
+     * @param {Array<object>} changes - The changes leaving the queue.
+     * @returns {void}
+     * @internal
+     *
+     * @example
+     * apiManager.recordQueuedTakes(dropped);
+     */
+    recordQueuedTakes(changes: Array<object>): void;
+    /**
+     * What a delete by code takes while it waits for its node to load: the path, numbered in the order of the removals.
+     * It stays with the queued change, and counts for as long as that is queued (see {@link ApiManager#removedSince}). A
+     * change dropped with a failed load or refused by its member leaves nothing behind; one carried out by a write over it
+     * or by a reload is recorded (see {@link ApiManager#recordQueuedTakes}).
+     * @param {string} apiPath - The path the delete names.
+     * @returns {{path: string, seq: number, stayed: Array<object>}} What it takes.
+     * @public
+     *
+     * @example
+     * const taken = apiManager.queuedTaking("plugins.tools");
+     */
+    public queuedTaking(apiPath: string): {
+        path: string;
+        seq: number;
+        stayed: Array<object>;
+    };
+    /**
+     * Whether a removal took the path of a node a reload re-pointed: its own path, or one above it, removed since the node
+     * was re-pointed, in what the calling code reads. A run reads the instance's removals made before it started, and those
+     * made on its own tree. Such a node stays removed whatever is added at the path later (#625). A node still on a tree is
+     * retired by the removal itself, and is never asked about here.
+     * @param {object} wrapper - The node's wrapper.
+     * @returns {boolean} Whether a removal took it.
+     * @public
+     *
+     * @example
+     * if (apiManager.tookPath(wrapper)) refuse();
+     */
+    public tookPath(wrapper: object): boolean;
+    /**
+     * Retire a node whose re-point waited for its load (see `repointWhenLoaded`) when a removal took its path while the
+     * load ran: the removal could neither retire the node on the tree (it was already off it, deferred by the reload's
+     * walk) nor answer a held reference through the re-point record (`tookPath` asks a re-pointed node), so the
+     * retirement a tree node gets happens now, at the load end. True when the path was taken and the node and everything
+     * under it are retired; false leaves the re-point to run.
+     * @param {object} wrapper - The deferred node's raw wrapper.
+     * @returns {boolean} Whether a removal took it.
+     * @public
+     *
+     * @example
+     * if (apiManager.retireDeferredTakenNode(wrapper)) return false;
+     */
+    public retireDeferredTakenNode(wrapper: object): boolean;
+    /**
+     * Whether one of `candidates` stands in for `taken` (see {@link ApiManager#standsInFor}). The one found is kept on the
+     * taken node, and answers again while it is still on the tree and no removal has been made or queued since.
+     * @param {object} taken - The wrapper of the node a removal took.
+     * @param {Array<object>} candidates - Wrappers of nodes at the same path that no removal took.
+     * @returns {boolean} Whether one does.
+     * @public
+     *
+     * @example
+     * apiManager.stoodFor(removed, others);
+     */
+    public stoodFor(taken: object, candidates: Array<object>): boolean;
+    /**
+     * Whether `node` stands in for `taken`, a node a removal took: it is the node on the tree at the same path, of the
+     * same mount of the same module, and no delete waits to take it. Code of their file is then that node's (see
+     * `runtime_withoutSupplanted` in frame-placement). A node built in a taken one's place and left off the tree stands
+     * in for nothing, and neither does one of the module mounted again under its id (see
+     * {@link ApiManager#incarnationOf}).
+     * @param {object} node - A node's wrapper.
+     * @param {object} taken - The wrapper of the node a removal took.
+     * @returns {boolean} Whether it does.
+     * @public
+     *
+     * @example
+     * apiManager.standsInFor(current, removed);
+     */
+    public standsInFor(node: object, taken: object): boolean;
+    /**
+     * Whether a path, or one above it, was removed after the removal numbered `since`, in what the calling code reads.
+     * @param {string} apiPath - The path.
+     * @param {number} since - The last removal not asked about; 0 asks about every one.
+     * @returns {boolean} Whether it was.
+     * @public
+     *
+     * @example
+     * apiManager.removedSince("plugins.tools", 0);
+     */
+    public removedSince(apiPath: string, since: number): boolean;
     /**
      * Record that a module has been removed from the instance: from now on code of a module that is gone may be calling, and
      * is refused whatever the rules say (see {@link ApiManager#isRemovedCaller}). Never lowered.
@@ -673,6 +891,15 @@ export class ApiManager extends ComponentBase {
      * Delete a value at a path and prune empty parents.
      * @param {function|object} root - API root object.
      * @param {string[]} parts - Path segments.
+     * @param {object} [options] - Options.
+     * @param {boolean} [options.prune=true] - Whether emptied parents are pruned off the api, each forgetting its
+     *   ownership. A caller that must leave the tree and the ownership records as a runtime delete leaves them
+     *   passes `false` (#1711): a runtime delete takes a member off its node without pruning the namespace above
+     *   it or forgetting anyone's records there, and a take-off made for a reload's replay stands for one.
+     * @param {boolean} [options.emitRemoved=true] - Whether the delete announces `impl:removed` for the member it
+     *   takes off. A take-off made for a reload's replay stands for the runtime delete the host made, which announced
+     *   nothing, so it passes `false` — announcing the rebuilt member's removal would read as a removal the reload
+     *   made of a member the host had already taken off.
      * @returns {Promise<boolean>} True when a value was deleted.
      * @private
      *
@@ -683,6 +910,37 @@ export class ApiManager extends ComponentBase {
      * const deleted = await await this.deletePath(api, ["plugins", "tools"]);
      */
     private deletePath;
+    /**
+     * Take a member off the api the way the runtime change an add mounted over left it, for a reload to replay
+     * the add against what it originally found (#1711, #1733): the member's node is invalidated and its path's
+     * ownership entries stay, as a delete leaves them, and every lazy, not yet loaded namespace above it is
+     * loaded first, so the take-off reaches the member a lazy tree holds behind its stand-ins. The emptied
+     * namespaces above the member are not pruned, and their ownership is not forgotten (see `deletePath`'s
+     * `prune` option). The member's own delete is then noted on the node the way code's own delete is (see
+     * `noteRuntimeChange` and `noteRootRuntimeDelete`), so the state reads as the delete it stands for: the
+     * rebuilt member's own registration reads it, and the next reload's replay finds the take-off again.
+     * @param {string} apiPath - The api path of the member.
+     * @returns {Promise<boolean>} True when a member was taken off.
+     * @public
+     *
+     * @example
+     * await this.deletePathForReplay("pair.second");
+     */
+    public deletePathForReplay(apiPath: string): Promise<boolean>;
+    /**
+     * Whether a recorded delete of the member at `apiPath` is spent on the tree the reload built (#1711): the
+     * rebuild did not place the member — the file dropped it — so nothing keeps the deletion holding any more, and
+     * a later version of the file that has the member again brings it back, as the file's own member. The rebuild
+     * placed it (the file still holds it), the delete still holds and replays, so the member stays gone while the
+     * file holds it.
+     * @param {string} apiPath - The api path the recorded delete took the member from.
+     * @returns {Promise<boolean>} True when the delete is spent.
+     * @public
+     *
+     * @example
+     * await apiManager.spentDeleteReplay("b"); // true when the rebuilt tree holds no member there
+     */
+    public spentDeleteReplay(apiPath: string): Promise<boolean>;
     /**
      * Restore a path from api.slothlet.api.add history or core load.
      * @param {string} apiPath - API path to restore.

@@ -21,6 +21,45 @@
  */
 export function settleThenable(thenable: object, onFulfilled: (arg0: any) => any, onRejected: (arg0: any) => any, then?: (arg0: any) => any): object;
 /**
+ * Whether an object is shaped like a thenable, without reading its `then`: a `then` that is a getter runs
+ * when it is read, and plain JS reads it at the `await`, so a leaf's result is classified without running
+ * it (#1369). An own or inherited data `then` decides exactly; an accessor `then` might be one — the
+ * deferred hand-out settles with the object itself when its `then` turns out not to be callable. A Proxy
+ * is classified by what its descriptors answer, so one whose `get` alone makes a `then` appear is handed
+ * back as it is, and the caller's `await` reads it there, as plain JS does.
+ * @param {*} value - Any value.
+ * @returns {boolean} True when the value may be a thenable.
+ * @public
+ */
+export function isThenableShape(value: any): boolean;
+/**
+ * What a synchronous call hands back for a hand-written thenable its target returned (#1369): a view of the
+ * thenable whose members are the thenable's own — its methods run on it, so private fields still resolve and
+ * a method that returns it chains on the view — and whose `then` is the thenable's own, called on it with the
+ * call's reactions put in front of the caller's callbacks. The view's `then` is built from the `then` each
+ * read answers with, so a member the object changes after the hand-out is read live, and the reactions fire
+ * once per hand-out: the first settlement runs them, and every later one settles with what the thenable's
+ * own `then` gives, as plain JS's second `await` does.
+ *
+ * The view is a Proxy, so a `then` that is a getter is read when it is asked for — as plain JS reads `then`
+ * at the `await`, and one job before it calls it. The view's `then` returns what the object's `then` returns,
+ * as plain JS's `obj.then(cb)` does — a reaction's throw goes to the caller's rejection callback, and a `then`
+ * that throws before it settles rejects the await, once. A `then` the object fixes after the hand-out (a
+ * freeze, a read-only member) is answered by the one function the view built from it; one that is fixed
+ * already cannot be deferred: `onUnviewable` is called and undefined returned, and the caller reacts to the
+ * thenable as it is.
+ *
+ * @param {object} thenable - A thenable that is not a Promise of any kind.
+ * @param {function(*): *} onFulfilled - The call's fulfilled reaction; its return settles the await, a throw
+ *   rejects it. Runs once, at the first settlement.
+ * @param {function(*): *} onRejected - The call's rejected reaction; its return recovers, a throw rejects.
+ *   Runs once, at the first settlement.
+ * @param {function(): void} onUnviewable - Called when the `then` is fixed already and no view is made.
+ * @returns {object|undefined} The view, or undefined when `onUnviewable` was called.
+ * @public
+ */
+export function deferThenableHandout(thenable: object, onFulfilled: (arg0: any) => any, onRejected: (arg0: any) => any, onUnviewable: () => void): object | undefined;
+/**
  * Extract the original error from a SlothletError wrapper if present.
  * @param {*} error - What was thrown.
  * @returns {*} The SlothletError's cause, otherwise the value itself.
@@ -399,7 +438,8 @@ export class HookManager extends ComponentBase {
      * given, so the stage that called it cannot see that rejection. Whoever later settles on the thenable — an
      * outer hook, the wrapper, the caller's `await` — calls its `then` once, as it would without slothlet; the
      * view adds the record to that call. Its other members are the thenable's own, methods bound to it (once
-     * each, so a method read twice is the same function) so private fields still resolve.
+     * each, so a method read twice is the same function) so private fields still resolve. Built on
+     * {@link thenableView}, the view maker {@link deferThenableHandout} shares.
      *
      * A Proxy must answer a read of a non-writable, non-configurable own property (a frozen object's) with its
      * own value. Such a member is handed out as it is; when it is `then`, no view is made at all, the thenable is

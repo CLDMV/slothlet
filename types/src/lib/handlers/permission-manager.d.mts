@@ -289,6 +289,23 @@ export class PermissionManager extends ComponentBase {
         operation?: "call" | "read" | "access";
     } | null): boolean;
     /**
+     * Silent query: whether a rule — not the default policy alone — refuses a caller the read of a path. The self
+     * form's listing holds a node member the bare default policy refuses (it is traversal, listed with nothing of it
+     * readable) and drops one a rule names: the decision's own event tells the two apart ("permission:default" is the
+     * policy's, any other refusal a rule's or module privacy's). Read with the same resolved-decision cache
+     * enforcement uses, so the two answers agree.
+     *
+     * @param {string|null} callerPath - The reading module's API path.
+     * @param {string} targetPath - The target API path the read is decided at.
+     * @param {object|null} [runtimeContext=null] - Per-request ALS context for condition evaluation.
+     * @param {"read"|"call"} [operation="read"] - The operation asked about.
+     * @returns {boolean} True when a rule, or module privacy, refuses it.
+     * @example
+     * pm.ruleRefusesRead("probe", "config"); // false under { policy: "deny" } with no rule
+     * pm.ruleRefusesRead("probe", "slothlet"); // true under a deny rule on slothlet.**
+     */
+    ruleRefusesRead(callerPath: string | null, targetPath: string, runtimeContext?: object | null, operation?: "read" | "call"): boolean;
+    /**
      * Check whether a condition payload matches the provided runtime context.
      * Mirrors permission rule condition semantics used during enforcement.
      *
@@ -325,9 +342,12 @@ export class PermissionManager extends ComponentBase {
      * @param {PermissionCallMeta|null} [callMeta=null] - Call/construct metadata (#455): `{ args, target }`
      *   from the invocation, forwarded to function conditions as their second argument. Null for reads,
      *   hooks, the internal control surface, and silent queries.
-     * @param {{ principalGrace?: boolean, moduleCaller?: boolean, newMember?: boolean, heldMember?: boolean, operation?: "call"|"read", via?: ReadonlyArray<string> }|null} [options=null] - Enforcement options.
+     * @param {{ principalGrace?: boolean, moduleCaller?: boolean, newMember?: boolean, heldMember?: boolean, operation?: "call"|"read", via?: ReadonlyArray<string>, noSelfBypass?: boolean }|null} [options=null] - Enforcement options.
      * @param {boolean} [options.principalGrace=false] - Accept a principal whose epoch is current even if its
      *   `ttl` has elapsed (#459). Set only by a promoted call re-enforcing right after its resolve.
+     * @param {boolean} [options.noSelfBypass=false] - The self-call bypass is not taken: the check asks the
+     *   rules whatever the caller's file is. Set for the every-module hold's modules (#1726), whose co-sign is
+     *   asked by their rules where the bypass answers for code of a file calling its own.
      * @param {boolean} [options.moduleCaller=false] - The caller is a module even though no source file is
      *   known for it (#508). A module-private target is then denied outright instead of being judged by
      *   the `permissions.private.host` policy, which is what a null `callerFilePath` otherwise means.
@@ -361,6 +381,7 @@ export class PermissionManager extends ComponentBase {
         heldMember?: boolean;
         operation?: "call" | "read";
         via?: ReadonlyArray<string>;
+        noSelfBypass?: boolean;
     } | null): boolean;
     /**
      * Refuse a rule module code writes — through `rules.add`, the `permissions` of an `api.add` it makes, or a module's
@@ -604,18 +625,78 @@ export class PermissionManager extends ComponentBase {
      */
     writeSubtree(callerPath: string, targetPath: string): "deny" | "grant" | null;
     /**
-     * Whether the call and read rules could refuse `callerPath` a call or read at `targetPath` or anywhere beneath it,
-     * read from the rule set alone: a deny `policy`, or a deny or conditional rule for the caller whose target
-     * pattern can reach the subtree. A value held as itself takes no check of its own, so a reader is handed one that
-     * reaches a node's own members only when no read of them could be refused. Hook-target rules decide no read.
+     * Whether the call and read rules could refuse `callerPath` a call or read at `targetPath`, on any ancestor of
+     * it, or anywhere beneath it, read from the rule set alone: a deny `policy`, or a deny or conditional rule for
+     * the caller whose target pattern can reach the subtree or one of its ancestors (a deny on the subtree's parent
+     * refuses every read beneath it). A value held as itself takes no check of its own, so a reader is handed one
+     * that reaches a node's own members only when no read of them could be refused. Hook-target rules decide no read.
      *
      * @param {string} callerPath - Api path of the module reading.
      * @param {string} targetPath - Api path of the subtree's root (`""` for the api root).
+     * @param {Set<string>|null} [names=null] - The names of every key beneath the path, when they are known: a rule ending in
+     *   another plain name can't match there.
      * @returns {boolean} True when some read could be refused; false while the system is off.
      * @example
      * pm.readMayRefuseBeneath("reader.at", "zz"); // true under { caller: "reader.**", target: "zz.tag", effect: "deny" }
+     * pm.readMayRefuseBeneath("reader.at", "zz.deep"); // also true under { target: "zz", effect: "deny" }
      */
-    readMayRefuseBeneath(callerPath: string, targetPath: string): boolean;
+    readMayRefuseBeneath(callerPath: string, targetPath: string, names?: Set<string> | null): boolean;
+    /**
+     * Whether a write taking over the node at `targetPath` before it has loaded has to wait for the load (#2379), and
+     * which refusal answers it: the write is held to the reads it takes over, and what the node will hold is unknown
+     * until its module loads, so the question is decided from the rule set with the scan the api manager passes (the
+     * folder entries the start-up scan listed for the node, `null` when even those are unknown — a file's exports are
+     * its module's, a file whose exports join a folder makes the folder's own members unknown, and the members code
+     * wrote onto the node while it waited are known — the waiting changes' own record answers for them). A deny that
+     * covers reads, whose condition holds now and whose pattern reaches beneath the target through that scan, refuses
+     * — an allow that holds now and outranks it answers for it instead, the order the read gate decides one path with.
+     * A deny whose reach the scan cannot settle (a file's exports, a folder a file's exports join) is in doubt, and so
+     * is the policy: under a `deny` policy what no allow covers is refused, and whether the file holds a member no
+     * allow covers is the file's to answer. Both refuse only until the node has loaded, then eager's answer stands —
+     * the load answers them as `"await"`, and a refusal that is certain now (`"rules"`, the target's own read under a
+     * deny policy among them) is one eager refuses at the write as well. What no rule refuses and the policy leaves
+     * open, a takeover of ANOTHER module's node still waits for: whether a private member of that module sits beneath
+     * depends on the file (`mayReachPrivate` answers whether privacy would refuse one), and that is asked for a delete
+     * or replace, not for the stand-in freeze's own ask — a freeze through a stand-in lands on the view (#625, #672),
+     * and the node's own traps hold the takeover when the freeze reaches them. So a write answers as eager does
+     * whenever nothing of that can refuse — the owner's own folder, allows that cover the whole folder, no rule that
+     * could apply beneath, the permission system off — and is refused where eager refuses it. The answer is `null`
+     * when nothing refuses, `"rules"` when a rule refuses it now (its answer does not depend on the file, and the
+     * caller reports its normal denial), and `"await"` when the answer depends on the node's content — the caller
+     * names the paths to await ({@link unloadedWriteAwaitPaths} collects them from the same scan), and after those
+     * have loaded the same write answers as eager does. Silent: a query, not an enforcement, so no audit event is
+     * emitted for one.
+     *
+     * @param {string} callerPath - Api path of the module writing.
+     * @param {string} targetPath - Api path of the node the write takes over.
+     * @param {string|null} [callerFilePath=null] - The caller's source file.
+     * @param {object|null} [runtimeContext=null] - Per-request context for condition evaluation.
+     * @param {object|null} [options=null] - The write's own shape: `scan`, the target's scan level (see
+     *   {@link ApiManager#unloadedScanLevel}); `takesOverNode`, whether the write takes the node itself over (a delete
+     *   or a replace — false for the stand-in freeze's own ask, which takes no node over); `holderFilePath`, the
+     *   node's own source file, for the privacy question; and `holderFolder`, what the node's own scan says about the
+     *   files of a folder the write takes over (whether the folder's tree lists any file, and whether every file it
+     *   lists sits in the caller's own folder), for the folder privacy scope.
+     * @returns {string|null} `"rules"` or `"await"`, or null when nothing refuses; null while the system is off.
+     * @example
+     * pm.unloadedWriteRefuses("mod.mod", "ns.deep"); // "await" under a deny on ns.deep.inner.label, nothing loaded yet
+     */
+    unloadedWriteRefuses(callerPath: string, targetPath: string, callerFilePath?: string | null, runtimeContext?: object | null, options?: object | null): string | null;
+    /**
+     * The unloaded paths a refused write names, the ones its answer waits for ({@link unloadedWriteRefuses}): read
+     * off the same scan the refusal was decided from, so the message lists what to await in one go and following it
+     * literally is enough. A level whose members are unknown names the node it belongs to; a known folder's file
+     * entries are named, and its subfolders are walked into — a deep path loads the folders above it on the way, so
+     * only the leaves are listed, and a folder whose tree lists no file anywhere is named by none (nothing beneath it
+     * is unknown). A loaded path is never listed.
+     *
+     * @param {string} targetPath - Api path of the node the write takes over.
+     * @param {object|null} scan - The target's scan level, as {@link unloadedWriteRefuses} was handed it.
+     * @returns {string[]} The dotted paths to await, empty when the answer waits for none.
+     * @example
+     * pm.unloadedWriteAwaitPaths("ext.nest", scan); // ["ext.nest.s1.t", "ext.nest.s2"]
+     */
+    unloadedWriteAwaitPaths(targetPath: string, scan: object | null): string[];
     /**
      * Whether any rule, for any caller, could refuse an unread getter's answer (#1606), read from the rule set alone:
      * a deny `policy`, or a deny or conditional rule whose target pattern reaches some path. The cheap first question
@@ -1048,12 +1129,18 @@ export class PermissionManager extends ComponentBase {
      * @param {string} holderPath - The api path of the value holding the members.
      * @param {string|null} callerFilePath - The module's source file.
      * @param {string|null} holderFilePath - The source file of the node the value is beneath.
+     * @param {object|null} [holderFolder=null] - What the node's own scan says about the files a FOLDER node holds:
+     *   whether its tree lists any file, and whether every file it lists sits in the caller's own folder. Under the
+     *   folder scope a folder node is judged by the folder itself, not its parent, so a takeover of it waits for the
+     *   load when a file of another folder sits beneath.
+     * @param {string|null} [callerOwner] - The caller's module, for a question asked before the caller's own leaf is
+     *   recorded; the leaf's recorded owner when left out.
      * @returns {boolean} True when privacy would refuse none of them.
      * @public
      * @example
      * pm.mayReachPrivate("creator.read", "owned.Box.prototype", "/m/creator.mjs", "/m/owned.mjs"); // false
      */
-    public mayReachPrivate(callerPath: string | null, holderPath: string, callerFilePath: string | null, holderFilePath: string | null): boolean;
+    public mayReachPrivate(callerPath: string | null, holderPath: string, callerFilePath: string | null, holderFilePath: string | null, holderFolder?: object | null, callerOwner?: string | null): boolean;
     /**
      * Enable or disable read-level permission gating at runtime.
      * Unlike {@link enable}/{@link disable}, this does not clear the resolved cache —
@@ -1109,7 +1196,7 @@ export class PermissionManager extends ComponentBase {
      * // rules: deny reader.** → owner.config.nested, allow reader.** → owner.config.nested.public
      * pm.allowsBeneath("reader", "owner.config.nested", probe); // true
      */
-    allowsBeneath(callerPath: string | null, path: string, probePath: string): boolean;
+    allowsBeneath(callerPath: string | null, path: string, probePath: string, operation?: null): boolean;
     /**
      * Whether who calls `targetPath` can matter to the rules: false when no module could be refused the call, so nothing is
      * lost by not asking who is calling. A call is open to every module when no deny rule, no conditional rule and no
@@ -1117,16 +1204,30 @@ export class PermissionManager extends ComponentBase {
      * allow for every module opens it under a deny policy). Not for a private or framework target, nor while the audit is
      * verbose (every decision is reported). Kept per path until the rules or the mode change.
      *
-     * @param {string} targetPath - The called path.
-     * @returns {boolean} True when a caller could be refused, or the answer is not known to be no.
+     * Asked of a read (`read` given), the question covers the path, its ancestors and everything beneath it: whether a
+     * deny `policy`, or a deny or conditional rule, could refuse a read there to `read.caller` (any caller when none
+     * is named). A decision that is reported must be made even where nothing refuses: every read under a verbose audit,
+     * and a module's read of its own file (`read.ownFile`), which is always reported. Module-private paths are always
+     * decided. While the system is off nothing is.
+     *
+     * @param {string} targetPath - The called path, or the path read (`""` for the api root).
+     * @param {{caller?: string|null, ownFile?: boolean}|null} [read=null] - Ask about a read rather than a call.
+     * @returns {boolean} True when a caller could be refused or the decision is reported, or the answer is not known
+     *   to be no.
      * @internal
      *
      * @example
      * // policy "allow", a deny for `guest.**` on `probe.vault`
      * pm.callerMatters("probe.vault"); // true
      * pm.callerMatters("probe.open"); // false
+     * // { caller: "other.**", target: "zz.tag", effect: "deny" }
+     * pm.callerMatters("zz", {}); // true
+     * pm.callerMatters("zz", { caller: "reader" }); // false
      */
-    callerMatters(targetPath: string): boolean;
+    callerMatters(targetPath: string, read?: {
+        caller?: string | null;
+        ownFile?: boolean;
+    } | null): boolean;
     /**
      * A number that changes whenever the outcome of a rule may have changed: a rule added or removed, the system
      * switched on or off, a module's rules dropped. What was decided from the rules and kept beside a value (whether

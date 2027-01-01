@@ -120,6 +120,19 @@ export function frameworkSourceTransformed(): boolean;
  */
 export function sealFrameworkSource(): void;
 /**
+ * Whether the runner's own compiles run the code (#714): vitest's worker is on the global and holds the modules it
+ * evaluated, so the files of slothlet's own run in the runner's compiles and no script hash answers for them. The
+ * load-time check stands down for this (see {@link checkFrameworkScript}), and so does every caller-script
+ * comparison (see `ownCallerScript` in `#helpers/instance-imports`): under the runner the frames of slothlet's own
+ * answer by their path, as they did before the pinned comparison.
+ * @returns {boolean} True when the runner's own compiles run the code.
+ * @internal
+ *
+ * @example
+ * frameworkRunnerCompiles(); // true under vitest's runner
+ */
+export function frameworkRunnerCompiles(): boolean;
+/**
  * The load-time check every file of slothlet's own runs when it loads (#1756): the script the file's own code runs in
  * is compared with the hashes the list holds for the file. While the decision is open — the files loading before the
  * first instance starts loading modules — one the list does not hold stands the comparison down for the whole run: a
