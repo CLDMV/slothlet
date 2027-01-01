@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T01:04:47-08:00 (1798794287)
+ *	@Last modified time: 2027-01-01T01:24:51-08:00 (1798795491)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -126,7 +126,8 @@ describe.each([
 		/**
 		 * The guest's answers for the Map's `_key` and the Date's `_stamp`, read and written inside the run given. The
 		 * write is held to one of two refusal codes, both of them a refusal: the ownership check answers
-		 * `LOOSE_SET_NOT_OWNED` where it fires first, the member's privacy `PERMISSION_DENIED` where it does.
+		 * `LOOSE_SET_NOT_OWNED` where it fires first, the member's privacy `PERMISSION_DENIED` where it does. The rows
+		 * whose rules grant the guest's write standing pin the privacy code alone, the one refusal left there.
 		 * @param {object} api - The api.
 		 * @param {Function} inRun - Runs a step inside the run under test.
 		 * @returns {Promise<object>} What the guest got.

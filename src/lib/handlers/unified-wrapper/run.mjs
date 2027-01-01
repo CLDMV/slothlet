@@ -6154,7 +6154,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// that module's to make as well, judged as the write is made.
 					// A copy holding a private member of its own is handed as the view, whose reads, listings and changes of
 					// the member are refused as the node's own are (#2585): the bare copy would answer and take them. The
-					// host, and a run with no module writing, read the copy as it is.
+					// host, and a read no module makes, take the copy as it is.
 					if (builtinHandoutRefused(slothlet, writer, copy, writeParts))
 						return selfDataView(copy, writer, slothlet, writeParts, undefined, true);
 					return copy;
