@@ -2795,7 +2795,15 @@ export function MaterializeLayer(Base) {
 			 * @returns {void}
 			 * @private
 			 */
-			___resetLazy(newMaterializeFunc, memberNames = null, entryFolders = null, soleEntry = null, selfFile = false, joinedFile = false, keepKeys = null) {
+			___resetLazy(
+				newMaterializeFunc,
+				memberNames = null,
+				entryFolders = null,
+				soleEntry = null,
+				selfFile = false,
+				joinedFile = false,
+				keepKeys = null
+			) {
 				// The node is about to be another; the refusals of changes made on the old one are not its own (#653).
 				this.____slothletInternal.changeGeneration++;
 				dropRefusedChanges(this);

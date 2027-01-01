@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:19-08:00 (1798825339)
+ *	@Last modified time: 2027-01-01T12:57:50-08:00 (1798837070)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -9871,6 +9871,7 @@ export class ApiManager extends ComponentBase {
 					freshWrapper.____slothletInternal.entryFolders,
 					freshWrapper.____slothletInternal.soleEntry,
 					freshWrapper.____slothletInternal.selfFile,
+					false,
 					plan.keep
 				);
 				freshWrapper.___invalidate();
