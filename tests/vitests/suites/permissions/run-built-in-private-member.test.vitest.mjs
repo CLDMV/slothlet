@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T00:06:26-08:00 (1798790786)
+ *	@Last modified time: 2027-01-01T00:27:30-08:00 (1798792050)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -36,7 +36,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { makeTestTmpDirSync } from "../../setup/test-fixtures-tmp.mjs";
 
-/** The module's files: the Map and the Date exported as default, the owner module, and the guest module of its own. */
+/** The module's files: the Map and the Date exported as default, a Map with no private member, the owner module, and the guest module of its own. */
 const FILES = {
 	"api/map.mjs": `const value = new Map([["a", 1]]);
 value._key = "K";
@@ -46,17 +46,27 @@ export default value;
 value._stamp = "S";
 export default value;
 `,
+	"api/plain.mjs": `export default new Map([["a", 1]]);
+`,
 	"api/own.mjs": `import { self } from "@cldmv/slothlet/runtime";
 export const key = () => self.map._key;
 export const stamp = () => self.date._stamp;
 `,
 	"guest/look.mjs": `import { self } from "@cldmv/slothlet/runtime";
+import { types } from "node:util";
 export const readKey = () => self.map._key;
 export const readStamp = () => self.date._stamp;
 export const listKey = () => Object.keys(self.map).includes("_key");
 export const listStamp = () => Object.keys(self.date).includes("_stamp");
 export const writeKey = () => (self.map._key = "W");
 export const writeStamp = () => (self.date._stamp = "W");
+export const readKeyDescriptor = () => Object.getOwnPropertyDescriptor(self, "map").value._key;
+export const listKeyDescriptor = () => Object.keys(Object.getOwnPropertyDescriptor(self, "map").value).includes("_key");
+export const writeKeyDescriptor = () => (Object.getOwnPropertyDescriptor(self, "map").value._key = "W");
+export const mapGet = () => self.map.get("a");
+export const mapIsProxy = () => types.isProxy(self.map);
+export const plainIsProxy = () => types.isProxy(self.plain);
+export const plainGet = () => self.plain.get("a");
 `
 };
 
@@ -114,7 +124,9 @@ describe.each([
 		}
 
 		/**
-		 * The guest's answers for the Map's `_key` and the Date's `_stamp`, read and written inside the run given.
+		 * The guest's answers for the Map's `_key` and the Date's `_stamp`, read and written inside the run given. The
+		 * write is held to one of two refusal codes, both of them a refusal: the ownership check answers
+		 * `LOOSE_SET_NOT_OWNED` where it fires first, the member's privacy `PERMISSION_DENIED` where it does.
 		 * @param {object} api - The api.
 		 * @param {Function} inRun - Runs a step inside the run under test.
 		 * @returns {Promise<object>} What the guest got.
@@ -213,6 +225,59 @@ describe.each([
 				`writes under the deny policy (${inside.writeKey} / ${inside.writeStamp})`
 			).toContain(inside.writeKey);
 			expect(["ERR:LOOSE_SET_NOT_OWNED", "ERR:PERMISSION_DENIED"]).toContain(inside.writeStamp);
+			const guest = path.join(roots.at(-1), "guest");
+			const mounted = await api.slothlet.context.run({}, async () => {
+				await api.slothlet.api.add("extra", guest);
+				return guestAnswers(api, (run) => run());
+			});
+			expect(mounted.readKey, `mounted read under the deny policy (${mounted.readKey})`).toBe("ERR:PERMISSION_DENIED");
+			expect(mounted.readStamp).toBe("ERR:PERMISSION_DENIED");
+			expect(mounted.listKey).toBe(false);
+			expect(mounted.listStamp).toBe(false);
+			expect(
+				["ERR:LOOSE_SET_NOT_OWNED", "ERR:PERMISSION_DENIED"],
+				`mounted writes under the deny policy (${mounted.writeKey} / ${mounted.writeStamp})`
+			).toContain(mounted.writeKey);
+			expect(["ERR:LOOSE_SET_NOT_OWNED", "ERR:PERMISSION_DENIED"]).toContain(mounted.writeStamp);
+		});
+
+		it("the member is held through a member descriptor in a run that mounted something", async () => {
+			const api = await openApi();
+			const guest = path.join(roots.at(-1), "guest");
+			const answers = await api.slothlet.context.run({}, async () => {
+				await api.slothlet.api.add("extra", guest);
+				return {
+					read: await answer(() => api.guest.look.readKeyDescriptor()),
+					list: await answer(() => api.guest.look.listKeyDescriptor()),
+					write: await answer(() => api.guest.look.writeKeyDescriptor())
+				};
+			});
+			expect(answers.read, `descriptor read (${answers.read})`).toBe("ERR:PERMISSION_DENIED");
+			expect(answers.list, `descriptor list (${answers.list})`).toBe(false);
+			expect(["ERR:LOOSE_SET_NOT_OWNED", "ERR:PERMISSION_DENIED"], `descriptor write (${answers.write})`).toContain(answers.write);
+			expect(await api.own.key(), "the owner reads what it held").toBe("K");
+		});
+
+		it("the Map still works as a Map through the view in a run that mounted something", async () => {
+			const api = await openApi();
+			const guest = path.join(roots.at(-1), "guest");
+			const got = await api.slothlet.context.run({}, async () => {
+				await api.slothlet.api.add("extra", guest);
+				return { entry: await api.guest.look.mapGet(), viewed: await api.guest.look.mapIsProxy() };
+			});
+			expect(got.entry, `the entry the view answers (${got.entry})`).toBe(1);
+			expect(got.viewed, "the view is the reader's, and it answers the Map's own reads").toBe(true);
+		});
+
+		it("a Map with no private member is handed as itself to a module the write rules grant", async () => {
+			const api = await openApi({ rules: [{ caller: "guest.**", target: "**:write", effect: "allow" }] });
+			const guest = path.join(roots.at(-1), "guest");
+			const got = await api.slothlet.context.run({}, async () => {
+				await api.slothlet.api.add("extra", guest);
+				return { bare: await api.guest.look.plainIsProxy(), entry: await answer(() => api.guest.look.plainGet()) };
+			});
+			expect(got.bare, "the bare copy, not a view").toBe(false);
+			expect(got.entry, `the plain Map's own entry (${got.entry})`).toBe(1);
 		});
 	}
 );
