@@ -125,6 +125,7 @@ let trustedRootOwn,
 	membrane,
 	setFromNames,
 	registerLeafFunction,
+	followModuleObject,
 	nodeInCycle,
 	wrapperDebugEnabled,
 	createNamedProxyTarget,
@@ -1459,6 +1460,7 @@ export function MaterializeLayer(Base) {
 					noteAccessorNode = methods.nodes.noteAccessorNode;
 					forgetMergedAnswers = methods.nodes.forgetMergedAnswers;
 					RECONSTRUCTED_FROM = methods.nodes.RECONSTRUCTED_FROM;
+					followModuleObject = methods.nodes.followModuleObject;
 					nodeInCycle = methods.node.inCycle;
 					makerOf = methods.nodes.makerOf;
 					moduleObjectFor = methods.module.objectFor;
@@ -1894,7 +1896,14 @@ export function MaterializeLayer(Base) {
 				// holds them, which is the order of the module's object, then what only the impl still holds. An accessor is
 				// read through the node, so the module's getter runs as the node runs it (on the node, as the module, behind
 				// the node's checks), where reading it off the emptied impl ran it on an object missing every adopted member.
+				// The node a serialization walks is brought up to date with its module's object first, as a read or a
+				// listing is (#2361): a member the module changed since the node last followed it — a member it
+				// replaced on its own export, a shared object another path wrote — is the member the node answers
+				// now, and the serializer takes what the node answers, not what it held when it was built. The
+				// recursion follows each node of the walk at its own path, as the reads it mirrors would.
+				const extractFullImpl_followTarget = wrapper.____slothletInternal.proxy ?? wrapper;
 				if (readMember) {
+					followModuleObject(wrapper, extractFullImpl_followTarget);
 					const object = wrapper.____slothletInternal.moduleObject;
 					const built = object && extractFullImpl_ring.built ? MapMethods.get(extractFullImpl_ring.built, object) : undefined;
 					if (built !== undefined) return built;
@@ -1975,6 +1984,9 @@ export function MaterializeLayer(Base) {
 				}
 
 				// For objects, reconstruct by merging remaining ____impl keys with adopted children
+				// The reconstruction is brought up to date with the module's object first, as a read or a listing
+				// is (#2361): it answers what the node answers now, not what it held when it was built.
+				followModuleObject(wrapper, extractFullImpl_followTarget);
 				const extractFullImpl_result = {};
 				MapMethods.set(building, wrapper, extractFullImpl_result);
 				// A node rebuilt from the reconstruction fronts the module's object this one does (#746).
