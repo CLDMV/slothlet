@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-28T20:55:20-08:00 (1798520120)
+ *	@Last modified time: 2026-12-30T17:00:29-08:00 (1798678829)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -8628,8 +8628,12 @@ export class ApiManager extends ComponentBase {
 						SetMethods.add(spotsTaken, target);
 					}
 					// A member another module's replace held off the api is removed there too, or removing that module
-					// would bring it back.
-					this.#forgetHiddenMember(target, scopedModuleIDKey);
+					// would bring it back — the record of the removal has to be kept whether the api changed here or
+					// the replace is still hiding the member. The one shape that keeps the forgetting off is a
+					// container held for another module's descendants below it (see `stillHasChild`, #2409): the
+					// container stays on its parent, and the node #dropKeptFunction re-creates after its callable came
+					// off holds what is still someone's, so taking the parent's member would take those with it.
+					if (!stillHasChild) this.#forgetHiddenMember(target, scopedModuleIDKey);
 				}
 			}
 			// What this module's replace took off the api under the path comes back now that its share there is gone
