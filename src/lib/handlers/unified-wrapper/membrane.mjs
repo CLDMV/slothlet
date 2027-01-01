@@ -1185,8 +1185,20 @@ function resultMember(record, key, member, dry = false) {
 		// ancestor standing over the same shape, so the reader's JSON throws the circular `TypeError` as plain
 		// JavaScript's does.
 		for (let up = record; up !== null; up = up.parent) if (up.value === member) return up.view;
+		// A member met again by a route that is no ancestor's answers the view the serialization already built for
+		// it, as a member with no shape does (#2418): the shape decides where the node's members are decided, not
+		// that the same object is handed out twice.
+		let root = record;
+		while (root.parent !== null) root = root.parent;
+		if (root.memo !== undefined) {
+			const memoed = MapMethods.get(root.memo, member);
+			if (memoed !== undefined) return memoed;
+		}
 		const view = resultView(record.wrapper, member, walked.path, record.made, record.kept, record);
-		if (!dry) MapMethods.set(record.members, key, { value: member, view });
+		if (!dry) {
+			MapMethods.set(record.members, key, { value: member, view });
+			if (root.memo !== undefined) MapMethods.set(root.memo, member, view);
+		}
 		return view;
 	}
 	if (WeakMapMethods.has(RESULT_VIEWS, member)) {
