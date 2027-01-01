@@ -378,7 +378,16 @@ function runtime_wrapClassInstance(instance, contextManager, instanceID, instanc
 					// it must reach the caller unchanged, never re-typed as CONTEXT_EXECUTION_FAILED (#252).
 					// The method runs as its creator (its definer) under the caller running it as its ceiling: no grant (#726).
 					const ceiling = capturedWrapper ? outerCallerCeiling(contextManager, instanceID, capturedWrapper.____slothlet) : null;
-					const result = contextManager.runInContext(instanceID, value, target, args, capturedWrapper, true, false, ceiling);
+					const result = contextManager.runInContext(
+						instanceID,
+						value,
+						target,
+						ownWrappedArguments(args, capturedWrapper),
+						capturedWrapper,
+						true,
+						false,
+						ceiling
+					);
 
 					// Recursively wrap returned class instances, carrying the same creating-module identity.
 					if (result != null && runtime_isClassInstance(result)) {
@@ -423,6 +432,44 @@ function runtime_wrapClassInstance(instance, contextManager, instanceID, instanc
 }
 
 /**
+ * The arguments a method called through a context-preserving Proxy runs with: each instance this wrapper's creating
+ * module made that comes in its own context-preserving Proxy is handed in as the instance itself, as in plain
+ * JavaScript, so the method reads the `#private` names of another instance of its class (`a.equals(b)`, `#x in b`,
+ * #1751). An instance another module made stays as it came.
+ * @param {Array<*>} args - The call's arguments.
+ * @param {object|null|undefined} creator - The wrapper of the module that made the instance the method runs on.
+ * @returns {Array<*>} The arguments, the same list when nothing changed.
+ * @private
+ */
+function ownWrappedArguments(args, creator) {
+	let result = args;
+	for (let index = 0; index < args.length; index++) {
+		const arg = args[index];
+		if (arg === null || typeof arg !== "object" || !weakMapHas(WRAPPED_INSTANCES, arg)) continue;
+		if (!sameCreator(WeakMapMethods.get(WRAPPED_CREATORS, arg), creator)) continue;
+		if (result === args) result = copyList(args);
+		result[index] = WeakMapMethods.get(WRAPPED_INSTANCES, arg);
+	}
+	return result;
+}
+
+/**
+ * Whether two creating wrappers belong to the same module of the same instance. An instance with no creating module
+ * recorded belongs to none, so two of them are never taken for the same module's.
+ * @param {object|null|undefined} a - A creating wrapper.
+ * @param {object|null|undefined} b - Another.
+ * @returns {boolean} Whether they do.
+ * @private
+ */
+function sameCreator(a, b) {
+	if (!a || !b) return false;
+	if (a === b) return true;
+	if (a.____slothlet !== b.____slothlet) return false;
+	const left = a.____slothletInternal?.moduleID;
+	return left !== undefined && left !== null && left === b.____slothletInternal?.moduleID;
+}
+
+/**
  * @function runtime_unwrapClassInstance
  * @package
  * @param {*} value - A value that may be a Proxy {@link runtime_wrapClassInstance} produced.
@@ -441,6 +488,19 @@ function runtime_unwrapClassInstance(value) {
 }
 
 /**
+ * The node a composition layer's method node runs for (#1480): the method is the folder's own module's code, so the
+ * calls its body makes — and the identity read of the method's own entry — run as the folder's node. The method node
+ * itself stays the call's own standing (its checks and its receiver steer as the node's); only the identity derivation
+ * names the holder.
+ * @param {object|undefined|null} wrapper - A wrapper.
+ * @returns {object|undefined|null} The holder, or `wrapper` when it holds no holder.
+ * @internal
+ */
+export function holderNodeOf(wrapper) {
+	return wrapper?.____slothletInternal?.holderNode ?? wrapper;
+}
+
+/**
  * This file's internal bindings, for the files of slothlet's own that use them: each of those files takes them once, as
  * it loads, and anyone else is refused (see `ownBindingsRefusal` in `helpers/instance-imports`).
  * @param {string} consumer - The file asking: its path in slothlet's code folder, without its extension.
@@ -450,7 +510,7 @@ function runtime_unwrapClassInstance(value) {
 export function internals(consumer) {
 	if (!mayTakeInternals(consumer, ["lib/handlers/context-async", "lib/handlers/context-live", "lib/handlers/unified-wrapper"]))
 		throw ownBindingsRefusal("lib/helpers/class-instance-wrapper", import.meta.url);
-	return { runtime_classInstanceCreator, runtime_unwrapClassInstance, runtime_wrapClassInstance, setModuleInstanceCheck };
+	return { runtime_classInstanceCreator, runtime_unwrapClassInstance, runtime_wrapClassInstance, setModuleInstanceCheck, holderNodeOf };
 }
 
 /**

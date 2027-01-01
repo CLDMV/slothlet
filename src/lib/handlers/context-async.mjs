@@ -94,6 +94,7 @@ import {
 	listSplice
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
+import { registrarOf } from "#helpers/caller-pinning";
 import { closeLayer, holdsValue, markLayer, matchShape, openLayer } from "#helpers/boundary-patch-layers";
 import { internals as asyncResourceInternals, noteScopeOverrides } from "#helpers/async-resource-context";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
@@ -101,7 +102,8 @@ import { checkFrameworkScript } from "#helpers/framework-hashes";
 // stands the pinned comparison down for the whole run (#1756).
 checkFrameworkScript();
 
-const { runtime_unwrapClassInstance, runtime_wrapClassInstance } = classInstanceWrapperInternals("lib/handlers/context-async");
+const { runtime_unwrapClassInstance, runtime_wrapClassInstance, holderNodeOf } =
+	classInstanceWrapperInternals("lib/handlers/context-async");
 const { setApiContextChecker, setListenerFlow } = eventemitterContextInternals("lib/handlers/context-async");
 const { resourceBehind, setScopeEntryRunner } = asyncResourceInternals("lib/handlers/context-async");
 const trustedRootOwn = trustedRootInternals("lib/handlers/context-async");
@@ -152,6 +154,7 @@ const {
 	microtaskMadeByNode,
 	onlyHostCode,
 	ownReceiver,
+	registeringMakerModule,
 	resolveSupplier,
 	pendingLoadAtStack,
 	runningOutsideFlow,
@@ -3081,7 +3084,16 @@ export class AsyncContextManager {
 				// the load that is evaluating the file, whoever else's load is pending with it. isFlow answers false
 				// here (the file's node does not exist yet), and the registration is the load's all the same.
 				if (store.moduleLoad) return manager.activeStore();
-				if (store[FLOW_OF] === undefined && !isFlow(store)) return undefined;
+				// A store the host's own work runs in (the deferred application of a call the read gate saw the host
+				// make, run as the host's, #1588) is a flow the host opened, whatever module's store it was made from:
+				// what registers in it keeps it, and its dispatch runs with no module on it, as the host's does.
+				if (
+					store[FLOW_OF] === undefined &&
+					!isFlow(store) &&
+					store[trustedRootOwn.HOST_PIN] !== true &&
+					store[trustedRootOwn.TRUSTED_ROOT] !== true
+				)
+					return undefined;
 				return manager.activeStore();
 			},
 			// Entered by slothlet, the listener and what it calls are the flow's code (see activeStore). A load's
@@ -3106,10 +3118,21 @@ export class AsyncContextManager {
 						store.moduleLoad
 					);
 				// Entered through the call's own frame: the frames past it are the code that emitted, not the listener's flow, so the
-				// walk that tells who runs stops here instead of reading on into the emitter's callers.
-				return store.currentWrapper
-					? manager.store.run(store, enterCall, store.currentWrapper, fn, thisArg, args)
-					: manager.store.run(store, Reflect.apply, fn, thisArg, args);
+				// walk that tells who runs stops here instead of reading on into the emitter's callers. A flow with no module on
+				// it (the host's) enters through the same frame with no wrapper to name, so the walk never reads on into the code
+				// that emitted either (#1588).
+				return manager.store.run(store, enterCall, store.currentWrapper ?? null, fn, thisArg, args);
+			},
+			// The module that made the registering call a captured flow carries: the caller the flow names, unless the code
+			// that made the call is the host's own, which the frames tell — the host's code a module's call runs keeps the
+			// registration it makes through an emitter node's own method for the host, not for the call that runs it (#1588).
+			makerOf(flow) {
+				const registrar = registrarOf(flow.currentWrapper, flow.callerWrapper);
+				if (registrar === flow.currentWrapper || registrar === null || registrar === undefined) return registrar ?? null;
+				// The frames tell whose code made the registering call: the host's own code a module's call runs keeps the
+				// registration for the host (#1588); code of the instance's own (a module's, a helper's, a package's acting
+				// for it) keeps it for the module the flow names. What the frames cannot say keeps the caller as it stands.
+				return registeringMakerModule(storeInstanceID(flow)) === false ? null : registrar;
 			}
 		});
 	}
@@ -3274,8 +3297,18 @@ export class AsyncContextManager {
 				executionStore.callerCeiling = identity.ceiling ?? null;
 				receiver = ownReceiver(parent, identity);
 			} else {
-				executionStore.callerWrapper = baseStore.currentWrapper;
-				executionStore.callerCeiling = parent ? (parent.ceiling ?? null) : (baseStore.currentCeiling ?? null);
+				// No record in the flow names the call executing: the caller is the one the call's own gate resolved from
+				// the frames' definer of the code executing, when it did — resolved synchronously for this very entry,
+				// against the flow it enters (#1588). A caller the gate attributed otherwise — code the host's own ran for
+				// a module that called it (#1524) — is the checks' caller, not the call's: the flow's field stands for the
+				// entry, and the flow itself may name no call (a deferred application the host's arm runs).
+				const identity = resolved?.identity?.framesDefiner === true && resolved.store === baseStore ? resolved.identity : null;
+				executionStore.callerWrapper = identity ? identity.currentWrapper : baseStore.currentWrapper;
+				executionStore.callerCeiling = identity
+					? (identity.ceiling ?? null)
+					: parent
+						? (parent.ceiling ?? null)
+						: (baseStore.currentCeiling ?? null);
 			}
 			executionStore.currentWrapper = currentWrapper;
 			executionStore.currentCeiling = null;
@@ -3403,6 +3436,24 @@ export class AsyncContextManager {
 				);
 			}
 		});
+	}
+
+	/**
+	 * Run `fn` as the host's own work in the instance's flow (#1588): the invocation runs with no module on it, the way
+	 * the live runtime's runs a callback the host registered (see its `runRegisteredAsHost`). A deferred call the read
+	 * gate saw the host's own code make applies through this, so what the call does — a listener it registers through
+	 * an emitter node's own method among it — is the host's, not whichever module's flow the chain happened to apply in.
+	 * @param {string} instanceID - The instance whose flow the call runs in.
+	 * @param {Function} fn - The callback.
+	 * @param {*} thisArg - `this` for the callback.
+	 * @param {Array} args - Arguments for the callback.
+	 * @returns {*} The callback's return value; its own errors propagate unchanged.
+	 * @public
+	 */
+	runRegisteredAsHost(instanceID, fn, thisArg, args) {
+		// The instance shut down after the registration: nothing left to attribute to.
+		if (!MapMethods.has(this.instances, instanceID)) return FunctionMethods.apply(fn, thisArg, args);
+		return this.runInContext(instanceID, fn, thisArg, args, null, false, true);
 	}
 
 	/**
@@ -4256,15 +4307,18 @@ export class AsyncContextManager {
 		// The host's code a module's code started (the stand-in {@link HOST_CALLED} marks): the frames were read when the stand-in
 		// was told, and the code runs as far as that leaf may, whatever the stack says now (a job of the leaf's, with no
 		// frame of the leaf's below it).
-		if (store[HOST_CALLED] === true) return { currentWrapper: record.wrapper, ceiling: record.ceiling ?? undefined };
+		// A method node a composition layer's instance holds (#1480): the method's code is the folder's own module's,
+		// so the identity the executing call answers as is the holder's — the node itself stays the call's own standing
+		// (its checks and its receiver steer as the node's).
+		if (store[HOST_CALLED] === true) return { currentWrapper: holderNodeOf(record.wrapper), ceiling: record.ceiling ?? undefined };
 		const supplier = resolveSupplier(record);
 		// Code no call accounts for: no caller, and unresolved, so only a node a module kept can settle it, as that
 		// module (#597, #661), as the live manager answers it.
 		// Code that is accounted for and refused (a leaf's own function entered by a caller that may not call it).
 		if (supplier?.refused) return { currentWrapper: null, unresolved: true };
 		if (supplier?.unaccounted) return { currentWrapper: null, unresolved: true, unaccounted: true };
-		if (supplier) return { currentWrapper: supplier.wrapper, ceiling: supplier.ceiling };
-		return { currentWrapper: record.wrapper, ceiling: record.ceiling ?? undefined };
+		if (supplier) return { currentWrapper: holderNodeOf(supplier.wrapper), ceiling: supplier.ceiling };
+		return { currentWrapper: holderNodeOf(record.wrapper), ceiling: record.ceiling ?? undefined };
 	}
 
 	/**

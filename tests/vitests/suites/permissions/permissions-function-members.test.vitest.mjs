@@ -369,8 +369,9 @@ describe.each(getMatrixConfigs())("Permissions > members of an api function (#63
 		expect(await attempt("hubGetter")).toEqual({ error: "PERMISSION_DENIED" });
 		expect(getterRuns()).toBe(runs);
 		expect(await attempt("hubInstanceOf")).toEqual({ value: true });
-		// A method the emitter inherits from Node's own class is no code of its module's, and stays the emitter's to use.
-		expect(await attempt("hubSharedMethod")).toEqual({ value: 0 });
+		// A method the emitter inherits from Node's own class is a member of the node, as on an emitter alone in its
+		// file, and the rule refuses it.
+		expect(await attempt("hubSharedMethod")).toEqual({ error: "PERMISSION_DENIED" });
 		await api.shutdown();
 		await build({ policy: "allow", rules: [] });
 		await load();
