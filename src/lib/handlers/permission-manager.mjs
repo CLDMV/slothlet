@@ -757,11 +757,14 @@ export class PermissionManager extends ComponentBase {
 
 	/**
 	 * Whether terminal data-value property reads are permission-gated.
-	 * On by default when permissions are configured — opt out via `permissions.gating.read: false`.
+	 * Default on — opt out via `permissions.gating.read: false` — so a mode switched on at runtime
+	 * gates reads (and the writes they would need) on an instance configured without permissions
+	 * too (#2394). Every check pairs it with {@link isEnabled}, so an instance whose mode is off
+	 * gates nothing whatever this says.
 	 * @type {boolean}
 	 * @private
 	 */
-	#readGating = false;
+	#readGating = true;
 
 	/**
 	 * Whether a function read out of the api keeps the identity of the module that read it.
