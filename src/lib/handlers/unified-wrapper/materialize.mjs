@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:22-08:00 (1798825342)
+ *	@Last modified time: 2027-01-01T15:43:59-08:00 (1798847039)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -334,6 +334,22 @@ const CHECKED_ACCESSOR_SETS = new WeakMap();
 const CHECKED_HALF_RECORDS = new WeakMap();
 
 /**
+ * What a getter's answer reads as when it answered a node that holds a value (a primitive, or a file's null or
+ * undefined): the value itself, as a read of that member through its parent node answers. A getter copied onto
+ * another node reads that node's members off its wrapper, where such a member is still its node.
+ * @param {*} answer - What the getter answered.
+ * @returns {*} The held value, or the answer itself.
+ * @private
+ *
+ * @example
+ * answeredValue(Reflect.apply(adopted, receiver, []));
+ */
+function answeredValue(answer) {
+	const node = answer !== null && (typeof answer === "object" || typeof answer === "function") ? resolveWrapper(answer) : null;
+	return node !== null && node.___holdsValue() ? node.___heldValue() : answer;
+}
+
+/**
  * The half of a member accessor a node's description hands out, which decides at its call (#1470): the getter's
  * answer is the member read, held to the member's read rule for whoever ran the half, and the setter holds whoever
  * runs it to the member's write rule before it runs — the same decisions the read and the assignment through the node
@@ -396,7 +412,7 @@ function checkedAccessorHalf(wrapper, adopted, kind, prop, taker) {
 		? adopted
 		: kind === "get"
 			? function () {
-					const answer = Reflect.apply(adopted, this, arguments);
+					const answer = answeredValue(Reflect.apply(adopted, this, arguments));
 					return takerReads(answer);
 				}
 			: function (value) {
@@ -406,7 +422,7 @@ function checkedAccessorHalf(wrapper, adopted, kind, prop, taker) {
 	checked =
 		kind === "get"
 			? function () {
-					const answer = Reflect.apply(adopted, this, arguments);
+					const answer = answeredValue(Reflect.apply(adopted, this, arguments));
 					// What the getter answered is the member read, held to the member's read rule for whoever ran the
 					// half (#1470), as a read of the member through the node is - and to the module that took the
 					// description, and the calls its code ran inside when it took it: both must be allowed, so a half a
@@ -1427,7 +1443,6 @@ export function MaterializeLayer(Base) {
 					defineAdoptedAccessor,
 					adoptAccessor,
 					checkedAccessorHalves,
-					checkedAccessorHalf,
 					unviewedHalf,
 					shellHalves,
 					proxyHalves,
@@ -1600,10 +1615,7 @@ export function MaterializeLayer(Base) {
 			 */
 			static _copyMember(source, target, key) {
 				const descriptor = Objects.getOwnPropertyDescriptor(source, key);
-				if (
-					descriptor &&
-					(WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.get) || WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.set))
-				) {
+				if (descriptor && (ownHalf(descriptor.get) || ownHalf(descriptor.set))) {
 					defineAdoptedAccessor(target, key, originalAccessor(descriptor), true, accessorHolderOf(source, key));
 					return;
 				}

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:45:51-08:00 (1798825551)
+ *	@Last modified time: 2027-01-01T15:43:59-08:00 (1798847039)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -266,6 +266,73 @@ describe.each(getMatrixConfigs({}))(
 					return "ok";
 				}
 			});
+		});
+
+		/**
+		 * What a full run sees after `other` assigned a copied accessor that writes `this.x`, and what the node holds after it.
+		 * @param {string} path - The node that holds the copy.
+		 * @returns {Promise<Array<string>>} The assignment, the accessor and `x` in the run, then `x` on the node.
+		 */
+		const assignedInRun = async (path) => {
+			const inRun = await api.slothlet.context.run({}, async () => [
+				await api.other.call("wr", path, "v", 9),
+				await api.other.call("rd", path, "v"),
+				await api.other.call("rd", path, "x")
+			]);
+			return [...inRun, rd(path, "x")];
+		};
+
+		it.each([
+			[
+				"the host copied to a plain object",
+				"dial",
+				() => void Object.defineProperty(api.dial, "v", Object.getOwnPropertyDescriptor(api.meter, "v"))
+			],
+			[
+				"the host copied with all of the node's descriptions",
+				"dial",
+				() => {
+					const { v } = Object.getOwnPropertyDescriptors(api.meter);
+					Object.defineProperties(api.dial, { v });
+				}
+			],
+			[
+				"the host copied to a class instance",
+				"inst",
+				() => void Object.defineProperty(api.inst, "v", Object.getOwnPropertyDescriptor(api.meter, "v"))
+			],
+			[
+				"another module copied to a plain object",
+				"dial",
+				async () => expect(await api.other.call("copy", "meter", "v", "dial", "v")).toBe("ok")
+			]
+		])("an assignment in a full run through an accessor %s stays in the run", async (_, path, copy) => {
+			await build();
+			await api.meter;
+			await api.dial;
+			const before = rd(path, "x");
+			await copy();
+			expect(await assignedInRun(path)).toEqual(["ran", "9", "9", before]);
+		});
+
+		it("an assignment in a full run through an accessor the host copied in that run stays in the run", async () => {
+			await build();
+			await api.meter;
+			await api.dial;
+			await api.slothlet.context.run({}, async () => {
+				Object.defineProperty(api.dial, "v", Object.getOwnPropertyDescriptor(api.meter, "v"));
+				await api.other.call("wr", "dial", "v", 9);
+			});
+			expect(rd("dial", "x")).toBe("100");
+		});
+
+		it("an object that inherits from a node holding a copied accessor assigns and reads it in a full run", async () => {
+			await build();
+			await api.meter;
+			await api.dial;
+			Object.defineProperty(api.dial, "v", Object.getOwnPropertyDescriptor(api.meter, "v"));
+			expect(await api.slothlet.context.run({}, () => api.other.call("inherit", "dial", "v", 9))).toBe("9");
+			expect(rd("dial", "x")).toBe("100");
 		});
 
 		it("a copy on a node the host seals still describes as an accessor and runs for whoever runs it", async () => {
@@ -980,6 +1047,42 @@ describe.each(getMatrixConfigs({}))(
 			// the module's own object alike.
 			expect(hostRuns()).toEqual(["7", "ran"]);
 			expect(rd("shop", "total")).toBe("9");
+		});
+
+		it("a getter a module copied onto another node answers that node's own number and boolean, not the node holding it", async () => {
+			await build();
+			await api.meter;
+			await api.dial;
+			expect(await api.other.call("copy", "meter", "v", "dial", "v")).toBe("ok");
+			expect(await api.other.call("copy", "meter", "lit", "dial", "lit")).toBe("ok");
+			expect(api.dial.v).toBe(100);
+			expect(api.dial.lit).toBe(false);
+			expect(await api.other.call("rd", "dial", "v")).toBe("100");
+			expect(await api.other.call("rd", "dial", "lit")).toBe("false");
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				fn: async () => {
+					expect(api.dial.v).toBe(100);
+					expect(api.dial.lit).toBe(false);
+				}
+			});
+		});
+
+		it("a getter the host copied onto another node refuses a reader the source member is denied to, in and outside a run", async () => {
+			await build([{ caller: "user.**", target: "meter.v", effect: "deny" }]);
+			await api.meter;
+			await api.dial;
+			Object.defineProperty(api.dial, "v", Object.getOwnPropertyDescriptor(api.meter, "v"));
+			const reads = async () => [rd("dial", "v"), await api.other.call("rd", "dial", "v"), await api.user.call("rd", "dial", "v")];
+			expect(await reads()).toEqual(["100", "100", "DENIED"]);
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				fn: async () => {
+					expect(await reads()).toEqual(["100", "100", "DENIED"]);
+				}
+			});
 		});
 	}
 );
