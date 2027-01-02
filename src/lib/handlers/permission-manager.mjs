@@ -297,6 +297,14 @@ function runtime_isPrivateName(targetPath) {
 const FRAMEWORK_ROOTS = Objects.freeze(setFrom(["slothlet", "shutdown", "destroy"]));
 
 /**
+ * The framework roots the built-in write rules cover. The namespace (`slothlet`) is not among them: it refuses every
+ * change itself, in every mode, whoever makes it, so no rule is asked and none can lift it.
+ * @type {ReadonlySet<string>}
+ * @private
+ */
+const WRITE_RULE_ROOTS = Objects.freeze(setFrom(["shutdown", "destroy"]));
+
+/**
  * The framework's own keys on api nodes the built-in write rules keep from module code.
  * @type {ReadonlySet<string>}
  * @private
@@ -1064,7 +1072,7 @@ export class PermissionManager extends ComponentBase {
 		// state, what a node reports about itself, and impl metadata. They are defaults: the host, a manifest, or a
 		// module allowed to manage rules lifts one with an allow of equal or higher specificity, which grants the write
 		// to the callers it names.
-		for (const root of setValues(FRAMEWORK_ROOTS)) {
+		for (const root of setValues(WRITE_RULE_ROOTS)) {
 			this.addRule({ caller: "**", target: `${root}${WRITE_TARGET_SUFFIX}`, effect: "deny" }, "__builtin__");
 			this.addRule({ caller: "**", target: `${root}.**${WRITE_TARGET_SUFFIX}`, effect: "deny" }, "__builtin__");
 		}
@@ -3378,7 +3386,7 @@ export class PermissionManager extends ComponentBase {
 		// The built-in write rules cover `<root>`, `<root>.**` for each framework root, and `<key>`, `**.<key>` for
 		// each framework key on api nodes: decided from the path's first and last segments.
 		const first = StringMethods.indexOf(targetPath, ".");
-		if (SetMethods.has(FRAMEWORK_ROOTS, first === -1 ? targetPath : StringMethods.slice(targetPath, 0, first))) return true;
+		if (SetMethods.has(WRITE_RULE_ROOTS, first === -1 ? targetPath : StringMethods.slice(targetPath, 0, first))) return true;
 		return SetMethods.has(FRAMEWORK_WRITE_KEYS, StringMethods.slice(targetPath, StringMethods.lastIndexOf(targetPath, ".") + 1));
 	}
 

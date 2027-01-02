@@ -22,7 +22,8 @@
  */
 
 import { compilePattern } from "#helpers/pattern-matcher";
-import { ArrayMethods, Objects, RegExpMethods, setFrom, SetMethods, StringMethods } from "#helpers/intrinsics";
+import { ArrayMethods, Objects, RegExpMethods, StringMethods, WeakMap } from "#helpers/intrinsics";
+import { isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
 
 /**
  * Every member of the control namespace, with every optional group present (`diag` with `diagnostics: true`, `hook`
@@ -191,30 +192,33 @@ const SLOTHLET_LEAVES = Objects.freeze(
 export const SLOTHLET_TREE_DATA = Objects.freeze(["slothlet.env", "slothlet.diag.context", "slothlet.diag.reference"]);
 
 /**
- * The rule access levels that grant the write, whose targets may name a member not there yet.
- * @type {Set<string>}
+ * The shell each namespace route proxy is over (its Proxy target), by route proxy. A view of the namespace takes its
+ * inspect hook from it. Taken through {@link internals} only.
+ * @type {WeakMap<object, object>}
+ * @private
  */
-const WRITE_LEVELS = setFrom(["write", "full"]);
+const NAMESPACE_SHELLS = new WeakMap();
 
 /**
- * Whether a rule target pattern under `slothlet.` can match anything in the fixed tree. A target whose level grants
- * the write (`:write`, `:full`) is accepted as it is: it names a place in the namespace, where a write the host grants
- * can add a member that is not there yet. For any other target only the path part counts (a hook `:type` or a level
- * `:call`, `:read`, `:access` suffix is left off), and a target below a data member is accepted whatever its key.
+ * Whether a rule target pattern under `slothlet.` can match anything in the fixed tree. Only the path part counts, at
+ * every level (a hook `:type` or a level `:call`, `:read`, `:write`, `:full`, `:access` suffix is left off), and a target
+ * below a data member is accepted whatever its key. A `:write` or `:full` target naming a member that is not there is
+ * refused like any other: the namespace refuses every change itself, so no write can add one. One naming a member that
+ * is there is accepted and changes nothing, since no rule is asked about a change to the namespace.
  * @param {string} target - A rule target that starts with `slothlet.`.
  * @returns {boolean} True when the pattern matches at least one member.
  * @example
  * namesSlothletMember("slothlet.permissions.rules.add"); // true
  * namesSlothletMember("slothlet.permissions.addRule"); // false
  * namesSlothletMember("slothlet.hook.**"); // true
- * namesSlothletMember("slothlet.planted:write"); // true
- * namesSlothletMember("slothlet.planted:full"); // true
+ * namesSlothletMember("slothlet.hook.on:write"); // true: accepted, and no change to the namespace is decided by it
+ * namesSlothletMember("slothlet.planted:write"); // false
+ * namesSlothletMember("slothlet.planted:full"); // false
  * namesSlothletMember("slothlet.planted:read"); // false
  * namesSlothletMember("slothlet.i18n.translate.name"); // true: a property of the function
  */
 export function namesSlothletMember(target) {
 	const colon = StringMethods.indexOf(target, ":");
-	if (colon >= 0 && SetMethods.has(WRITE_LEVELS, StringMethods.slice(target, colon + 1))) return true;
 	const path = colon >= 0 ? StringMethods.slice(target, 0, colon) : target;
 	for (let i = 0; i < SLOTHLET_TREE_DATA.length; i++) {
 		if (StringMethods.startsWith(path, `${SLOTHLET_TREE_DATA[i]}.`)) return true;
@@ -227,4 +231,45 @@ export function namesSlothletMember(target) {
 	}
 	const matches = compilePattern(path);
 	return ArrayMethods.some(SLOTHLET_TREE, (member) => matches(member)) || matches("slothlet");
+}
+
+/**
+ * This file's internal bindings, for the files of slothlet's own that use them: each of those files takes them once, as
+ * it loads, and anyone else is refused (see `ownBindingsRefusal` in `helpers/instance-imports`).
+ * @param {string} consumer - The file asking: its path in slothlet's code folder, without its extension.
+ * @returns {object} The bindings.
+ * @internal
+ */
+export function internals(consumer) {
+	if (!mayTakeInternals(consumer, ["lib/builders/api_builder", "lib/handlers/unified-wrapper/rules"]))
+		throw ownBindingsRefusal("lib/helpers/slothlet-tree", import.meta.url);
+	return { NAMESPACE_SHELLS };
+}
+
+/**
+ * The files of slothlet's own that took this file's bindings (see {@link internals}). A `var` with no initializer, so a
+ * file can take them before this file's top level has run (a cycle of slothlet's own files), and that run does not reset
+ * what was taken.
+ * @type {object|undefined}
+ * @private
+ */
+var internalsTaken;
+
+/**
+ * Whether a file may take this file's bindings: it is one of those listed, and has not taken them yet. Reads no import
+ * and no built-in a module can replace, so it answers the same before this file's imports are ready and after.
+ * @param {string} consumer - The file asking.
+ * @param {string[]} consumers - The files that take them.
+ * @returns {boolean} True, once, for each file listed.
+ * @private
+ */
+function mayTakeInternals(consumer, consumers) {
+	if (internalsTaken === undefined) internalsTaken = { __proto__: null };
+	let listed = false;
+	for (let i = 0; i < consumers.length; i++) if (consumers[i] === consumer) listed = true;
+	if (!listed || typeof consumer !== "string") return false;
+	// Taken already: only a second evaluation of that very file, at its own top level, takes them again.
+	if (internalsTaken[consumer] === true) return isOwnTopLevelOf(consumer);
+	internalsTaken[consumer] = true;
+	return true;
 }

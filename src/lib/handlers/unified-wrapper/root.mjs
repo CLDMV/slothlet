@@ -909,7 +909,14 @@ function rootClose(slothlet, target, isCallable, prototype, api = slothlet.api) 
 	assertRootChange(slothlet, null);
 	// The root holds slothlet's namespace and root functions, which closing it would pin with it: module code may not
 	// change them (the built-in write rules), so it may not close the root. Refused before anything closes.
-	for (const name of setValues(SELF_FRAMEWORK_ROOTS)) if (hasOwn(api, name)) assertRootChange(slothlet, name);
+	for (const name of setValues(SELF_FRAMEWORK_ROOTS)) if (name !== "slothlet" && hasOwn(api, name)) assertRootChange(slothlet, name);
+	// The namespace member is never module code's to fix, in any mode: refused with the namespace's own error.
+	if (
+		hasOwn(api, "slothlet") &&
+		!(slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) &&
+		isModuleCaller(slothlet)
+	)
+		throw new slothlet.SlothletError("SLOTHLET_NAMESPACE_READ_ONLY", { operation: "closing", path: "slothlet" });
 	if (isCallable) fixRootPrototype(slothlet, target, "prototype");
 	// A function root's api is a layer over its module's function, kept open so the function is not changed: the target
 	// alone closes then, and from then on holds the keys the root has (see rootTakesKey).
@@ -1005,6 +1012,48 @@ function refusesFixedPrototype(fixed, descriptor, current) {
 	if (descriptor.configurable === true || descriptor.enumerable === true || "get" in descriptor || "set" in descriptor) return true;
 	if (fixed.writable) return false;
 	return descriptor.writable === true || ("value" in descriptor && !Objects.is(descriptor.value, current));
+}
+
+/**
+ * Whether the instance refuses closing the api's structure (#1464). Closing is allowed on this branch; #1464 replaces
+ * this with its check of `api.mutations.freeze`.
+ * @param {object} _ - The instance.
+ * @returns {boolean} Whether closing is refused.
+ * @private
+ */
+function refusesStructureClose(_) {
+	return false;
+}
+
+/**
+ * Whether a definition of the root's `slothlet` member is the one closing the root makes, and host code may close it:
+ * the member made non-configurable and read-only, the namespace it holds kept, its enumerability kept. Every other
+ * definition of it, and any module code's, is refused with `SLOTHLET_NAMESPACE_READ_ONLY`.
+ * @param {object} slothlet - The instance.
+ * @param {PropertyDescriptor} descriptor - The definition.
+ * @returns {boolean} Whether it may go through.
+ * @private
+ */
+function fixesNamespaceMember(slothlet, descriptor) {
+	if ("get" in descriptor || "set" in descriptor) return false;
+	if (descriptor.configurable === true || descriptor.writable === true) return false;
+	const current = Reflect.getOwnPropertyDescriptor(slothlet.api, "slothlet");
+	if (current === undefined || !("value" in current)) return false;
+	if ("value" in descriptor && !Objects.is(descriptor.value, current.value)) return false;
+	if ("enumerable" in descriptor && descriptor.enumerable !== current.enumerable) return false;
+	if (isModuleCaller(slothlet)) return false;
+	return !refusesStructureClose(slothlet);
+}
+
+/**
+ * Whether module code (or code the live runtime can't attribute) is making the current change.
+ * @param {object} slothlet - The instance.
+ * @returns {boolean} Whether it is module code.
+ * @private
+ */
+function isModuleCaller(slothlet) {
+	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	return !!(identity?.currentWrapper || identity?.unresolved);
 }
 
 /**
@@ -1461,7 +1510,9 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 	// Node inspects a Proxy's target: the target shows the root as a node's shows the node.
 	defineRootInspect(slothlet, proxyTarget);
 
-	return registerRoot(
+	// The root proxy, once made: an assignment of `slothlet` made with another receiver is an inheritor's own.
+	const rootSelf = { proxy: null };
+	return (rootSelf.proxy = registerRoot(
 		enrollFront(
 			proxyTarget,
 			hostRootTraps(slothlet, inRunTree, {
@@ -1493,8 +1544,18 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 					return rootMemberRead(slothlet, prop, rootRead(slothlet, prop));
 				},
 				// A change to the root is a change to the api, held to the rules the same change at a node is held to.
-				set: (target, prop, value) => {
+				set: (target, prop, value, receiver) => {
 					if (!slothlet.api) return true;
+					if (prop === "slothlet") {
+						// An object inheriting from the root assigns to itself, as plain JS does past a writable member (and not
+						// past one the root fixed read-only).
+						if (receiver !== rootSelf.proxy && receiver !== undefined) {
+							const held = Reflect.getOwnPropertyDescriptor(slothlet.api, prop);
+							if (held !== undefined && "value" in held && !held.writable) return false;
+							return Reflect.set(Objects.create(null), prop, value, receiver);
+						}
+						throw new slothlet.SlothletError("SLOTHLET_NAMESPACE_READ_ONLY", { operation: "assignment", path: "slothlet" });
+					}
 					rootBarrier();
 					return rootAssign(slothlet, target, prop, value);
 				},
@@ -1516,11 +1577,15 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 				},
 				defineProperty: (target, prop, descriptor) => {
 					if (!slothlet.api) return false;
+					if (prop === "slothlet" && !fixesNamespaceMember(slothlet, descriptor))
+						throw new slothlet.SlothletError("SLOTHLET_NAMESPACE_READ_ONLY", { operation: "definition", path: "slothlet" });
 					rootBarrier();
 					return rootDefine(slothlet, target, prop, descriptor);
 				},
 				deleteProperty: (target, prop) => {
 					if (!slothlet.api) return true;
+					if (prop === "slothlet")
+						throw new slothlet.SlothletError("SLOTHLET_NAMESPACE_READ_ONLY", { operation: "deletion", path: "slothlet" });
 					rootBarrier();
 					// A member deleted can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
 					slothlet._bumpFrontEpoch();
@@ -1628,7 +1693,7 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 			// (`self`'s root view, the runtime's `self`) forward to it.
 			() => objectRoute({ raw: () => slothlet.api, barrier: rootBarrier })
 		)
-	);
+	));
 }
 
 /** Whether {@link RootLayer} has built its class: it builds one, for the wrapper's chain. @type {boolean} */

@@ -1954,6 +1954,9 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	#assertModuleMountWrite(parts, writer, inFlight = null, ceilings = selfModuleCeilings(this.slothlet, writer)) {
+		// A path in the framework namespace is an invalid path for module code as for the host, in every mode: refused
+		// before ownership is asked (the namespace refuses every change; no rule covers it).
+		if (parts[0] === "slothlet") this.normalizeApiPath(parts);
 		if (!this.ownershipEnforced()) return;
 		if (!writer.____slothletInternal) {
 			throw new this.SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(ArrayMethods.join(parts, ".")) });
@@ -4906,6 +4909,11 @@ export class ApiManager extends ComponentBase {
 				// File adds keep newApi (each file is already a top-level key).
 				rootSource = isSynthetic ? apiToMerge : newApi;
 				rootKeys = Objects.keys(rootSource);
+				// The framework namespace is read-only (#2034): a root add whose content names it (a `slothlet` file or folder)
+				// is refused with the namespace's error before any of it is placed, as a root `slothlet.mjs` is.
+				if (ArrayMethods.includes(rootKeys, "slothlet")) {
+					throw new this.SlothletError("SLOTHLET_NAMESPACE_READ_ONLY", { operation: 'api.add("")', path: "slothlet" });
+				}
 				// Nothing to mount at root: an empty synthetic export map, an empty directory, or a callable
 				// default with no named exports flattens to a value with no enumerable keys, so the merge
 				// loop below assigns nothing. A root add is allowed — this is a no-op, not a hard error

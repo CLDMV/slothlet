@@ -5871,6 +5871,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {boolean} Whether it was made.
 		 */
 		const makeChange = (op, prop, payload, instanceMade = false) => {
+			// The framework namespace is read-only in a run as outside one.
+			if (atRoot && prop === "slothlet")
+				throw new slothlet.SlothletError("SLOTHLET_NAMESPACE_READ_ONLY", {
+					operation: op === "set" ? "assignment" : op === "define" ? "definition" : "deletion",
+					path: "slothlet"
+				});
 			const apply = (target) =>
 				op === "set"
 					? Reflect.set(target, prop, payload)
@@ -7461,9 +7467,26 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 */
 	const makeFrameworkView = (parts, real, receivers, detached) => {
 		const key = (detached ? "\u0002" : "") + keyOf(parts);
+		// A run's view of the framework namespace: every change refused with the namespace's error, before anything about
+		// the member is looked at (the same answer for a member the reader can't read and for a name that isn't there).
+		const namespace = !detached && parts[0] === "slothlet";
+		const refuseNamespace = (operation, prop) => {
+			throw new slothlet.SlothletError("SLOTHLET_NAMESPACE_READ_ONLY", {
+				operation,
+				path: ArrayMethods.join(typeof prop === "string" ? concatLists(parts, [prop]) : parts, ".")
+			});
+		};
 		// An array's view has an array for its target, so `Array.isArray` answers for it as for the array (#1112).
 		const arrayShell = typeof real !== "function" && Arrays.isArray(real);
 		const shell = runViewShell(typeof real === "function" ? FunctionMethods.bind(function () {}) : arrayShell ? [] : {}, real);
+		// A frozen array's `length` is reported fixed read-only (the namespace's route proxy reports it as plain JS does), so
+		// the array shell holds it so too, as the invariants then require.
+		if (arrayShell) {
+			const length = Reflect.getOwnPropertyDescriptor(real, "length");
+			if (length !== undefined && "value" in length && length.configurable === false && length.writable === false) {
+				Reflect.defineProperty(shell, "length", { __proto__: null, value: length.value, writable: false });
+			}
+		}
 		// The framework's own inspect member the shell starts with (see runViewShell): what a closing drops, unless the
 		// closing took the value's own over it (#1166).
 		const frameworkInspect = Reflect.getOwnPropertyDescriptor(shell, INSPECT_KEY)?.value;
@@ -7600,6 +7623,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// A symbol-keyed method runs for the view's run, as handOut makes it for a node's (#1277).
 			if (typeof prop === "symbol" && typeof value === "function" && !runsNoModuleCode(value)) return actingFunction(record, value);
 			if (typeof prop !== "string" || value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+			// A function's own `prototype` in the namespace is handed out as the namespace hands it out (its prototype record,
+			// which refuses every change), the object the view's `Object.getPrototypeOf` answers for its instances too, so
+			// `instanceof` and `Object.getPrototypeOf(new C()) === C.prototype` hold in a run as outside one.
+			if (namespace && prop === "prototype" && typeof real === "function") return value;
 			if (detached) {
 				// An object with internal state (a `Map`, a `Date`) answers its own methods only as itself.
 				if (hasInternalSlots(value) || isApiNode(value)) return value;
@@ -7782,6 +7809,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return read(prop, receiver);
 				},
 				set(_t, prop, value, receiver) {
+					if (namespace && receiver === view) refuseNamespace("assignment", prop);
 					// What an object inheriting from the view assigns lands on it, closed or not, before or after the run has
 					// a tree of its own (#1278).
 					if (closed()) return Reflect.set(shell, prop, value, receiver === view ? shell : receiver);
@@ -7833,6 +7861,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return define(prop, { __proto__: null, value });
 				},
 				defineProperty(_t, prop, descriptor) {
+					if (namespace) refuseNamespace("definition", prop);
 					if (closed()) return Reflect.defineProperty(shell, prop, descriptor);
 					if (forked()) {
 						const made = Reflect.defineProperty(current(), prop, descriptor);
@@ -7853,6 +7882,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return define(prop, descriptor);
 				},
 				deleteProperty(_t, prop) {
+					if (namespace) refuseNamespace("deletion", prop);
 					if (closed()) return Reflect.deleteProperty(shell, prop);
 					if (forked()) {
 						// A member the run holds non-configurably is not deleted, as on an ordinary object, whoever holds
@@ -7910,7 +7940,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (fixed && !fixed.configurable && !shellLength) return fixed;
 					const held = forked() ? Reflect.getOwnPropertyDescriptor(current(), prop) : attributes(prop);
 					if (held === undefined) return undefined;
-					if (shellLength) return { __proto__: null, ...held, value: forked() ? held.value : read(prop, view), configurable: false };
+					if (shellLength) {
+						const length = forked() ? held.value : read(prop, view);
+						// A length the namespace now reports read-only (the host froze its array after the view was made) is held
+						// read-only by the shell too, as the engine requires of what the view reports.
+						if (namespace && held.writable === false && fixed?.writable)
+							Reflect.defineProperty(shell, "length", { __proto__: null, value: length, writable: false });
+						return { __proto__: null, ...held, value: length, configurable: false };
+					}
 					// Reported configurable: the shell holds none of the members, so a fixed one could not be reported (proxy
 					// invariant); a change to it is still refused by the view.
 					if (!("value" in held)) return { __proto__: null, ...held, configurable: true };
@@ -7922,6 +7959,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return Reflect.getPrototypeOf(forked() ? current() : content());
 				},
 				setPrototypeOf(_t, prototype) {
+					if (namespace) refuseNamespace("prototype change", null);
 					if (closed()) return Reflect.setPrototypeOf(shell, prototype);
 					if (forked()) return Reflect.setPrototypeOf(current(), prototype);
 					if (!detached) return Reflect.getPrototypeOf(real) === prototype;
@@ -7937,6 +7975,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				},
 				// Closing the view fixes the members the run reads now on the view itself; the namespace stays as it is.
 				preventExtensions() {
+					if (namespace) refuseNamespace("closing", null);
 					if (closed()) return true;
 					guard(null);
 					if (forked()) Reflect.preventExtensions(current());

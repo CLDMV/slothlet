@@ -119,6 +119,8 @@
 		"HINT_LOOSE_SET_NOT_OWNED": "apiPath 为 \"P\" 的模块只能在 \"P.*\" 下写入。要在其他命名空间注册代码，请调用 api.slothlet.api.add()。",
 		"API_ROOT_CLOSED": "api 根已被密封、冻结或禁止添加新成员，因此 {operation} 无法重建它。",
 		"HINT_API_ROOT_CLOSED": "已关闭的 api 根会像已关闭的对象一样保留其成员。请使用 api.slothlet.api.reload() 重新加载某个成员，或关闭需要固定的成员而不是根。",
+		"SLOTHLET_NAMESPACE_READ_ONLY": "api.slothlet 是只读的：已拒绝对 {path} 的 {operation}。",
+		"HINT_SLOTHLET_NAMESPACE_READ_ONLY": "在所有权限模式下，框架命名空间对宿主和模块代码都是只读的：任何更改都会被拒绝。请将您自己的状态保存在 api.slothlet 之外。",
 		"LOOSE_SET_UNATTRIBUTED": "无法将对 {path} 的写入归属于单个模块：正在运行的代码与多个挂起的调用匹配，因此写入被拒绝。",
 		"HINT_LOOSE_SET_UNATTRIBUTED": "在 live 运行时中，在多个进行中调用共享的文件里恢复执行的代码无法区分。请在写入前等待该调用完成，或在只有一个 apiPath 导入的文件中执行写入。",
 		"LOOSE_SET_RESERVED_KEY": "无法在 apiPath '{path}' 中分配给保留键段 '{segment}'。__proto__、prototype 和 constructor 等名称已被阻止，以防止 API 树受到原型污染。",

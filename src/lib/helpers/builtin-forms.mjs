@@ -18,8 +18,8 @@
  * @module @cldmv/slothlet/helpers/builtin-forms
  * @internal
  */
-import { util } from "#helpers/platform";
-import { functionSource, Reflect, RegExpMethods, setFrom, SetMethods } from "#helpers/intrinsics";
+import { EventEmitter, util } from "#helpers/platform";
+import { Buffer, functionSource, Map, Reflect, RegExpMethods, Set, setFrom, SetMethods, Symbol } from "#helpers/intrinsics";
 
 /**
  * The language's own prototypes an object or function inherits from.
@@ -33,6 +33,73 @@ const BUILTIN_PROTOTYPES = setFrom([
 	Reflect.getPrototypeOf(/* v8 ignore next */ function* () {}),
 	Reflect.getPrototypeOf(/* v8 ignore next */ async function* () {})
 ]);
+
+/**
+ * The prototypes the language and the platform give every realm: each global constructor's `prototype` (the ones
+ * under a global namespace object such as `Intl` too), the prototypes of functions, generators and iterators, Node's
+ * `Buffer` and `EventEmitter`, and every prototype above those. Read once, as this file loads; a member is read only when it is a data member, so no
+ * getter runs. Code anywhere reaches these from `globalThis` already, so handing one out as it is gives no one more
+ * than it has.
+ * @type {Set<object>}
+ */
+const LANGUAGE_PROTOTYPES = (() => {
+	const found = setFrom([]);
+	const addChain = (prototype) => {
+		for (let at = prototype; at !== null && (typeof at === "object" || typeof at === "function"); at = Reflect.getPrototypeOf(at)) {
+			if (SetMethods.has(found, at)) return;
+			SetMethods.add(found, at);
+		}
+	};
+	const addConstructors = (holder, depth) => {
+		const keys = Reflect.ownKeys(holder);
+		for (let index = 0; index < keys.length; index++) {
+			const held = Reflect.getOwnPropertyDescriptor(holder, keys[index]);
+			if (held === undefined || !("value" in held)) continue;
+			const value = held.value;
+			if (typeof value === "function") {
+				const prototype = Reflect.getOwnPropertyDescriptor(value, "prototype");
+				if (prototype !== undefined && "value" in prototype && prototype.value !== null && typeof prototype.value === "object")
+					addChain(prototype.value);
+				addChain(Reflect.getPrototypeOf(value));
+			} else if (depth === 0 && value !== null && typeof value === "object" && value !== globalThis) addConstructors(value, 1);
+		}
+	};
+	addConstructors(globalThis, 0);
+	// The functions are made only to read the prototypes of what they make; none of their bodies does anything.
+	const samples = [
+		/* v8 ignore next */ function () {},
+		/* v8 ignore next */ async function () {},
+		/* v8 ignore next */ function* () {},
+		/* v8 ignore next */ async function* () {}
+	];
+	for (let index = 0; index < samples.length; index++) addChain(Reflect.getPrototypeOf(samples[index]));
+	addChain(Reflect.getPrototypeOf(samples[2]()));
+	addChain(Reflect.getPrototypeOf(samples[3]()));
+	addChain(Reflect.getPrototypeOf([][Symbol.iterator]()));
+	addChain(Reflect.getPrototypeOf(new Map().entries()));
+	addChain(Reflect.getPrototypeOf(new Set().values()));
+	addChain(Reflect.getPrototypeOf(""[Symbol.iterator]()));
+	addChain(Reflect.getPrototypeOf(/a/[Symbol.matchAll]("")));
+	// The platform's classes a global getter or a builtin module gives (Node's `Buffer`, `EventEmitter`), as slothlet took them.
+	for (let index = 0, list = [Buffer, EventEmitter]; index < list.length; index++) {
+		const prototype = typeof list[index] === "function" ? Reflect.getOwnPropertyDescriptor(list[index], "prototype") : undefined;
+		if (prototype !== undefined && "value" in prototype) addChain(prototype.value);
+	}
+	return found;
+})();
+
+/**
+ * Whether `prototype` is one the language or the platform gives every realm (see `LANGUAGE_PROTOTYPES`): `Object.prototype`,
+ * `Array.prototype`, `Function.prototype`, a generator's or an iterator's prototype, a global class's `prototype`.
+ * @param {*} prototype - The prototype.
+ * @returns {boolean} True for one of them.
+ * @example
+ * isLanguagePrototype(Array.prototype); // true
+ * isLanguagePrototype(class {}.prototype); // false
+ */
+export function isLanguagePrototype(prototype) {
+	return SetMethods.has(LANGUAGE_PROTOTYPES, prototype);
+}
 
 /**
  * Whether a name an object does not hold itself is one it inherits from the language's own prototypes, not from one

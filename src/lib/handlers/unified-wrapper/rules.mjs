@@ -62,6 +62,7 @@ import {
 	String,
 	StringMethods,
 	Symbol,
+	Symbols,
 	WeakMap,
 	WeakMapMethods,
 	WeakSet,
@@ -72,6 +73,7 @@ import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { INSTANCE_FIELD } from "#helpers/flow-stores";
 import { anyRunOpen, isRawRunView } from "#helpers/run-snapshot";
 import { inheritsBuiltin } from "#helpers/builtin-forms";
+import { internals as slothletTreeInternals } from "#helpers/slothlet-tree";
 import { internals as capabilityContextInternals } from "#helpers/capability-context";
 
 // This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
@@ -79,6 +81,66 @@ const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/rules")
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
 const { enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/handlers/unified-wrapper/rules");
+const { NAMESPACE_SHELLS } = slothletTreeInternals("lib/handlers/unified-wrapper/rules");
+
+/**
+ * The key Node's `util.inspect` reads a custom inspect hook under.
+ * @type {symbol}
+ * @private
+ */
+const VIEW_INSPECT_KEY = Symbols.for("nodejs.util.inspect.custom");
+
+/**
+ * The target a module's view of a namespace member is over: an empty value of the member's kind, so the engine checks the
+ * view's answers against it and not against the member (whose own answers run the reader's checks), and nothing behind
+ * the view is the member. A function's shell is a function of the same kind (with an own `prototype` when the member
+ * reports one, constructible when the member is), with the member's `name` and `length`; an array's is an array. The
+ * inspect hook of the member's route proxy shell is copied on, so Node formats the view as it formats the member.
+ * @param {object|Function} member - The member, as the namespace hands it out.
+ * @returns {object|Function} The shell.
+ * @private
+ */
+function viewShellOf(member) {
+	let shell;
+	if (typeof member === "function") {
+		let constructible = true;
+		try {
+			// A construct trap answers without running or reading the member: `new` refuses a target that cannot be constructed.
+			new new NativeProxy(member, { construct: () => ({}) })();
+		} catch {
+			constructible = false;
+		}
+		const prototype = Reflect.getOwnPropertyDescriptor(member, "prototype");
+		if (prototype !== undefined) {
+			// A generator function has a `prototype` and can't be constructed, as its shell.
+			shell = constructible ? function slothlet_namespaceView() {} : function* slothlet_namespaceView() {};
+			// A class's `prototype` is fixed read-only: the shell holds the very value the member reports, so the view reports
+			// and reads it as plain JS does.
+			if ("value" in prototype && prototype.configurable === false && prototype.writable === false) {
+				Reflect.defineProperty(shell, "prototype", { __proto__: null, value: prototype.value, writable: false });
+			}
+		} else shell = constructible ? FunctionMethods.bind(function slothlet_namespaceView() {}, null) : () => {};
+		for (let ofIndex = 0, ofList = ["name", "length"]; ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
+			const held = Reflect.get(member, key);
+			if (typeof held === (key === "name" ? "string" : "number")) {
+				Reflect.defineProperty(shell, key, { __proto__: null, value: held, writable: false, enumerable: false, configurable: true });
+			}
+		}
+	} else {
+		shell = Arrays.isArray(member) ? [] : {};
+		// A frozen array's `length` is reported read-only, as the shell then holds it.
+		const length = Arrays.isArray(member) ? Reflect.getOwnPropertyDescriptor(member, "length") : undefined;
+		if (length !== undefined && "value" in length && length.writable === false) {
+			Reflect.defineProperty(shell, "length", { __proto__: null, value: length.value, writable: false });
+		}
+	}
+	Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(member));
+	const routeShell = WeakMapMethods.get(NAMESPACE_SHELLS, member);
+	const hook = routeShell === undefined ? undefined : Reflect.getOwnPropertyDescriptor(routeShell, VIEW_INSPECT_KEY);
+	if (hook !== undefined) Reflect.defineProperty(shell, VIEW_INSPECT_KEY, hook);
+	return shell;
+}
 const { UNATTRIBUTED_READER } = capabilityContextInternals("lib/handlers/unified-wrapper/rules");
 
 /**
@@ -476,7 +538,11 @@ function frameworkViewOf(member, slothlet, reader, path) {
 	};
 	// A module never changes the framework's namespace, unless a host rule lifted the built-in write rules (#625): with
 	// the permission system on or off alike, only disabled leaves it open. Returns the module making the change.
-	const refuseChange = (prop) => {
+	const refuseChange = (prop, operation = "change") => {
+		// The namespace is read-only in every mode, whoever makes the change: refused here, before any rule, for every
+		// member a view stands for (an accessor's getter or setter handed out through a description included).
+		if (path === "slothlet" || StringMethods.startsWith(path, "slothlet."))
+			throw new slothlet.SlothletError("SLOTHLET_NAMESPACE_READ_ONLY", { operation, path: prop === null ? path : childPath(prop) });
 		if (!slothlet.handlers.apiManager.frameworkProtected()) return null;
 		const parts = splitText(prop === null ? path : childPath(prop), ".");
 		const writer = changeWriter(parts);
@@ -508,25 +574,49 @@ function frameworkViewOf(member, slothlet, reader, path) {
 			held: (value) => frameworkViewOf(value, slothlet, reader, path),
 			around: asReader
 		});
+	// A view of a namespace member is over a shell of its own (see viewShellOf), so every trap answers from the member and
+	// the engine checks the answers against the shell: listing the view runs the member's listing once, as the reader.
+	const namespaceView = (path === "slothlet" || StringMethods.startsWith(path, "slothlet.")) && !standsForData(member);
+	const viewTarget = namespaceView ? viewShellOf(member) : member;
 	const viewHandler = {
-		get(target, prop) {
+		get(_target, prop) {
 			refuseEnded();
 			return asReader(() => {
 				// An accessor a module placed on the namespace runs with the view as `this`, never the member behind it,
 				// which acts for no reader at all (#625).
-				const value = Reflect.get(target, prop, view);
+				// A member the view's shell holds fixed and read-only (a class's `prototype`) is read as the shell holds it.
+				if (namespaceView) {
+					const fixed = Reflect.getOwnPropertyDescriptor(viewTarget, prop);
+					if (fixed !== undefined && "value" in fixed && !fixed.configurable && !fixed.writable) return fixed.value;
+				}
+				const value = Reflect.get(member, prop, view);
 				if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
-				if (isFixed(Reflect.getOwnPropertyDescriptor(target, prop))) return value;
+				// A member the member holds fixed and read-only is read as it holds it (Proxy invariant). A namespace route
+				// proxy holds none such (its target is a shell), so the view of the namespace never asks.
+				if (!namespaceView && isFixed(Reflect.getOwnPropertyDescriptor(member, prop))) return value;
 				// What the language's own prototypes give every object or function (`constructor`, `toString`) is no member of
 				// the namespace: it reads as it is, as at an api node.
-				if (inheritsBuiltin(target, prop)) return value;
+				if (inheritsBuiltin(member, prop)) return value;
+				// A function's own `prototype` is handed out as the namespace hands it out (its prototype record), the object
+				// `Object.getPrototypeOf` answers for its instances through the view too, as a class's fixed one already is: so
+				// `instanceof` and `Object.getPrototypeOf(new C()) === C.prototype` hold for the host's instances as for the
+				// module's own. A change through it is refused by the namespace.
+				if (namespaceView && prop === "prototype" && typeof member === "function") return value;
 				return frameworkViewOf(value, slothlet, reader, childPath(prop));
 			});
 		},
-		getOwnPropertyDescriptor(target, prop) {
+		getOwnPropertyDescriptor(_target, prop) {
 			refuseEnded();
 			return asReader(() => {
-				const descriptor = Reflect.getOwnPropertyDescriptor(target, prop);
+				const descriptor = Reflect.getOwnPropertyDescriptor(member, prop);
+				// A member the view's shell holds fixed but writable that the member now reports read-only (the host froze its
+				// object after the view was made): the shell holds it read-only too, as the engine requires of what the view
+				// reports.
+				if (namespaceView && descriptor && !descriptor.configurable && "value" in descriptor && descriptor.writable === false) {
+					const there = Reflect.getOwnPropertyDescriptor(viewTarget, prop);
+					if (there !== undefined && "value" in there && there.writable && !there.configurable)
+						Reflect.defineProperty(viewTarget, prop, { __proto__: null, value: descriptor.value, writable: false });
+				}
 				if (!descriptor || !descriptor.configurable) return descriptor;
 				// An accessor's functions are members too: kept and called later, they run as the reader, and a
 				// change to them is refused like any other.
@@ -541,61 +631,83 @@ function frameworkViewOf(member, slothlet, reader, path) {
 				return { __proto__: null, ...descriptor, value: frameworkViewOf(descriptor.value, slothlet, reader, childPath(prop)) };
 			});
 		},
-		apply(target, thisArg, args) {
+		apply(_target, thisArg, args) {
 			refuseEnded();
 			// The receiver is passed as given: a view of the namespace stays the view, so a function a module placed on
 			// it never gets the member behind it, which acts for no reader at all (#625).
-			return asReader(() => Reflect.apply(target, thisArg, args));
+			return asReader(() => Reflect.apply(member, thisArg, args));
 		},
-		construct(target, args, newTarget) {
+		construct(_target, args, newTarget) {
 			refuseEnded();
-			return asReader(() => Reflect.construct(target, args, newTarget === view ? target : newTarget));
+			// A view of a namespace member is the new target, so the instance inherits the prototype the view hands out.
+			return asReader(() => Reflect.construct(member, args, namespaceView ? newTarget : newTarget === view ? member : newTarget));
 		},
-		set(target, prop, value) {
+		set(_target, prop, value, receiver) {
 			refuseEnded();
-			refuseChange(prop);
-			return asReader(() => Reflect.set(target, prop, unwrap(value)));
+			// An object inheriting from the view assigns as plain JS does, from what the reader is shown of the member (see
+			// the namespace's route proxy): onto the inheritor past a member it isn't shown or a writable one, refused past a
+			// read-only one, and an accessor's setter refuses (it is the assignment).
+			if (namespaceView && receiver !== view) {
+				const shown = Reflect.getOwnPropertyDescriptor(view, prop);
+				if (shown !== undefined) {
+					if (!("value" in shown)) {
+						if (shown.set === undefined) return false;
+						refuseChange(prop, "assignment");
+					}
+					if (!shown.writable) return false;
+				}
+				return Reflect.set(Objects.create(null), prop, value, receiver);
+			}
+			refuseChange(prop, "assignment");
+			return asReader(() => Reflect.set(member, prop, unwrap(value)));
 		},
-		defineProperty(target, prop, descriptor) {
+		defineProperty(_target, prop, descriptor) {
 			refuseEnded();
-			refuseChange(prop);
+			refuseChange(prop, "definition");
 			// A name with the framework's prefix is absorbed as the node's own definition absorbs it (see absorbsFrameworkName).
-			const absorbed = absorbsFrameworkName(target, prop, descriptor);
+			const absorbed = absorbsFrameworkName(member, prop, descriptor);
 			if (absorbed !== undefined) return absorbed;
-			return asReader(() => Reflect.defineProperty(target, prop, descriptor));
+			return asReader(() => Reflect.defineProperty(member, prop, descriptor));
 		},
-		deleteProperty(target, prop) {
+		deleteProperty(_target, prop) {
 			refuseEnded();
-			refuseChange(prop);
-			return asReader(() => Reflect.deleteProperty(target, prop));
+			refuseChange(prop, "deletion");
+			return asReader(() => Reflect.deleteProperty(member, prop));
 		},
-		setPrototypeOf(target, proto) {
+		setPrototypeOf(_target, proto) {
 			refuseEnded();
-			refuseChange(null);
-			return asReader(() => Reflect.setPrototypeOf(target, proto));
+			refuseChange(null, "prototype change");
+			return asReader(() => Reflect.setPrototypeOf(member, proto));
 		},
-		preventExtensions(target) {
+		preventExtensions(_) {
 			refuseEnded();
-			refuseChange(null);
-			return asReader(() => Reflect.preventExtensions(target));
+			refuseChange(null, "closing");
+			return asReader(() => Reflect.preventExtensions(member));
 		},
-		// `in`, and asking for the prototype or extensibility, answer as the member does while the instance runs. A bare
-		// list of its names has no trap: with one the engine checks each fixed member against the member itself, which the
-		// built-in rules refuse module code (a function's `prototype`). Listing with descriptors is refused above.
-		has(target, prop) {
+		// `in`, and asking for the prototype or extensibility, answer as the member does while the instance runs, `in` as the
+		// reader, as a read does.
+		has(_target, prop) {
 			refuseEnded();
-			return Reflect.has(target, prop);
+			return asReader(() => Reflect.has(member, prop));
 		},
-		getPrototypeOf(target) {
+		getPrototypeOf(_) {
 			refuseEnded();
-			return Reflect.getPrototypeOf(target);
+			return Reflect.getPrototypeOf(member);
 		},
-		isExtensible(target) {
+		isExtensible(_) {
 			refuseEnded();
-			return Reflect.isExtensible(target);
+			return Reflect.isExtensible(member);
 		}
 	};
-	const view = standsForData(member) ? enrollFront(member, viewHandler, brandRoute) : new NativeProxy(member, viewHandler);
+	// A view of a namespace member lists as the reader, as it reads; the engine checks the list against the view's shell.
+	// Any other view has no listing trap: with one the engine would check each fixed member against the member itself.
+	if (namespaceView) {
+		viewHandler.ownKeys = () => {
+			refuseEnded();
+			return asReader(() => Reflect.ownKeys(member));
+		};
+	}
+	const view = standsForData(member) ? enrollFront(member, viewHandler, brandRoute) : new NativeProxy(viewTarget, viewHandler);
 	WeakMapMethods.set(byReader, reader, view);
 	WeakMapMethods.set(FRAMEWORK_VIEW_TARGETS, view, member);
 	return view;

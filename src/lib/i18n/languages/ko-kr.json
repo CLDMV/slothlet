@@ -119,6 +119,8 @@
 		"HINT_LOOSE_SET_NOT_OWNED": "apiPath가 \"P\"인 모듈은 \"P.*\" 아래에만 쓸 수 있습니다. 다른 네임스페이스에 코드를 등록하려면 api.slothlet.api.add()를 호출하세요.",
 		"API_ROOT_CLOSED": "api 루트가 봉인, 동결되었거나 새 멤버에 닫혀 있어 {operation}(으)로 다시 구성할 수 없습니다.",
 		"HINT_API_ROOT_CLOSED": "닫힌 api 루트는 닫힌 객체처럼 가진 멤버를 그대로 유지합니다. api.slothlet.api.reload()로 멤버를 다시 로드하거나, 루트 대신 고정할 멤버를 닫으세요.",
+		"SLOTHLET_NAMESPACE_READ_ONLY": "api.slothlet은 읽기 전용입니다: {path}에 대한 {operation}이(가) 거부되었습니다.",
+		"HINT_SLOTHLET_NAMESPACE_READ_ONLY": "프레임워크 네임스페이스는 모든 권한 모드에서 호스트와 모듈 코드에 대해 읽기 전용이며, 모든 변경이 거부됩니다. 자체 상태는 api.slothlet 밖에 보관하세요.",
 		"LOOSE_SET_UNATTRIBUTED": "{path}에 대한 쓰기를 하나의 모듈로 귀속할 수 없습니다. 실행 중인 코드가 일시 중단된 여러 호출과 일치하므로 쓰기가 거부됩니다.",
 		"HINT_LOOSE_SET_UNATTRIBUTED": "live 런타임에서는 진행 중인 여러 호출이 공유하는 파일에서 재개된 코드를 구별할 수 없습니다. 쓰기 전에 호출을 기다리거나, 하나의 apiPath만 가져오는 파일에서 쓰기를 수행하세요.",
 		"LOOSE_SET_RESERVED_KEY": "apiPath '{path}'의 예약된 키 세그먼트 '{segment}'에 할당할 수 없습니다. __proto__, prototype, constructor와 같은 이름은 API 트리의 프로토타입 오염을 방지하기 위해 차단됩니다.",

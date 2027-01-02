@@ -2597,7 +2597,9 @@ function selfRootView(slothlet, reader) {
 	};
 	// A symbol key, like a change to the root itself, is held to the root's own path: only who owns the whole
 	// tree changes it (#625).
-	const assertChange = (prop) => {
+	const assertChange = (prop, operation = "change") => {
+		// The framework namespace is read-only for everyone, in every mode, before any rule (as at `self` and the api root).
+		if (prop === "slothlet") throw new slothlet.SlothletError("SLOTHLET_NAMESPACE_READ_ONLY", { operation, path: "slothlet" });
 		const parts = typeof prop === "string" ? [prop] : [];
 		const writer = selfRootWriter(slothlet, reader, parts);
 		if (writer !== null) slothlet.handlers.apiManager.assertOwnedWrite(parts, writer);
@@ -2627,6 +2629,7 @@ function selfRootView(slothlet, reader) {
 				// root is not what is written.
 				if (receiver !== view) return Reflect.set(target, prop, value, receiver);
 				value = unwrapSelfView(value);
+				if (prop === "slothlet") assertChange(prop, "assignment");
 				if (typeof prop === "symbol") {
 					assertChange(prop);
 					return Reflect.set(target, prop, value, receiver);
@@ -2634,7 +2637,7 @@ function selfRootView(slothlet, reader) {
 				return slothlet.handlers.apiManager.setOwnedProperty(prop, value, selfRootWriter(slothlet, reader, [prop]));
 			},
 			defineProperty(target, prop, descriptor) {
-				const writer = assertChange(prop);
+				const writer = assertChange(prop, "definition");
 				// A name with the framework's prefix is absorbed as the node's own definition absorbs it (see absorbsFrameworkName).
 				const absorbed = absorbsFrameworkName(target, prop, descriptor);
 				if (absorbed !== undefined) return absorbed;
@@ -2654,7 +2657,7 @@ function selfRootView(slothlet, reader) {
 				return Reflect.defineProperty(target, prop, descriptor);
 			},
 			deleteProperty(target, prop) {
-				assertChange(prop);
+				assertChange(prop, "deletion");
 				return Reflect.deleteProperty(target, prop);
 			},
 			setPrototypeOf(target, proto) {

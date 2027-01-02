@@ -119,6 +119,8 @@
 		"HINT_LOOSE_SET_NOT_OWNED": "Un module dont l’apiPath est \"P\" ne peut écrire que sous \"P.*\". Pour enregistrer du code dans un autre espace de noms, appelez api.slothlet.api.add().",
 		"API_ROOT_CLOSED": "La racine de l’api est scellée, gelée ou fermée à de nouveaux membres, donc {operation} ne peut pas la reconstruire.",
 		"HINT_API_ROOT_CLOSED": "Une racine d’api fermée garde les membres qu’elle contient, comme un objet fermé. Rechargez un membre avec api.slothlet.api.reload(), ou fermez les membres à figer plutôt que la racine.",
+		"SLOTHLET_NAMESPACE_READ_ONLY": "api.slothlet est en lecture seule : l'opération {operation} sur {path} est refusée.",
+		"HINT_SLOTHLET_NAMESPACE_READ_ONLY": "L'espace de noms du framework est en lecture seule pour l'hôte et pour le code des modules dans tous les modes de permissions : toute modification est refusée. Conservez votre propre état en dehors de api.slothlet.",
 		"LOOSE_SET_UNATTRIBUTED": "Une écriture sur {path} ne peut être attribuée à un seul module : le code en cours correspond à plusieurs appels suspendus, l’écriture est donc refusée.",
 		"HINT_LOOSE_SET_UNATTRIBUTED": "Avec le runtime live, le code qui reprend dans un fichier partagé par plusieurs appels en cours ne peut pas être distingué. Attendez la fin de l’appel avant d’écrire, ou placez l’écriture dans un fichier qu’un seul apiPath importe.",
 		"LOOSE_SET_RESERVED_KEY": "Impossible d’assigner au segment de clé réservée '{segment}' dans apiPath '{path}'. Les noms tels que __proto__, prototype et constructor sont bloqués pour éviter la pollution du prototype de l’arbre d’API.",

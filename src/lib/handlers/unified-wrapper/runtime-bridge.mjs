@@ -263,6 +263,8 @@ function contextReadAsDefiner(contextProxy, prop) {
  */
 function assertFrameworkRootChange(slothlet, prop) {
 	if (typeof prop !== "string" || !SetMethods.has(SELF_FRAMEWORK_ROOTS, prop)) return;
+	// The framework namespace is read-only for everyone, in every mode: refused before any rule.
+	if (prop === "slothlet") throw new slothlet.SlothletError("SLOTHLET_NAMESPACE_READ_ONLY", { operation: "change", path: "slothlet" });
 	if (slothlet.handlers.apiManager.frameworkProtected()) {
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 		if (identity?.unresolved) {
@@ -444,6 +446,8 @@ function runtimeTraps(contextManager, runtime) {
 		// A change to `self` itself follows the rule a top-level `self.X = …` does and lands on the running
 		// instance's api, never on the object behind `self`, which every module of every instance shares (#625).
 		deleteProperty(_, prop) {
+			// The framework namespace is read-only for everyone, in every mode, before any rule (see assertFrameworkRootChange).
+			if (prop === "slothlet") throw new SlothletError("SLOTHLET_NAMESPACE_READ_ONLY", { operation: "deletion", path: "slothlet" });
 			const { ctx, read } = asDefiner(prop, (self) => Reflect.deleteProperty(self, prop), false);
 			if (read) return read.value;
 			if (!ctx) {
@@ -452,6 +456,8 @@ function runtimeTraps(contextManager, runtime) {
 			return Reflect.deleteProperty(selfChangeTarget(ctx, prop), prop);
 		},
 		defineProperty(_, prop, descriptor) {
+			// The framework namespace is read-only for everyone, in every mode, before any rule (see assertFrameworkRootChange).
+			if (prop === "slothlet") throw new SlothletError("SLOTHLET_NAMESPACE_READ_ONLY", { operation: "definition", path: "slothlet" });
 			const { ctx, read } = asDefiner(prop, (self) => Reflect.defineProperty(self, prop, descriptor), false);
 			if (read) return read.value;
 			if (!ctx) {

@@ -119,6 +119,8 @@
 		"HINT_LOOSE_SET_NOT_OWNED": "Um módulo cujo apiPath é \"P\" só pode escrever sob \"P.*\". Para registrar código em outro namespace, chame api.slothlet.api.add().",
 		"API_ROOT_CLOSED": "A raiz da api está selada, congelada ou fechada a novos membros, então {operation} não pode reconstruí-la.",
 		"HINT_API_ROOT_CLOSED": "Uma raiz de api fechada mantém os membros que contém, como um objeto fechado. Recarregue um membro com api.slothlet.api.reload(), ou feche os membros que deseja fixar em vez da raiz.",
+		"SLOTHLET_NAMESPACE_READ_ONLY": "api.slothlet é somente leitura: a operação {operation} em {path} foi recusada.",
+		"HINT_SLOTHLET_NAMESPACE_READ_ONLY": "O namespace do framework é somente leitura para o host e para o código dos módulos em todos os modos de permissão: qualquer alteração é recusada. Mantenha seu próprio estado fora de api.slothlet.",
 		"LOOSE_SET_UNATTRIBUTED": "Uma escrita em {path} não pode ser atribuída a um único módulo: o código em execução corresponde a várias chamadas suspensas, por isso a escrita é recusada.",
 		"HINT_LOOSE_SET_UNATTRIBUTED": "No runtime live, o código que retoma em um arquivo compartilhado por várias chamadas em andamento não pode ser distinguido. Aguarde a chamada antes de escrever, ou faça a escrita em um arquivo que apenas um apiPath importa.",
 		"LOOSE_SET_RESERVED_KEY": "Não é possível atribuir ao segmento de chave reservado '{segment}' no apiPath '{path}'. Nomes como __proto__, prototype e constructor estão bloqueados para evitar a poluição do prototype da árvore da API.",
