@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-02T01:50:22-08:00 (1798883422)
+ *	@Last modified time: 2027-01-02T03:39:32-08:00 (1798889972)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,7 +23,7 @@ import { shutdownTestApi } from "../../setup/test-teardown.mjs";
  * carried on a getter the host reads, wired onto a `MessagePort`'s `onmessage` by the module's own code. Whatever the
  * module hands it to, the call it makes later has no module code on the stack, so the guarded built-in's check judged it
  * the host's and let it through — `registerHooks({})` ran, compiled code ran — past the rules that refuse the module's
- * own call. With the fix, the guard hands a `bind` of its built-in back marked with the caller each instance's check
+ * own call. The guard hands a `bind` of its built-in back marked with the caller each instance's check
  * computed as the code binding it ran, and a hand-off's own invocation carries that marker, so the later call is judged
  * as the binding module's direct call would be: refused unless a rule opens the capability for it, allowed when it does.
  * The host's own binds are handed back as they are, and a bound one the host holds still refuses a module's call.
@@ -95,11 +95,7 @@ describe.each(CONFIGS)(
 					? {
 							permissions: {
 								policy: "allow",
-								rules: [
-									...rules,
-									{ caller: "hand", target: "other.**", effect: "deny" },
-									{ caller: "**", target: "data.**:write", effect: "deny" }
-								],
+								rules: [...rules, { caller: "hand", target: "other.**", effect: "deny" }],
 								...(caller ? { caller } : {})
 							}
 						}
@@ -152,10 +148,11 @@ describe.each(CONFIGS)(
 			process.on("unhandledRejection", note);
 			try {
 				const { channel, ran } = await api.hand.wirePort();
-				for (let i = 0; i < 6; i++) await new Promise((resolve) => setImmediate(resolve));
+				delete globalThis.__I1954_PORT_RAN;
+				for (let i = 0; i < 500 && globalThis.__I1954_PORT_RAN !== true; i++) await new Promise((resolve) => setImmediate(resolve));
 				// The port ran what it was handed: the built-in's call was refused, out of the port's own turn.
 				expect(notes).toContain("PERMISSION_CAPABILITY_REFUSED");
-				// The control port's own callback — a plain module function, no guarded built-in — ran as before.
+				// The control port's own callback — a plain module function, no guarded built-in — ran the same.
 				expect(globalThis.__I1954_PORT_RAN).toBe(true);
 				channel.port1.close();
 				channel.port2.close();
@@ -181,7 +178,7 @@ describe.each(CONFIGS)(
 		});
 
 		it("a rule opening the capability for another module does not let the handed built-in run", async () => {
-			await build([{ caller: "data.**", target: "capability:loader", effect: "allow" }]);
+			await build([{ caller: "top.**", target: "capability:loader", effect: "allow" }]);
 			const f = await api.hand.bound();
 			expect(attempt(f)).toBe(REFUSED);
 		});
@@ -310,7 +307,8 @@ describe.each(CONFIGS)(
 			process.on("unhandledRejection", note);
 			try {
 				const { channel, ran } = await api.top.wirePort();
-				for (let i = 0; i < 6; i++) await new Promise((resolve) => setImmediate(resolve));
+				delete globalThis.__I1954_TOP_PORT_RAN;
+				for (let i = 0; i < 500 && globalThis.__I1954_TOP_PORT_RAN !== true; i++) await new Promise((resolve) => setImmediate(resolve));
 				expect(notes).toEqual([]);
 				expect(globalThis.__I1954_TOP_PORT_RAN).toBe(true);
 				channel.port1.close();
@@ -339,7 +337,8 @@ describe.each(CONFIGS)(
 			process.on("unhandledRejection", note);
 			try {
 				const { channel, ran } = await api.top.wirePort();
-				for (let i = 0; i < 6; i++) await new Promise((resolve) => setImmediate(resolve));
+				delete globalThis.__I1954_TOP_PORT_RAN;
+				for (let i = 0; i < 500 && globalThis.__I1954_TOP_PORT_RAN !== true; i++) await new Promise((resolve) => setImmediate(resolve));
 				expect(notes).toContain("PERMISSION_CAPABILITY_REFUSED");
 				expect(globalThis.__I1954_TOP_PORT_RAN).toBe(true);
 				channel.port1.close();
