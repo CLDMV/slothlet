@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T21:30:12-08:00 (1798867812)
+ *	@Last modified time: 2027-01-01T23:42:56-08:00 (1798875776)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -69,6 +69,7 @@ import {
 	RegExpMethods,
 	StringMethods,
 	Symbol,
+	PrototypeFunctions,
 	Symbols,
 	URL,
 	URLMethods,
@@ -168,10 +169,30 @@ function runtime_handoffCallers() {
 		// A caller the machinery could not place, or a module's own, is what the hand-off runs as. The host's (null) is
 		// not: that instance is not the binding one.
 		if (caller === null) continue;
+		// A file's top level binding while the file loads is read as unattributed, and by the time the hand-off runs
+		// nothing is loading: the load's paths and file are read here, at the bind, and kept with the record, so the
+		// call judges them as the file's direct call is judged (#1954). No load answering at the bind stays refused, as
+		// an unattributed caller is.
+		const record = caller === UNATTRIBUTED_READER ? loadOfBind(of) : caller;
 		if (callers === null) callers = new WeakMap();
-		WeakMapMethods.set(callers, of, caller);
+		WeakMapMethods.set(callers, of, record);
 	}
 	return callers;
+}
+
+/**
+ * The record a hand-off bound by a loading file's top level carries: the load the file's own direct call would be
+ * judged by, with its paths and its file, marked as the unattributed reader the bind was read as. Null when no load
+ * answers at the bind — the hand-off then keeps the plain unattributed reader, which is refused at the call.
+ * @param {object} slothlet - The instance whose file is binding.
+ * @returns {object|object} The record, or the plain unattributed reader.
+ * @private
+ */
+function loadOfBind(slothlet) {
+	const load = runtime_loadingFileRunning(slothlet);
+	return load?.paths?.length
+		? { __proto__: null, reader: UNATTRIBUTED_READER, paths: copyList(load.paths), path: load.path }
+		: UNATTRIBUTED_READER;
 }
 
 /**
@@ -686,7 +707,11 @@ function runtime_guarded(target, layer, check, constructorOfFunctions = false) {
 				});
 				Objects.defineProperty(handed, Symbol.hasInstance, {
 					__proto__: null,
-					value: (instance) => instance instanceof bound,
+					// Asked on the hand-off itself it answers as the bound one does; asked on a subclass of it, the ordinary
+					// answer — the subclass decides its own instances (#1954).
+					value: function handedHasInstance(instance) {
+						return this === handed ? instance instanceof bound : Reflect.apply(PrototypeFunctions.Function.hasInstance, this, [instance]);
+					},
 					writable: false,
 					enumerable: false,
 					configurable: false
@@ -1339,9 +1364,11 @@ function assertCapability(slothlet, name, route, moduleFile = null, filename = n
 	}
 	// A file's own top-level code as it first loads, or an import it links, before any node stands for it: decided as the
 	// file's module path (S4), as the loader reads it ahead of the build. Code that names no file loading (a helper's top
-	// level, code no load accounts for) stays refused.
-	if (caller === UNATTRIBUTED_READER) {
-		const load = runtime_loadingFileRunning(slothlet, moduleFile);
+	// level, code no load accounts for) stays refused. A hand-off a loading file's top level bound carries the load's
+	// paths and file with it (#1954): by the call nothing is loading, so its record answers them, and they are judged
+	// here as the file's own direct call is.
+	if (caller === UNATTRIBUTED_READER || caller?.reader === UNATTRIBUTED_READER) {
+		const load = caller === UNATTRIBUTED_READER ? runtime_loadingFileRunning(slothlet, moduleFile) : caller;
 		if (load?.paths?.length) {
 			permissionManager.assertCapabilityForPaths(load.paths, askedName, asked);
 			if (filename !== null && namesForeignFile(filename, load.path)) {
