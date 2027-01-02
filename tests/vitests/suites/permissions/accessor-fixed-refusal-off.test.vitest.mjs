@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T13:55:20-08:00 (1798840520)
+ *	@Last modified time: 2027-01-01T20:50:42-08:00 (1798865442)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -353,5 +353,17 @@ describe.each(matrix)("a fixing definition that supplies a function > $permissio
 				expect(handed.set).toEqual(setDeniedFor(kind));
 			}
 		);
+		// The two steps the hint names, on a new member: the accessor keeps its functions and is described non-configurable.
+		it("a new member defined with { get, set, configurable: true } and fixed after answers its getter and describes configurable: false", async () => {
+			await build();
+			const node = api.m.obj;
+			expect(make(node, "nw", specOf("both+config"), "defineProperty")).toBe(true);
+			expect(make(node, "nw", specOf("fix"), "defineProperty")).toBe(true);
+			expect(node.nw).toBe("got");
+			const d = Object.getOwnPropertyDescriptor(node, "nw");
+			expect(d.configurable).toBe(false);
+			expect(d.get).toBeTypeOf("function");
+			expect(d.set).toBeTypeOf("function");
+		});
 	});
 });

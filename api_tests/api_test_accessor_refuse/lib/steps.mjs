@@ -88,6 +88,8 @@ export function specOf(name) {
 			return { set: S };
 		case "both+missing":
 			return { get: G, set: S, enumerable: true };
+		case "both+config":
+			return { get: G, set: S, configurable: true };
 		case "get2":
 			return { get: G2 };
 		case "data+fix":
