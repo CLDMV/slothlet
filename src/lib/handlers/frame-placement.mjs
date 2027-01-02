@@ -2228,7 +2228,13 @@ function createFramePlacer(candidates) {
 		// A CommonJS leaf's file carries no tags: the scope its script names stands for them (see runtime_scriptScopeOf), so
 		// code of a copy a reload or restart replaced is told from the current copy's as an ES module's is.
 		const scope = runtime_frameInstanceTag(frame.line) ? null : runtime_scopeOf(frame, false);
-		const frameInstance = runtime_frameInstanceTag(frame.line) ?? scope?.instance ?? null;
+		// A reload keeps the instance: code of a copy it replaced runs in the calls of the current one, unless a call of its
+		// own copy is among them.
+		const frameInstance =
+			runtime_frameInstanceTag(frame.line) ??
+			(scope === null || SetMethods.has(families, scope.instance)
+				? (scope?.instance ?? null)
+				: (ArrayMethods.find(setToArray(families), (family) => runtime_sameRun(family, scope.instance)) ?? scope.instance));
 		// In Node slothlet loads every ES module of an instance under its tag, and knows its CommonJS files: an
 		// untagged frame at a module's file is another copy of it — a package's or the host's own import — so
 		// it is code no call accounts for, not that module's.
