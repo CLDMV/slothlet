@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-02T02:14:11-08:00 (1798884851)
+ *	@Last modified time: 2027-01-02T04:33:25-08:00 (1798893205)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -342,8 +342,8 @@ const SELF_VIEW_READERS = new WeakMap();
 /**
  * The node each live-identity value (a class instance, an EventEmitter) was called on as `this`, kept
  * when the wrapper hands the value itself to a method as its receiver (#590, #340), so the value coming
- * back through `self` is held to the node's rule ({@link selfView}).
- * @type {WeakMap<object, object>}
+ * back through `self` is held to the node's rule ({@link selfView}). Kept by value, then by instance.
+ * @type {WeakMap<object, WeakMap<object, object>>}
  */
 const SELF_INSTANCE_NODES = new WeakMap();
 
@@ -3562,8 +3562,9 @@ function atClassSite(slothlet, shown) {
  * Every api path each prototype of a module's has been read at (#667): a class's `prototype` under each name the class
  * is exported as, an instance's prototype at its class's `prototype`, or an instance's own prototype at the instance's
  * path when its class cannot be told. A read is decided at the path it is made at; a holder handing the object on
- * hands it as reading it at each of them would ({@link prototypeHandedTo}).
- * @type {WeakMap<object, {slothlet: object, sites: Map<string, {parts: string[], key: string, prop: string|null}>}>}
+ * hands it as reading it at each of them would ({@link prototypeHandedTo}). The entry is the record of the instance that
+ * recorded the prototype first; `others` holds every other instance's own, by instance.
+ * @type {WeakMap<object, {slothlet: object, sites: Map<string, {parts: string[], key: string, prop: string|null}>, others: WeakMap<object, object>|null}>}
  * @private
  */
 const PROTOTYPE_PATHS = new WeakMap();

@@ -1637,7 +1637,7 @@ function borrowedByReader(wrapper) {
  * @returns {*} The node.
  * @private
  */
-function instanceNodeOf(real) {
+function viewNodeOf(real) {
 	let raw = unwrapSelfView(real);
 	while (raw !== null && typeof raw === "object" && WeakMapMethods.has(RUN_VIEW_REALS, raw))
 		raw = unwrapSelfView(WeakMapMethods.get(RUN_VIEW_REALS, raw));
@@ -4507,7 +4507,7 @@ function privateCallReceiverOf(thisArg) {
 	if (thisArg === null || (typeof thisArg !== "object" && typeof thisArg !== "function")) return null;
 	if (!WeakMapMethods.has(RUN_VIEW_REALS, thisArg)) return null;
 	// A run opened in another reads through its parent's view: the instance is behind the outer run's view.
-	return privateCallReceiver(instanceNodeOf(WeakMapMethods.get(RUN_VIEW_REALS, thisArg)));
+	return privateCallReceiver(viewNodeOf(WeakMapMethods.get(RUN_VIEW_REALS, thisArg)));
 }
 
 /**
@@ -5466,7 +5466,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {{answer: *}|null} The answer, or null when the node adopted none there or nothing was saved.
 		 */
 		const heldAtStart = (prop) => {
-			const node = atInstanceRoot || real === undefined || real === null ? null : nodeWrapperOf(instanceNodeOf(real));
+			const node = atInstanceRoot || real === undefined || real === null ? null : nodeWrapperOf(viewNodeOf(real));
 			if (node === null || !moduleAdopts(node, prop)) return null;
 			return accessorAtStart(node, prop, snap, nodeVersion(node.____slothletInternal.proxy ?? node, snap));
 		};
@@ -5477,7 +5477,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 */
 		const startedAccessor = (prop) => {
 			const held = heldAtStart(prop)?.answer?.descriptor;
-			return held === undefined ? null : { wrapper: nodeWrapperOf(instanceNodeOf(real)), get: held.get, set: held.set };
+			return held === undefined ? null : { wrapper: nodeWrapperOf(viewNodeOf(real)), get: held.get, set: held.set };
 		};
 		/**
 		 * The accessor that answers for one of the node's: the one the decision names when the module's object holds another.
@@ -6340,7 +6340,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (extract) return;
 			if (real === undefined || real === null || typeof prop !== "string") return;
 			Reflect.get(real, prop);
-			const gate = atInstanceRoot ? rootGate(slothlet) : nodeWrapperOf(instanceNodeOf(real));
+			const gate = atInstanceRoot ? rootGate(slothlet) : nodeWrapperOf(viewNodeOf(real));
 			if (gate) enforceRead(gate, prop, unwrapSelfView(value));
 		};
 		// Whether the view reads the node's prototypes as of the run's start (see inheritedAtStart): what it reads
@@ -6369,7 +6369,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const thisArg = instance === null ? receiver : instance;
 			const got = from === null ? undefined : Reflect.get(from, prop, thisArg);
 			const value = got === thisArg ? receiver : got;
-			const gate = typeof prop === "string" ? nodeWrapperOf(instanceNodeOf(real)) : null;
+			const gate = typeof prop === "string" ? nodeWrapperOf(viewNodeOf(real)) : null;
 			if (gate) enforceRead(gate, prop, value);
 			// What an accessor up the chain answered is handed out as a getter's answer is (#1469).
 			if (gate && value !== null && (typeof value === "object" || typeof value === "function") && got !== thisArg) {
@@ -6512,7 +6512,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// the chain the value inherits from answers, as it does on the plain object (#1445). A run opened in
 					// this one reads the chain off the node the outer view fronts (#1445).
 					const version = snapshotOf();
-					const inherited = inheritedAtStart(instanceNodeOf(real), version, snap, prop, true);
+					const inherited = inheritedAtStart(viewNodeOf(real), version, snap, prop, true);
 					if (inherited !== undefined && inherited.found) return inheritedRead(prop, inherited.from, receiver, extract);
 					return undefined;
 				}
@@ -6650,7 +6650,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// asked here once, never a second time beside it. A class's data method at the key is not stood down
 					// to: it is behavior the run read as of its start, and a member the instance put over it since does
 					// not reach the run — the run calls the method as of its start (see inheritedAtStart).
-					const inherited = inheritedAtStart(instanceNodeOf(real), version, snap, prop, true);
+					const inherited = inheritedAtStart(viewNodeOf(real), version, snap, prop, true);
 					const startDescribed =
 						inherited !== undefined && inherited.found ? Reflect.getOwnPropertyDescriptor(inherited.from, prop) : undefined;
 					const startAccessorHeld = startDescribed !== undefined && typeof startDescribed.get === "function";
@@ -6661,7 +6661,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (inherited !== undefined && inherited.found && !unawareOwn && startAccessorHeld) {
 						return inheritedRead(prop, inherited.from, receiver, extract);
 					}
-					if ((inherited === undefined || !inherited.found) && holdsOwnMember(instanceNodeOf(real), prop)) {
+					if ((inherited === undefined || !inherited.found) && holdsOwnMember(viewNodeOf(real), prop)) {
 						gateShadow(prop, undefined, extract);
 						return undefined;
 					}
@@ -6686,7 +6686,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					);
 				} else if (held !== undefined && !held.live) {
 					// The walk takes the member's data by the node's extract read, with no getter run and no gate made.
-					const read = extract ? WeakMapMethods.get(EXTRACT_MEMBERS, nodeWrapperOf(instanceNodeOf(real)) ?? real) : undefined;
+					const read = extract ? WeakMapMethods.get(EXTRACT_MEMBERS, nodeWrapperOf(viewNodeOf(real)) ?? real) : undefined;
 					const live = read !== undefined ? read(prop) : throughRunView(() => Reflect.get(real, prop));
 					if (sameSnapshotMember(live, held.value)) return handOut(prop, asRead(live), local);
 					const gate = nodeWrapperOf(real);
@@ -6950,7 +6950,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// the instance is the run's too.
 			let instanceMade = false;
 			if (host && !forked() && borrowedHere() && hostWritesHere()) {
-				const raw = instanceNodeOf(real);
+				const raw = viewNodeOf(real);
 				// A node fronting a module's own Proxy: the Proxy's trap runs on the instance, and what it writes on the nodes it
 				// captured is kept by the run (see mirrorHostChange).
 				const holder = nodeWrapperOf(real);
@@ -7085,8 +7085,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (base !== null && !("value" in base) && base.set === recordedRaw.set) recorded = undefined;
 				}
 				// The node the view reads through: for a run opened in this one, the instance behind the outer run's view,
-				// whose chain the receiver's own chain ends in (#1445, see instanceNodeOf).
-				const effective = instanceNodeOf(real);
+				// whose chain the receiver's own chain ends in (#1445, see viewNodeOf).
+				const effective = viewNodeOf(real);
 				// An accessor the record holds with a setter of its own is the run's own, which the node holds nothing of:
 				// its setter runs on the view. One with none refuses the write, as on a plain object.
 				if (recorded !== undefined && recorded !== null && !("value" in recorded)) {
@@ -7108,7 +7108,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// answers PERMISSION_DENIED however it holds the write, as the write the run makes itself does —
 							// at the root too, where outside the run the write check refuses before a missing setter
 							// answers it (#1793).
-							const heldHolder = nodeWrapperOf(instanceNodeOf(real));
+							const heldHolder = nodeWrapperOf(viewNodeOf(real));
 							if (heldHolder !== null) assertOwnedWrite(heldHolder, prop);
 							mayWriteSetter(prop, payload);
 							if (typeof held.set !== "function") return false;
@@ -7118,7 +7118,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						if (held !== undefined) {
 							// The ownership and permission check comes before the refusal (#1601): a member the rule denies
 							// answers PERMISSION_DENIED however it holds the write, as the write the run makes itself does.
-							const heldHolder = nodeWrapperOf(instanceNodeOf(real));
+							const heldHolder = nodeWrapperOf(viewNodeOf(real));
 							if (heldHolder !== null) assertOwnedWrite(heldHolder, prop);
 							mayWriteSetter(prop, payload);
 							if (!held.writable) return false;
@@ -7595,7 +7595,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// The host's prototype change or closing through a view of a key the run borrows (#936) reaches the instance's node,
 			// as the host's change through api does, and is kept by the run too (see change).
 			if (host && !forked() && borrowedHere() && borrowHostWriter(real)) {
-				const raw = instanceNodeOf(real);
+				const raw = viewNodeOf(real);
 				HOST_CHANGE_DEPTH++;
 				let done;
 				try {
@@ -7884,7 +7884,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @throws {SlothletError} When the writer may not write it.
 		 */
 		const mayWriteSetter = (prop, ___value) => {
-			const gate = real === undefined ? null : nodeWrapperOf(instanceNodeOf(real));
+			const gate = real === undefined ? null : nodeWrapperOf(viewNodeOf(real));
 			const anchor = gate ?? rootGate(slothlet);
 			// The path is this view's own: a node not loaded yet is held by its parent's wrapper, whose path is another member's.
 			assertOwnedWriteAt(anchor, typeof prop === "string" ? concatLists(parts, [prop]) : parts);
@@ -7898,7 +7898,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @throws {SlothletError} When the writer may not call the node.
 		 */
 		const mayCallSetter = (prop, value) => {
-			const gate = real === undefined ? null : nodeWrapperOf(instanceNodeOf(real));
+			const gate = real === undefined ? null : nodeWrapperOf(viewNodeOf(real));
 			const anchor = gate ?? rootGate(slothlet);
 			if (parts.length !== 0) enforceCallAtPath(anchor, ArrayMethods.join(parts, "."), [value]);
 		};
@@ -7916,7 +7916,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 */
 		const runSetter = (prop, set, receiver, value, accessor = null) => {
 			mayCallSetter(prop, value);
-			const gate = real === undefined || atInstanceRoot ? null : nodeWrapperOf(instanceNodeOf(real));
+			const gate = real === undefined || atInstanceRoot ? null : nodeWrapperOf(viewNodeOf(real));
 			if (gate !== null) runViewAccessor(accessor ?? { wrapper: gate }, prop, set, receiver, [value]);
 			else {
 				const instance = privateCallReceiverOf(receiver);
@@ -8002,7 +8002,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (typeof node.set !== "function") return false;
 					// A write at the node's real path, as a write by direct path makes it: a reference stored at another path reaches
 					// this setter, and the rules on its own path hold.
-					const holder = real === undefined ? null : nodeWrapperOf(instanceNodeOf(real));
+					const holder = real === undefined ? null : nodeWrapperOf(viewNodeOf(real));
 					if (holder !== null) assertOwnedWrite(holder, prop);
 					mayWriteSetter(prop, value);
 					runSetter(prop, node.set, receiver, value, node);
@@ -8044,7 +8044,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (started !== undefined) {
 				if (typeof started.set !== "function") return false;
 				// A write at the node's real path, as a write by direct path makes it.
-				const holder = real === undefined ? null : nodeWrapperOf(instanceNodeOf(real));
+				const holder = real === undefined ? null : nodeWrapperOf(viewNodeOf(real));
 				if (holder !== null) assertOwnedWrite(holder, prop);
 				mayWriteSetter(prop, value);
 				runSetter(prop, started.set, receiver, value);
@@ -8054,7 +8054,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (accessor !== null && typeof accessor.set === "function") {
 				// A write at the node's real path, as a write by direct path makes it: a reference stored at another path reaches
 				// this setter, and the rules on its own path hold.
-				const holder = real === undefined ? null : nodeWrapperOf(instanceNodeOf(real));
+				const holder = real === undefined ? null : nodeWrapperOf(viewNodeOf(real));
 				if (holder !== null) assertOwnedWrite(holder, prop);
 				mayWriteSetter(prop, value);
 				runSetter(prop, accessor.set, receiver, value, accessor);
@@ -8660,7 +8660,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				for (const name of mapKeys(helds[index])) if (key === "" || name === key || StringMethods.startsWith(name, under)) return false;
 			}
 			if (run.nsLog.length !== 0) return false;
-			const held = nodeWrapperOf(instanceNodeOf(real));
+			const held = nodeWrapperOf(viewNodeOf(real));
 			if (held === null) return false;
 			if (walkedAt === snap.instance.saves) return walked;
 			walked = subtreeAsStarted(held, snap);
@@ -8712,14 +8712,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (real === null || (typeof real !== "object" && typeof real !== "function")) return true;
 			// A node over a built-in with a `toJSON` of its own (a `URL`) answers it through its read alone: the value the
 			// node stands over is what says so.
-			const over = nodeWrapperOf(instanceNodeOf(real))?.____slothletInternal.impl;
+			const over = nodeWrapperOf(viewNodeOf(real))?.____slothletInternal.impl;
 			return chainWalkable(real) && (over === null || typeof over !== "object" || chainWalkable(over));
 		};
 		const chainWalkable = (start) => {
 			// The chain is read on the plain value behind the view, never through the view's own traps: a class's prototype
 			// is gated code (its `constructor` a reader may not call), and the walk's decision runs none of it — what the
 			// gated read would refuse, the reader's own JSON answers at the member, as the reader's own walk does.
-			let at = nodeWrapperOf(instanceNodeOf(start))?.____slothletInternal.impl ?? start;
+			let at = nodeWrapperOf(viewNodeOf(start))?.____slothletInternal.impl ?? start;
 			for (let depth = 0; depth < 64 && at !== null && (typeof at === "object" || typeof at === "function"); depth++) {
 				// The chain holds a module's own Proxy behind any of the forms the build hands it out as: the stand-in
 				// over it, a layer laid over it, a view of a serialized value standing for it — its members are decided
@@ -8772,7 +8772,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// of its start, only what the node held then — with what the run wrote added, from the view's own listing. A
 			// name the maker is denied is in the node's listing, so what the maker is denied is not missing for a reader
 			// who may read it; the view over the shape decides each member for whoever reads it.
-			const node = nodeWrapperOf(instanceNodeOf(real));
+			const node = nodeWrapperOf(viewNodeOf(real));
 			const version = snapshotOf();
 			const listing = node === null || node === undefined ? setFrom([]) : setFrom(Reflect.ownKeys(node));
 			const entries = MapMethods.get(run.writes, key);
@@ -8959,7 +8959,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {*} What the getter answered, or WALK_ABSENT when the module making the walk is refused it.
 		 */
 		const makerRead = (name, codeKeys) => {
-			const gate = real === undefined || real === null ? null : atInstanceRoot ? rootGate(slothlet) : nodeWrapperOf(instanceNodeOf(real));
+			const gate = real === undefined || real === null ? null : atInstanceRoot ? rootGate(slothlet) : nodeWrapperOf(viewNodeOf(real));
 			// The read of the member's path, and the call of the object that holds it, as a node read checks a getter —
 			// one helper with the serialize walk's read (see `codeReadAllowed`).
 			if (gate !== null && gate !== undefined && !codeReadAllowed(gate, String(name))) {
@@ -9023,7 +9023,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 */
 		const serializerOrCallable = (atRoot = false) => {
 			if (!atRoot && untouched()) {
-				const serializer = frameworkSerializerOf(nodeWrapperOf(instanceNodeOf(real)));
+				const serializer = frameworkSerializerOf(nodeWrapperOf(viewNodeOf(real)));
 				if (serializer !== undefined) return { handled: true, answer: serializer() };
 			}
 			// A callable node serializes as the function it is: the reader's JSON leaves a function member out.
@@ -9044,7 +9044,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			const before = serializerOrCallable();
 			if (before.handled) return before.answer;
 			const holder =
-				nodeWrapperOf(instanceNodeOf(real)) ?? (real !== null && (typeof real === "object" || typeof real === "function") ? real : view);
+				nodeWrapperOf(viewNodeOf(real)) ?? (real !== null && (typeof real === "object" || typeof real === "function") ? real : view);
 			// A node met again inside the walk that started it answers the result built for it, so the reader's JSON meets
 			// the same object twice and throws as plain JS does.
 			const repeated = MapMethods.get(results, holder);
@@ -9082,7 +9082,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				fillShape(shape, codeKeys);
 			}
 			inlineNodeViews(shape, results);
-			const gate = real === undefined || real === null ? null : atInstanceRoot ? rootGate(slothlet) : nodeWrapperOf(instanceNodeOf(real));
+			const gate = real === undefined || real === null ? null : atInstanceRoot ? rootGate(slothlet) : nodeWrapperOf(viewNodeOf(real));
 			if (gate !== null && gate !== undefined)
 				WeakMapMethods.set(
 					WALK_SHAPES,
@@ -9118,7 +9118,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			// api gate; a node with none keeps the plain shape, since nobody's rules name it.
 			const before = serializerOrCallable(atInstanceRoot);
 			if (before.handled) return before.answer;
-			const gate = atInstanceRoot ? rootGate(slothlet) : nodeWrapperOf(instanceNodeOf(real));
+			const gate = atInstanceRoot ? rootGate(slothlet) : nodeWrapperOf(viewNodeOf(real));
 			const pm = slothlet.handlers?.permissionManager;
 			const shape = FunctionMethods.call(walkShape, this, new Map());
 			if (gate === null || gate === undefined || !readGatingOn(pm)) return shape;

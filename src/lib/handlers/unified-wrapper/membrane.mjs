@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:22-08:00 (1798825342)
+ *	@Last modified time: 2027-01-02T04:33:25-08:00 (1798893205)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -4094,8 +4094,9 @@ const CROSSINGS = new WeakMap();
 /**
  * The crossing views made of each value: its first module's held inline, any other module's by module (see
  * {@link crossKey}). Every leaf of one module gets the same view, so a value one module hands another is the
- * same value in every function of the module it reaches, as it is in plain JavaScript.
- * @type {WeakMap<object, {key: object, view: object, reader: object, others: Map<object, object>|null}>}
+ * same value in every function of the module it reaches, as it is in plain JavaScript. The others are held by their key
+ * alone, so an instance that ended goes with its views however long the value lives.
+ * @type {WeakMap<object, {key: object, view: object, reader: object, others: WeakMap<object, object>|null}>}
  * @private
  */
 const CROSSING_VIEWS = new WeakMap();
@@ -4103,7 +4104,7 @@ const CROSSING_VIEWS = new WeakMap();
 /**
  * The guard's promise of each plain promise, by module, so the same promise read twice is the same promise and only
  * one reaction is ever added to the original.
- * @type {WeakMap<Promise, Map<object, Promise>>}
+ * @type {WeakMap<Promise, WeakMap<object, Promise>>}
  * @private
  */
 const CROSSED_PROMISES = new WeakMap();
@@ -4197,9 +4198,9 @@ const CROSSING_ORIGINS = new WeakMap();
 
 /**
  * The path each prototype no node exports is held to: that of the node that first handed it on (see
- * {@link writtenPrototypeFor}). One path per prototype, so a class and its instances report the same checked
+ * {@link writtenPrototypeFor}). One path per prototype in each instance, so a class and its instances report the same checked
  * view whichever of the module's functions handed each of them over.
- * @type {WeakMap<object, {parts: string[], known: boolean}>}
+ * @type {WeakMap<object, WeakMap<object, {parts: string[], known: boolean}>>}
  * @private
  */
 const CROSSED_PROTOTYPE_PATHS = new WeakMap();
@@ -4222,6 +4223,7 @@ function hasMaker(wrapper) {
  * an instance, or the reader itself when it is no module's wrapper, or one of a module removed since (its removal under
  * way included), whose record is gone and is not made again for it.
  * @param {object} reader - Who a view is for.
+ * @param {object|null} slothlet - The instance the view is made in: a reader that is no module's wrapper has a key in each.
  * @returns {object} The key.
  * @private
  */
@@ -4319,7 +4321,7 @@ function writtenPrototypeFor(prototype, reader, slothlet, from) {
 	const views = WeakMapMethods.get(CROSSING_VIEWS, prototype);
 	if (views !== undefined) {
 		const key = crossKey(reader, slothlet);
-		const held = views.key === key ? views.view : views.others == null ? undefined : MapMethods.get(views.others, key);
+		const held = views.key === key ? views.view : views.others == null ? undefined : WeakMapMethods.get(views.others, key);
 		if (held) return held;
 	}
 	return selfMemberOf(prototype, standing, slothlet, site.parts, null);
@@ -4620,7 +4622,7 @@ function isWrittenClassPrototype(value) {
 function crossPromise(promise, reader, slothlet, from) {
 	const key = crossKey(reader, slothlet);
 	let byKey = WeakMapMethods.get(CROSSED_PROMISES, promise);
-	const existing = byKey == null ? undefined : MapMethods.get(byKey, key);
+	const existing = byKey == null ? undefined : WeakMapMethods.get(byKey, key);
 	if (existing) return existing;
 	// Slothlet's own reaction, so the crossed promise counts as handled whenever the module's promise does (#745).
 	const crossed = ownDerive(
@@ -4631,8 +4633,8 @@ function crossPromise(promise, reader, slothlet, from) {
 		},
 		slotThen
 	);
-	if (!byKey) WeakMapMethods.set(CROSSED_PROMISES, promise, (byKey = new Map()));
-	MapMethods.set(byKey, key, crossed);
+	if (!byKey) WeakMapMethods.set(CROSSED_PROMISES, promise, (byKey = new WeakMap()));
+	WeakMapMethods.set(byKey, key, crossed);
 	return crossed;
 }
 
@@ -4728,7 +4730,7 @@ function crossTo(value, reader, slothlet, from = null) {
 	const views = WeakMapMethods.get(CROSSING_VIEWS, value);
 	if (views !== undefined) {
 		const key = crossKey(reader, slothlet);
-		const held = views.key === key ? views.view : views.others == null ? undefined : MapMethods.get(views.others, key);
+		const held = views.key === key ? views.view : views.others == null ? undefined : WeakMapMethods.get(views.others, key);
 		if (held) {
 			if (!isModule) return held;
 			// The function the view was made for, and each one decided since, was refused the value itself already.
@@ -4832,7 +4834,7 @@ function crossView(original, reader, slothlet, from, handed = false) {
 	const views = handed ? null : WeakMapMethods.get(CROSSING_VIEWS, original);
 	if (views != null) {
 		if (views.key === key) return views.view;
-		const other = views.others == null ? undefined : MapMethods.get(views.others, key);
+		const other = views.others == null ? undefined : WeakMapMethods.get(views.others, key);
 		if (other) return other;
 	}
 	const isFunction = typeof original === "function";
@@ -4942,7 +4944,7 @@ function crossView(original, reader, slothlet, from, handed = false) {
 	WeakMapMethods.set(CROSSINGS, view, state);
 	if (handed) return view;
 	if (views == null) WeakMapMethods.set(CROSSING_VIEWS, original, { key, view, reader, others: null });
-	else MapMethods.set((views.others ??= new Map()), key, view);
+	else WeakMapMethods.set((views.others ??= new WeakMap()), key, view);
 	return view;
 }
 
