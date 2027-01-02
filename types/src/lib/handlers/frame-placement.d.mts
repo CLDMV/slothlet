@@ -1091,10 +1091,11 @@ declare function runtime_acceptedRegistryPath(file: any): string | null;
  * as such; anything else (the host's own code, a package's) is the host's. Read from the stack, so a function a module
  * left on an object of the host's, or on `globalThis`, is that module's whoever calls it later.
  * @param {object} slothlet - The instance.
+ * @param {Array<object>|null} [none=[]] - The answer when the stack holds no such code at all (Node's own runs alone).
  * @returns {Array<object>|null} The leaves whose code it is, empty for the host's, or null for code no one accounts for.
  * @internal
  */
-declare function runtime_codeWritersOnStack(slothlet: object): Array<object> | null;
+declare function runtime_codeWritersOnStack(slothlet: object, none?: Array<object> | null): Array<object> | null;
 /**
  * The load of an instance's file whose own code is running now, before any node stands for it: the file of the nearest
  * frame that is not slothlet's own or Node's, or the file an import is being resolved for, among the files the
