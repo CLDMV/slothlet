@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-02T02:12:11-08:00 (1798884731)
+ *	@Last modified time: 2027-01-02T04:07:52-08:00 (1798891672)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -48,7 +48,7 @@ const DENY_WITH_ALLOW_SUB = [
 	{ caller: "r.**", target: "tree.slot.sub.**", effect: "allow" }
 ];
 
-/** The caller module's leaves, written to `r/probe.mjs` for every fixture. */
+/** The caller module's leaves, written to `r/r.mjs` for every fixture. */
 const PROBE =
 	[
 		'import { self } from "@cldmv/slothlet/runtime";',
@@ -378,6 +378,7 @@ describe.each(getMatrixConfigs())("an exact deny keeps covering the data after a
 		expect(seen).toEqual([["PERMISSION_DENIED", "PERMISSION_DENIED", "PERMISSION_DENIED"], "own", ["helper", "own"], "helper"]);
 	});
 
+	// A guard: the object stays the host's own here, which the rule covers by itself.
 	it("a file with named exports leaves the object in place, and its data stays refused", async () => {
 		const instance = await make(DENY, { source: fNamedFile });
 		expect(await reads(instance)).toEqual(["PERMISSION_DENIED", "PERMISSION_DENIED", "PERMISSION_DENIED"]);
@@ -404,6 +405,7 @@ describe.each(getMatrixConfigs())("an exact deny keeps covering the data after a
 		expect(await answeredCode(instance.r.callMember("tree.slot.sub.conf.go"))).toBe("go");
 	});
 
+	// A guard: a module mounted below the object is covered whether or not a function stands over it.
 	it("data a module mounted beneath the object brings is covered the same way", async () => {
 		const instance = await make(DENY, { add: false });
 		await api.slothlet.api.add("tree.slot.sub", fSubMount, { id: "SUB" });
@@ -412,12 +414,14 @@ describe.each(getMatrixConfigs())("an exact deny keeps covering the data after a
 		expect(await instance.r.callMember("tree.slot.sub.conf.go")).toBe("go");
 	});
 
+	// A guard: the more specific allow decides, whatever the deny covers.
 	it("an allow on the subfolder opens the data the module brings there", async () => {
 		const instance = await make(DENY_WITH_ALLOW_SUB, { source: fFolderWithSub });
 		expect(await answeredCode(instance.r.read("tree.slot.sub.conf.v"))).toBe(1);
 		expect(await answeredCode(instance.r.callMember("tree.slot.sub.conf.go"))).toBe("go");
 	});
 
+	// A guard: the written value is the host's own object again, which the rule covers by itself.
 	it("the host writing over the added function leaves nothing of the module's data standing", async () => {
 		const instance = await make(DENY, { source: fFolderWithSub, host: false });
 		api.tree.slot = { x: 1 };
