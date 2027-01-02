@@ -1674,6 +1674,33 @@ function answerNodesBelow(wrapper, found = new Set()) {
 }
 
 /**
+ * Whether a value is a Proxy that is not a node's own proxy. The api root holds such a Proxy, assigned by the host, as it
+ * is: it gets no node, so no member of it is data of the api's (see `rootMemberNode`).
+ * @param {*} value - The value.
+ * @returns {boolean} Whether it is.
+ * @private
+ */
+function isForeignProxy(value) {
+	return util.types.isProxy(value) && resolveWrapper(value) === null;
+}
+
+/**
+ * Whether what a run stored at the api root is a foreign Proxy that answers for `prop`, past the layers the run's node
+ * holds it under: held there as a host's is outside a run (see {@link isForeignProxy}).
+ * @param {object} readOn - The node the read is made on.
+ * @param {string} at - The node's api path.
+ * @param {string} prop - The member asked about.
+ * @returns {boolean} Whether it is.
+ * @private
+ */
+function isRootForeignProxy(readOn, at, prop) {
+	const impl = readOn.____slothletInternal.impl;
+	// A node the run stored there is gated by its own rules, whatever it fronts.
+	if (StringMethods.includes(at, ".") || resolveWrapper(impl) !== null) return false;
+	return isForeignProxy(moduleProxyRoute(impl, prop));
+}
+
+/**
  * Whether the path is an object member of a module's data: the node standing there is one (see {@link isDataMemberNode}),
  * or it lies beneath an object the host assigned to the api after it was built, whatever flags its own construction
  * left on it, or no node stands there yet (a member of assigned data is built when it is first read).
@@ -1693,7 +1720,8 @@ function isDataMemberAt(slothlet, apiPath, readOn = null) {
 			if (apiPath === at) {
 				if (isDataMemberNode(readOn)) return true;
 			} else if (StringMethods.startsWith(apiPath, `${at}.`)) {
-				if (isDataMemberBelow(readOn, StringMethods.slice(apiPath, at.length + 1))) return true;
+				const rest = StringMethods.slice(apiPath, at.length + 1);
+				if (!isRootForeignProxy(readOn, at, splitText(rest, ".")[0]) && isDataMemberBelow(readOn, rest)) return true;
 			} else if (StringMethods.startsWith(at, `${apiPath}.`) && nodeAtPath(slothlet, apiPath) === null && holdsAssignedData(readOn)) {
 				// A path above the node is inside the object it holds, unless the run stored something else there (a function).
 				const segments = splitText(apiPath, ".");
@@ -4382,6 +4410,7 @@ export function ValuesLayer(Base) {
 					moduleStandIn: isModuleStandIn,
 					moduleProxy: isModuleProxy,
 					moduleProxyRoute,
+					foreignProxy: isForeignProxy,
 					builtinFunction: isBuiltinFunction,
 					slotObject: isSlotObject,
 					nativeIterator: isNativeIterator,

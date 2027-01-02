@@ -112,6 +112,7 @@ let trustedRootOwn,
 	isHeldPrimitive,
 	isRootFunctionAnswer,
 	isHostRead,
+	isForeignProxy,
 	assertRootChange,
 	assertOwnedWriteAt,
 	enforcePermission,
@@ -840,9 +841,8 @@ function rootMemberNode(slothlet, prop, value) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
 	// A node's own proxy (a slothlet wrapper's) is held as a node fronting it (#1394). Any other proxy, and
 	// a value held as it is (a built-in data object, a node itself), is not held as a node.
-	if (!(util.types.isProxy(value) && resolveWrapper(value) !== null)) {
-		if (util.types.isProxy(value) || resolveWrapper(value) !== null || UnifiedWrapper._staysValue(value)) return null;
-	}
+	if (isForeignProxy(value)) return null;
+	if (!util.types.isProxy(value) && (resolveWrapper(value) !== null || UnifiedWrapper._staysValue(value))) return null;
 	const node = new UnifiedWrapper(slothlet, {
 		mode: slothlet.config?.mode ?? "eager",
 		apiPath: prop,
@@ -2265,6 +2265,7 @@ export function RootLayer(Base) {
 					isCodeMemberWithheld = methods.is.codeMemberWithheld;
 					isHeldPrimitive = methods.is.heldPrimitive;
 					isHostRead = methods.is.hostRead;
+					isForeignProxy = methods.is.foreignProxy;
 					isReadRedacted = methods.is.readRedacted;
 					isRootFunctionAnswer = methods.is.rootFunctionAnswer;
 					isTerminalData = methods.is.terminalData;
