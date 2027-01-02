@@ -2199,7 +2199,8 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 			return done;
 		},
 		ownKeys: () => {
-			if (!exec(() => Reflect.isExtensible(original))) settle();
+			// d2104: the original is never asked whether it is extensible here; the shadow settles only when the original
+			// itself answers an isExtensible or preventExtensions ask.
 			const snap = Reflect.isExtensible(shadow) ? runSnap() : null;
 			const keys = snap !== null ? Reflect.ownKeys(rawContent(snap, original)) : exec(() => Reflect.ownKeys(original));
 			// The shadow was just settled to hold exactly these keys; they are listed in the original's order, as the
@@ -2222,7 +2223,7 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 				snap !== null
 					? Reflect.getOwnPropertyDescriptor(rawContent(snap, original), prop)
 					: exec(() => Reflect.getOwnPropertyDescriptor(original, prop));
-			if (!Reflect.isExtensible(shadow) || !exec(() => Reflect.isExtensible(original))) {
+			if (!Reflect.isExtensible(shadow)) {
 				settle();
 				return Reflect.getOwnPropertyDescriptor(shadow, prop);
 			}

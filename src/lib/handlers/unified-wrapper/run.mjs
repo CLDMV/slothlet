@@ -505,7 +505,7 @@ function captureNode(wrapper) {
 	for (let index = 0; index < own.length; index++) keep(own[index], Reflect.getOwnPropertyDescriptor(wrapper, own[index]));
 	const impl = wrapper.____slothletInternal.impl;
 	if (impl !== null && (typeof impl === "object" || typeof impl === "function")) {
-		if (util.types.isProxy(impl) && !isCompositionLayer(impl)) {
+		if ((util.types.isProxy(impl) && !isCompositionLayer(impl)) || moduleProxyRoute(impl, null) !== null) {
 			// A module's own Proxy answers for itself: its members are read live.
 		} else {
 			const held = layerUnderlying(impl);
@@ -544,7 +544,8 @@ function snapshotPrototype(wrapper) {
 	const impl = internal.impl;
 	if (internal.runPrototype !== undefined) return internal.runPrototype.prototype;
 	if (Arrays.isArray(impl)) return Reflect.getPrototypeOf(layerUnderlying(impl));
-	if (impl !== null && typeof impl === "object" && util.types.isProxy(impl) && !isCompositionLayer(impl)) return SNAPSHOT_UNKNOWN_PROTOTYPE;
+	if (impl !== null && typeof impl === "object" && ((util.types.isProxy(impl) && !isCompositionLayer(impl)) || moduleProxyRoute(impl, null) !== null))
+		return SNAPSHOT_UNKNOWN_PROTOTYPE;
 	if (holdsDataKind(impl)) return Reflect.getPrototypeOf(impl);
 	const moduleObject = moduleObjectOf(wrapper);
 	if (moduleObject !== null) return Reflect.getPrototypeOf(moduleObject);

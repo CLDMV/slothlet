@@ -2649,7 +2649,7 @@ export function TrapsLayer(Base) {
 					// an object (the accessor would hand that object back raw, unwrapped).
 					// A class-instance impl is a live view too (#590): its methods change its own fields.
 					if (
-						(wrapperInternal.deferChildAdopt || isClassInstance(wrapperInternal.impl)) &&
+						(wrapperInternal.deferChildAdopt || (moduleProxyRoute(wrapperInternal.impl, null) === null && isClassInstance(wrapperInternal.impl))) &&
 						hasOwn(wrapper, prop) &&
 						!runTreeHolds(wrapper, prop)
 					) {
