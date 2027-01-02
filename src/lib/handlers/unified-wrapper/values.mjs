@@ -1259,6 +1259,9 @@ function inheritedAtStart(node, version, snap, prop, inherited) {
 	if (snap === null || snap === undefined || snap.closed || isFrameworkReservedKey(prop)) return undefined;
 	const wrapper = nodeWrapperOf(node);
 	if (wrapper === null) return undefined;
+	// A node fronting a module's own Proxy holds no snapshot of the run's (#2093): its members are read live, so
+	// nothing at the run's start is inherited from it, and nothing of its own is asked to tell.
+	if (moduleProxyRoute(wrapper.____slothletInternal.impl, null) !== null) return undefined;
 	// A node fronting a module's own object holds what the object holds itself; what the node took on from its
 	// prototype (a method read through it) is still the prototype's.
 	const object = moduleObjectOf(wrapper);
@@ -1310,7 +1313,15 @@ function holdsOwnMember(node, prop) {
 	if (wrapper === null || isFrameworkReservedKey(prop)) return false;
 	if (hasOwn(wrapper, prop)) return true;
 	const impl = wrapper.____slothletInternal.impl;
-	if (impl === null || (typeof impl !== "object" && typeof impl !== "function") || (util.types.isProxy(impl) && !isCompositionLayer(impl)))
+	// A module's own Proxy answers for itself (#2093): the run holds no snapshot of its members, and nothing a
+	// layer over it holds is the run's either — a member added after the run started is read live, as on the
+	// Proxy itself.
+	if (
+		impl === null ||
+		(typeof impl !== "object" && typeof impl !== "function") ||
+		(util.types.isProxy(impl) && !isCompositionLayer(impl)) ||
+		moduleProxyRoute(impl, null) !== null
+	)
 		return false;
 	return hasOwn(layerUnderlying(impl), prop);
 }
@@ -3107,10 +3118,14 @@ function answersWithModuleCode(value) {
  * @param {object|null} [access=null] - The access the read is part of (see {@link beginAccess}).
  * @param {boolean} [listing=false] - Whether the key is being listed (`ownKeys`): a getter is withheld from a listing
  *   too, while its description is still given.
+ * @param {PropertyDescriptor|null|undefined} [descriptor] - The descriptor the caller already asked the impl for, when
+ *   it did (the node's descriptor trap shares its one ask with this check, #2093): taken instead of asking the impl
+ *   again. `null` is an answer of the impl's (it holds no descriptor of its own there) and falls through to the
+ *   wrapper's, as an undefined one does.
  * @returns {boolean} True when the key must be withheld.
  * @private
  */
-function isReadRedacted(wrapper, prop, kept = null, access = null, listing = false) {
+function isReadRedacted(wrapper, prop, kept = null, access = null, listing = false, descriptor) {
 	// While a description is being answered (see readRedactedWalkBegin), each (member, listing, kept reader) question
 	// of a node answers once. A node's gate decision asks the member's description through the node it fronts, and
 	// the fronted node's own trap asks it back while answering, so every ask re-walks the whole chain below the node
@@ -3121,7 +3136,7 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	// gates resolve is the operation's own all through it (the frames the walk adds are slothlet's own, skipped by
 	// the caller walk). The access a read is part of is not part of the answer: it names the operation, which the
 	// description already fixes, and it is taken fresh per ask, so keying on it would miss.
-	if (redactionWalk === null) return isReadRedactedWalk(wrapper, prop, kept, access, listing);
+	if (redactionWalk === null) return isReadRedactedWalk(wrapper, prop, kept, access, listing, descriptor);
 	let byListing = WeakMapMethods.get(redactionWalk, wrapper);
 	if (byListing === undefined) {
 		byListing = new Map();
@@ -3139,7 +3154,7 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	}
 	const answered = MapMethods.get(known, kept);
 	if (answered !== undefined) return answered;
-	const verdict = isReadRedactedWalk(wrapper, prop, kept, access, listing);
+	const verdict = isReadRedactedWalk(wrapper, prop, kept, access, listing, descriptor);
 	MapMethods.set(known, kept, verdict);
 	return verdict;
 }
@@ -3188,44 +3203,33 @@ function readRedactedWalkEnd() {
  * @returns {boolean} True when the key must be withheld.
  * @private
  */
-function isReadRedactedWalk(wrapper, prop, kept, access, listing) {
+function isReadRedactedWalk(wrapper, prop, kept, access, listing, descriptor) {
 	const pm = wrapper.____slothlet.handlers?.permissionManager;
 	if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return false;
 	// A function's own `name` and `length` are never withheld (see isBuiltinFunctionMember).
 	if (isBuiltinFunctionMember(wrapper, prop)) return false;
 	const impl = wrapper.____slothletInternal?.impl;
+	// A node fronting a module's own Proxy decides from the rules alone (#2093): a member read is refused by the gate
+	// before anything is described, and a descriptor ask is the reader's own, forwarded once it is allowed — so a
+	// read's redaction reads nothing of the Proxy. A listing keeps describing until #2104 removes it.
+	if (!listing && moduleProxyRoute(impl, null) !== null && descriptor == null) return false;
 	// The non-object/function arm guards a wrapper whose impl is a primitive. Every wrapper the read
 	// gate is consulted for is built over an object or a function — a primitive becomes a terminal value
 	// and is gated at its parent instead — so the arm exists for a shape this path is not handed.
 	// A module's own Proxy the impl is: its descriptor trap is module code, and the gate decides the Proxy's members by
 	// path — the wrapper's own descriptor answers, so the consult asks no descriptor of the Proxy itself (see
-	// isModuleProxyMemberAt).
+	// isModuleProxyMemberAt). A node whose impl IS the module's own Proxy is the one exception: a listing of it
+	// decides its members from what the Proxy answers, as the walk below reads the descriptor's value (#2093), so
+	// the descriptor comes from the Proxy the way the read gate's forwarded ask takes it — the wrapper holds no
+	// descriptor of a member the Proxy holds, and without it the listing could not redact.
 	const desc =
-		(impl && (typeof impl === "object" || typeof impl === "function") && !moduleProxyMember(impl)
-			? Objects.getOwnPropertyDescriptor(impl, prop)
-			: undefined) ?? Objects.getOwnPropertyDescriptor(wrapper, prop);
-	// A member of a module's own Proxy is there where it can be read (see `moduleProxyMemberOpen`). A function is named
-	// whatever the rules say of it, and an object is described, as members of a plain object are.
-	if (typeof prop === "string" && moduleProxyMember(impl) && !Arrays.isArray(impl) && moduleProxyRoute(impl, prop) !== null) {
-		const described = Objects.getOwnPropertyDescriptor(impl, prop) ?? desc;
-		if (!described) return false;
-		const answered = "value" in described ? described.value : undefined;
-		if (typeof answered === "function" && !isPrivateFunctionMember(wrapper, prop, answered)) return false;
-		const decide = (at, operation) =>
-			readGateDecision(
-				wrapper,
-				at,
-				undefined,
-				kept,
-				access,
-				null,
-				operation,
-				operation === "call",
-				operation === "call" ? "none" : undefined
-			);
-		const nodePath = String(wrapper.____slothletInternal.apiPath ?? "");
-		return !moduleProxyMemberOpen(wrapper, memberPathOf(wrapper, prop), nodePath, decide, { answer: () => answered, described: !listing });
-	}
+		(descriptor !== undefined
+			? descriptor
+			: impl &&
+				  (typeof impl === "object" || typeof impl === "function") &&
+				  (!moduleProxyMember(impl) || moduleProxyRoute(impl, null) !== null)
+				? Objects.getOwnPropertyDescriptor(impl, prop)
+				: undefined) ?? Objects.getOwnPropertyDescriptor(wrapper, prop);
 	if (!desc) return false;
 	// A getter is listed only to a caller that may read its path (#747): what it answers is not known without running
 	// it, and a read of it is refused to a caller the rules deny, so `Object.keys` and a spread leave it out as

@@ -172,6 +172,7 @@ let trustedRootOwn,
 	contentHalves,
 	recordedHalves,
 	refuseFixedAccessorDefinition,
+	rulesShared,
 	enforceCallAtPath,
 	nodeWrapperOf,
 	nodeOpen,
@@ -959,7 +960,14 @@ function snapshotPrototype(wrapper) {
 	const impl = internal.impl;
 	if (internal.runPrototype !== undefined) return internal.runPrototype.prototype;
 	if (Arrays.isArray(impl)) return Reflect.getPrototypeOf(layerUnderlying(impl));
-	if (impl !== null && typeof impl === "object" && util.types.isProxy(impl) && !isCompositionLayer(impl)) return SNAPSHOT_UNKNOWN_PROTOTYPE;
+	// A module's own Proxy (raw or under a layer the route looks through, #2093) holds no prototype of the run's: its
+	// prototype is its own to answer, read live when the reader's operation asks it.
+	if (
+		impl !== null &&
+		typeof impl === "object" &&
+		((util.types.isProxy(impl) && !isCompositionLayer(impl)) || moduleProxyRoute(impl, null) !== null)
+	)
+		return SNAPSHOT_UNKNOWN_PROTOTYPE;
 	if (holdsDataKind(impl)) return Reflect.getPrototypeOf(impl);
 	const moduleObject = moduleObjectOf(wrapper);
 	if (moduleObject !== null) return Reflect.getPrototypeOf(moduleObject);
@@ -1110,6 +1118,10 @@ function runSelfAt(slothlet, parts, standsFor = undefined) {
 	try {
 		for (let index = 0; index < parts.length; index++) {
 			if (at === null || at === undefined) return null;
+			// A node fronting a module's own Proxy is read live and keeps nothing of a run's (Rule A, #2093): the run's
+			// `self` under it answers exactly as the node does, and resolving the path here would read the member again,
+			// which nothing of the Proxy is asked for. The view the access was made through answers it as its own.
+			if (moduleProxyRoute(nodeWrapperOf(unwrapSelfView(at))?.____slothletInternal?.impl, null) !== null) return null;
 			at = at[parts[index]];
 		}
 	} finally {
@@ -6741,6 +6753,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				WeakMapMethods.get(RUN_VIEW_REALS, value) === WeakMapMethods.get(RUN_VIEW_REALS, receiver)
 			)
 				return receiver;
+			return handMember(prop, asRead(value));
+		};
+		/**
+		 * Hand a member's value out as this view hands a read's answer: a member of the instance's root as `self` hands
+		 * it, then as the read hands it out. A descriptor the node answers is wrapped the same way, without reading the
+		 * member again (#2093).
+		 * @param {string|symbol} prop - The member.
+		 * @param {*} value - The value the read or the descriptor holds.
+		 * @returns {*} What the view hands out.
+		 */
+		const handMember = (prop, value) => {
 			// A member of the instance's root is handed to a reader as `self` hands it: a view keeping who read it.
 			if (atInstanceRoot && typeof prop === "string" && !SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)) value = selfView(value);
 			if (value === undefined && below(prop)) return viewAt(concatLists(parts, [prop]), undefined, true, host);
@@ -6752,7 +6775,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				if (fixed !== undefined && !fixed.configurable && "value" in fixed && fixed.writable === false)
 					return handOut(prop, fixed.value, local);
 			}
-			return handOut(prop, asRead(value), local);
+			return handOut(prop, value, local);
 		};
 		/**
 		 * Bring a change the run made through a view the content's closing closed onto the shell, whose members the view
@@ -8131,9 +8154,30 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			const node = forked() ? current() : real;
 			if (node === undefined || node === null) return undefined;
-			const desc = WeakMapMethods.has(RUN_OF_VIEW, node)
-				? readThroughOuter(() => Reflect.getOwnPropertyDescriptor(node, prop))
-				: Reflect.getOwnPropertyDescriptor(node, prop);
+			// The reader's own descriptor ask, forwarded once (Rule B, #2093): marked while it is made, so the
+			// node's descriptor trap forwards it and answers nothing else of the module's Proxy.
+			// The reader's own descriptor ask, forwarded once (Rule B, #2093): marked while it is made, so the
+			// node's descriptor trap forwards it and answers nothing else of the module's Proxy. A node of an
+			// outer run's is marked through the node the view reads through, so the ask forwards as one ask of
+			// that node and its value is taken from what it answers, which no read of the member asks for
+			// again (#2093).
+			const forward = nodeWrapperOf(node) ?? (WeakMapMethods.has(RUN_OF_VIEW, node) ? nodeWrapperOf(runViewNode(node)) : null);
+			let desc;
+			if (forward === null) {
+				desc = WeakMapMethods.has(RUN_OF_VIEW, node)
+					? readThroughOuter(() => Reflect.getOwnPropertyDescriptor(node, prop))
+					: Reflect.getOwnPropertyDescriptor(node, prop);
+			} else {
+				const previous = rulesShared.proxyAsk;
+				rulesShared.proxyAsk = { key: forward, prop };
+				try {
+					desc = WeakMapMethods.has(RUN_OF_VIEW, node)
+						? readThroughOuter(() => Reflect.getOwnPropertyDescriptor(node, prop))
+						: Reflect.getOwnPropertyDescriptor(node, prop);
+				} finally {
+					rulesShared.proxyAsk = previous;
+				}
+			}
 			if (!desc) {
 				// A member the shell holds fixed stays described as the shell holds it (proxy invariant), whatever the node
 				// holds now: a reload may have made the root another kind, and the fixed `prototype` the shell took for the
@@ -8145,6 +8189,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return { __proto__: null, value: readMember(prop, view), writable: true, enumerable: true, configurable: true };
 				return undefined;
 			}
+			// What the ask hands out as the member's value: for a node fronting a module's own Proxy, the value the
+			// descriptor answered, handed out as a read hands it, after the call gate a read of the member passes
+			// (#632) - the member is read through no trap again (#2093); for any other node, the member as a read
+			// of the view answers it.
+			const descriptorValue = () =>
+				forward !== null && moduleProxyRoute(forward.____slothletInternal?.impl, null) !== null
+					? (forward.___runAccessor(() => undefined, undefined, [], true), handMember(prop, desc.value))
+					: WeakMapMethods.has(RUN_OF_VIEW, node)
+						? handMember(prop, desc.value)
+						: readMember(prop, view);
 			// A member the node holds non-configurable is described so by the view too: the view's shell holds it fixed, the
 			// target the proxy's invariants are checked against. A function root's own `prototype` is one of those even though
 			// its value is an object (#1739): the function holds it fixed whatever the view virtualizes, so the view answers
@@ -8173,7 +8227,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						"value" in desc
 							? {
 									__proto__: null,
-									value: readMember(prop, view),
+									value: descriptorValue(),
 									writable: desc.writable,
 									enumerable: desc.enumerable,
 									configurable: false
@@ -8190,7 +8244,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const heldFixed = Reflect.getOwnPropertyDescriptor(shell, prop);
 				if (heldFixed !== undefined && !heldFixed.configurable)
 					return heldFixed.writable === true && "value" in heldFixed
-						? { __proto__: null, ...heldFixed, value: readMember(prop, view) }
+						? {
+								__proto__: null,
+								...heldFixed,
+								value: descriptorValue()
+							}
 						: heldFixed;
 			}
 			if (!("value" in desc)) {
@@ -8202,7 +8260,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return {
 				__proto__: null,
 				...desc,
-				value: forked() ? forkedHandOut(prop, desc.value) : readMember(prop, view),
+				value: forked() ? forkedHandOut(prop, desc.value) : descriptorValue(),
 				configurable: true
 			};
 		};
@@ -9949,6 +10007,7 @@ export function RunLayer(Base) {
 					assertOwnedWrite = methods.rules.assertOwnedWrite;
 					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
 					refuseFixedAccessorDefinition = methods.rules.refuseFixedAccessorDefinition;
+					rulesShared = methods.rules.rulesShared;
 					enforceCallAtPath = methods.rules.enforceCallAtPath;
 					hostRunDefiner = methods.rules.hostRunDefiner;
 					readOnBehalf = methods.read.onBehalf;

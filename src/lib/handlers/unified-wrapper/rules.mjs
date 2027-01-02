@@ -982,8 +982,50 @@ const rulesShared = {
 	__proto__: null,
 	capturedAccess: null,
 	describingAsHeld: null,
-	handedEntry: null
+	handedEntry: null,
+	// The reader's own descriptor ask a view is forwarding to a node (see the views' descriptor traps), set for that one
+	// ask and taken by the first line of the node's descriptor trap (Rule B, #2093): the trap forwards it once. Every
+	// other ask of the node's descriptor is the asker's own and gets its own answer, whatever code is running.
+	proxyAsk: null,
+	// The node and member a view just answered, with the engine's check of that answer still to come: the view's target
+	// is the node, so the language asks the node's descriptor of the member once the view's trap has returned, and
+	// nothing runs between the two. Set as the trap returns, and taken by the next descriptor ask of any node, which is
+	// that check; it is answered from the node's own state, never from the module's Proxy (#2093). No code of a
+	// module's runs while it is set, so it is never held open around any.
+	viewCheckKey: null,
+	viewCheckProp: undefined
 };
+
+/**
+ * Take the reader's own descriptor ask a view is forwarding, when it is this node's (see `rulesShared.proxyAsk`).
+ * @param {object} wrapper - The node's wrapper whose descriptor is read.
+ * @param {string|symbol} prop - The member described.
+ * @returns {boolean} True when this ask is the reader's own, forwarded.
+ * @private
+ */
+function takeProxyAsk(wrapper, prop) {
+	const pending = rulesShared.proxyAsk;
+	if (pending === null || pending.key !== wrapper || pending.prop !== prop) return false;
+	rulesShared.proxyAsk = null;
+	return true;
+}
+
+/**
+ * Take the engine's check of a view's answer when it is this node's and member's (see `rulesShared.viewCheckKey`). Every
+ * descriptor ask of a node takes it, so a check the language did not make leaves nothing behind.
+ * @param {object} wrapper - The node's wrapper whose descriptor is read.
+ * @param {string|symbol} prop - The member described.
+ * @returns {boolean} True when this ask is the engine's check of a view's answer.
+ * @private
+ */
+function takeViewCheck(wrapper, prop) {
+	const key = rulesShared.viewCheckKey;
+	if (key === null) return false;
+	const asked = rulesShared.viewCheckProp;
+	rulesShared.viewCheckKey = null;
+	rulesShared.viewCheckProp = undefined;
+	return key === wrapper && asked === prop;
+}
 
 /**
  * The access a node a module kept is making through a getter of the node it stands for, while it makes it: that node,
@@ -3760,6 +3802,8 @@ export function RulesLayer(Base) {
 					rulesShared,
 					takeCapturedAccess,
 					runningModuleReader,
+					takeProxyAsk,
+					takeViewCheck,
 					withKeptAccessorRead,
 					beginAccess,
 					endAccess,
@@ -3986,13 +4030,16 @@ export function RulesLayer(Base) {
 				// framework's own (see {@link asBookRead}) runs in no caller's context by design (#597): the walk that made it
 				// is not a call by an unknown caller, so its own accessor run is not gated. A caller a suspended flow names
 				// stays checked, as does the code the accessor itself runs (its own reads resolve it and are gated as its).
-				// A node whose impl is the module's own Proxy keeps the call of the node out: an exact deny on its own path
-				// covers the path alone (#1994), and the members under it are decided at their own paths, before the trap
-				// and on its answer (see below).
+				// A node whose impl is the module's own Proxy keeps the call of the node out of a MEMBER read: an exact deny
+				// on its own path covers the path alone (#1994), and the members under it are decided at their own paths,
+				// before the trap and on its answer (see below). A consult that runs the Proxy's traps for a member ask — a
+				// descriptor, a listing, no member path named — is still a call of the node: the gate decides it (#632,
+				// #2093).
 				const bookRead = bookReadDepth > 0 && !reader?.unresolved && !reader?.currentWrapper;
 				if (!bookRead) {
 					if (accessorReader === undefined) {
-						if (!moduleProxyMember(wrapper.____slothletInternal?.impl)) enforcePermission(wrapper, args, false, kept);
+						if (proxyMember === undefined || !moduleProxyMember(wrapper.____slothletInternal?.impl))
+							enforcePermission(wrapper, args, false, kept);
 					} else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
 				}
 				const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
