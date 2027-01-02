@@ -149,13 +149,15 @@ export class Loader extends ComponentBase {
      * runs as while it first loads, before any node stands for it (S4: the file's module path).
      * @param {string} path - The file, in comparable form.
      * @param {string|null} [mount=null] - The mount tag the code's location carries.
+     * @param {boolean} [running=false] - Whether `path` is what the running code names: the file its URL imports (a
+     *   TypeScript file's compiled copy, a browser's URL), known once the load has named that URL.
      * @returns {{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null when the
      *   file is not loading, or when two loads of it cannot be told apart.
      * @public
      * @example
      * loader.loadingFile("/app/api/ext/render.mjs", "ext"); // { path, moduleID: "ext", paths: ["ext.render"] }
      */
-    public loadingFile(path: string, mount?: string | null): {
+    public loadingFile(path: string, mount?: string | null, running?: boolean): {
         path: string;
         moduleID: string | null;
         paths: ReadonlyArray<string> | null;
@@ -182,7 +184,7 @@ export class Loader extends ComponentBase {
      * however many there are.
      * @param {string} path - The file, in comparable form.
      * @param {string|null} [mount=null] - A mount: only the loads of the file for it.
-     * @returns {Array<{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null, stamp: string|null, url: string|null}>}
+     * @returns {Array<{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null, stamp: string|null, url: string|null, readers?: object[]}>}
      *   The loads.
      * @public
      * @example
@@ -194,6 +196,7 @@ export class Loader extends ComponentBase {
         paths: ReadonlyArray<string> | null;
         stamp: string | null;
         url: string | null;
+        readers?: object[];
     }>;
     /**
      * The namespace of the CommonJS leaf this loader last loaded for a mount, which a copy of the tree uses instead of

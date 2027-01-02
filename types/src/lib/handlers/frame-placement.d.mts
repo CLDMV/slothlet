@@ -445,6 +445,8 @@ declare const guarded_runtime_acceptedRegistryPath: typeof runtime_acceptedRegis
 declare const guarded_runtime_codeWritersOnStack: typeof runtime_codeWritersOnStack;
 /** @type {typeof runtime_loadingFileRunning} */
 declare const guarded_runtime_loadingFileRunning: typeof runtime_loadingFileRunning;
+/** @type {typeof runtime_loadingTopLevel} */
+declare const guarded_runtime_loadingTopLevel: typeof runtime_loadingTopLevel;
 /**
  * The locations a suspended call's module was imported from, in the comparable form a stack frame's
  * location is reduced to (#601): a browser resolver's URL, or a TypeScript leaf's compiled copy.
@@ -1112,5 +1114,21 @@ declare function runtime_loadingFileRunning(slothlet: object, importer?: string 
     moduleID: string | null;
     paths: ReadonlyArray<string> | null;
 } | null;
-export { guarded_runtime_importedLocations as runtime_importedLocations, guarded_runtime_realComparablePath as runtime_realComparablePath, guarded_runtime_entryNames as runtime_entryNames, guarded_runtime_captureFrames as runtime_captureFrames, guarded_runtime_captureBudget as runtime_captureBudget, guarded_runtime_windowHoldsOnlyOwn as runtime_windowHoldsOnlyOwn, guarded_forgetInstanceScripts as forgetInstanceScripts, guarded_enterCall as enterCall, guarded_describeCall as describeCall, guarded_createFramePlacer as createFramePlacer, guarded_stackHoldsInstanceCode as stackHoldsInstanceCode, guarded_setApiValueCheck as setApiValueCheck, guarded_setResultAttributor as setResultAttributor, guarded_attributeResult as attributeResult, guarded_setHostPrototypeCheck as setHostPrototypeCheck, guarded_setHandedOutCheck as setHandedOutCheck, guarded_setInboundOriginal as setInboundOriginal, guarded_handedLeafFunctions as handedLeafFunctions, guarded_supplierChainCeiling as supplierChainCeiling, guarded_resolveSupplier as resolveSupplier, guarded_recordInstanceOwner as recordInstanceOwner, guarded_isInstanceOwnerFile as isInstanceOwnerFile, guarded_installViteHostRegistry as installViteHostRegistry, guarded_installViteLoadedRegistry as installViteLoadedRegistry, guarded_setModuleNodeResolver as setModuleNodeResolver, guarded_createModuleLoad as createModuleLoad, guarded_loadOnStack as loadOnStack, guarded_outerCallerCeiling as outerCallerCeiling, guarded_ownReceiver as ownReceiver, guarded_frameDefiner as frameDefiner, guarded_runtime_resumedCall as runtime_resumedCall, guarded_isLeafFileFunction as isLeafFileFunction, guarded_registerLeafFile as registerLeafFile, guarded_dropLeafFileReferences as dropLeafFileReferences, guarded_releaseLeafFileRefs as releaseLeafFileRefs, guarded_runtime_acceptedRegistryPath as runtime_acceptedRegistryPath, guarded_runtime_codeWritersOnStack as runtime_codeWritersOnStack, guarded_runtime_loadingFileRunning as runtime_loadingFileRunning };
+/**
+ * The load whose file's top level is running now (#1716): the innermost code that is not slothlet's or Node's is that
+ * top level, or functions of the file it is in the middle of calling. Everything else has none: a call slothlet entered,
+ * code of any other file between, and code resumed or started later, which the top level is not running. Neither has a
+ * function that can be a leaf's own: any while leaves of the file stand (a reload), and any of a CommonJS file, whose
+ * copies share one location.
+ * @param {object} slothlet - The instance.
+ * @param {boolean} [any=false] - Count such a function as the top level's too.
+ * @returns {{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null.
+ * @internal
+ */
+declare function runtime_loadingTopLevel(slothlet: object, any?: boolean): {
+    path: string;
+    moduleID: string | null;
+    paths: ReadonlyArray<string> | null;
+} | null;
+export { guarded_runtime_importedLocations as runtime_importedLocations, guarded_runtime_realComparablePath as runtime_realComparablePath, guarded_runtime_entryNames as runtime_entryNames, guarded_runtime_captureFrames as runtime_captureFrames, guarded_runtime_captureBudget as runtime_captureBudget, guarded_runtime_windowHoldsOnlyOwn as runtime_windowHoldsOnlyOwn, guarded_forgetInstanceScripts as forgetInstanceScripts, guarded_enterCall as enterCall, guarded_describeCall as describeCall, guarded_createFramePlacer as createFramePlacer, guarded_stackHoldsInstanceCode as stackHoldsInstanceCode, guarded_setApiValueCheck as setApiValueCheck, guarded_setResultAttributor as setResultAttributor, guarded_attributeResult as attributeResult, guarded_setHostPrototypeCheck as setHostPrototypeCheck, guarded_setHandedOutCheck as setHandedOutCheck, guarded_setInboundOriginal as setInboundOriginal, guarded_handedLeafFunctions as handedLeafFunctions, guarded_supplierChainCeiling as supplierChainCeiling, guarded_resolveSupplier as resolveSupplier, guarded_recordInstanceOwner as recordInstanceOwner, guarded_isInstanceOwnerFile as isInstanceOwnerFile, guarded_installViteHostRegistry as installViteHostRegistry, guarded_installViteLoadedRegistry as installViteLoadedRegistry, guarded_setModuleNodeResolver as setModuleNodeResolver, guarded_createModuleLoad as createModuleLoad, guarded_loadOnStack as loadOnStack, guarded_outerCallerCeiling as outerCallerCeiling, guarded_ownReceiver as ownReceiver, guarded_frameDefiner as frameDefiner, guarded_runtime_resumedCall as runtime_resumedCall, guarded_isLeafFileFunction as isLeafFileFunction, guarded_registerLeafFile as registerLeafFile, guarded_dropLeafFileReferences as dropLeafFileReferences, guarded_releaseLeafFileRefs as releaseLeafFileRefs, guarded_runtime_acceptedRegistryPath as runtime_acceptedRegistryPath, guarded_runtime_codeWritersOnStack as runtime_codeWritersOnStack, guarded_runtime_loadingFileRunning as runtime_loadingFileRunning, guarded_runtime_loadingTopLevel as runtime_loadingTopLevel };
 //# sourceMappingURL=frame-placement.d.mts.map
