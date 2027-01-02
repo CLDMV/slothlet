@@ -312,6 +312,11 @@ A refusal the rules answer certainly — a member code wrote onto the node, for 
 - v3: the host's definition that named a `get` or a `set` and fixed a root accessor non-configurable returned without an error, though `in` on that member then threw a `TypeError`.
 - v4: with the permission system on, the definition is refused with a `TypeError` coded `PERMISSION_MEMBER_FIXED_ACCESSOR`, and nothing is defined. Define the accessor with `configurable: true`, or define it configurable and fix it in a second step (`Object.defineProperty(api, name, { configurable: false })`). See [PERMISSIONS.md](./PERMISSIONS.md#read-level-gating).
 
+### A node accessor cannot be fixed in one step, in every mode
+
+- v3: a definition that supplied a getter or a setter on a node's member and left `configurable` out (a new member then holds `configurable: false`) threw the engine's `TypeError` about the proxy's define trap, but the member was defined anyway: it held the functions the definition supplied, its description reported them non-configurable, and its getter and setter ran for whoever called them, unchecked — the same in the permission system's off mode as in its on and disabled modes.
+- v4: the definition is refused with a `TypeError` coded `PERMISSION_MEMBER_FIXED_ACCESSOR` in every mode, and nothing is defined; the node, its record and the member are as they were. Define the accessor with `configurable: true`, then fix it in a second step (`Object.defineProperty(node, key, { configurable: false })`): the member keeps the functions it was given and they stay checked. See [PERMISSIONS.md](./PERMISSIONS.md#read-level-gating).
+
 ### Rule access levels: `:call`, `:read`, `:access`, `:write`, `:full`
 
 A rule target's suffix now names which of a call, a read and a write the rule decides.

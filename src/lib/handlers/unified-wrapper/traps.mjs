@@ -355,6 +355,7 @@ let reservedKeysOwn,
 	isFixedReadOnly,
 	shellValue,
 	refuseFixedObjectDefinition,
+	refuseFixedAccessorDefinition,
 	syncArrayIntegrity,
 	standInMember,
 	withRestartForwarding,
@@ -2068,6 +2069,7 @@ export function TrapsLayer(Base) {
 					readAsReader = methods.read.asReader;
 					codeReadAllowed = methods.read.codeReadAllowed;
 					refuseFixedObjectDefinition = methods.rules.refuseFixedObjectDefinition;
+					refuseFixedAccessorDefinition = methods.rules.refuseFixedAccessorDefinition;
 					shellValue = methods.rules.shellValue;
 					takeAccess = methods.rules.takeAccess;
 					beginAccess = methods.rules.beginAccess;
@@ -3134,7 +3136,7 @@ export function TrapsLayer(Base) {
 								typeof cachedDesc.get === "function"
 									? current !== null && (typeof current === "object" || typeof current === "function")
 									: cachedDesc.value !== current && resolveWrapper(cachedDesc.value)?.____slothletInternal.impl !== current;
-							if (stale) delete wrapper[prop];
+							if (stale && cachedDesc.configurable) delete wrapper[prop];
 						}
 					}
 					if (hasOwn(wrapper, prop)) {
@@ -5604,7 +5606,12 @@ export function TrapsLayer(Base) {
 								if (!setSucceeded) return false;
 								landed();
 								const existingDescriptor = Objects.getOwnPropertyDescriptor(wrapper, prop);
-								if (!existingDescriptor || typeof existingDescriptor.set !== "function") {
+								// A member a definition fixed on the node (`configurable: false`) stays as it was fixed: it takes the value
+								// written, as a writable member of an object does.
+								if (existingDescriptor && !existingDescriptor.configurable) {
+									if ("value" in existingDescriptor && existingDescriptor.writable)
+										Reflect.defineProperty(wrapper, prop, { __proto__: null, value: wrapper.___readImplMember(prop) });
+								} else if (!existingDescriptor || typeof existingDescriptor.set !== "function") {
 									const forward = () => {
 										const currentImpl = wrapper.____slothletInternal.impl;
 										return currentImpl ? wrapper.___readImplMember(prop) : undefined;
@@ -6680,6 +6687,24 @@ export function TrapsLayer(Base) {
 							) {
 								refuseFixedObjectDefinition(wrapper.____slothlet, wrapper.____slothletInternal.apiPath, prop, descriptor.value);
 							}
+							// A member fixed in one step with the functions the definition supplies would be described with them as they are, unchecked:
+							// refused in every mode on a node that is open, before anything changes.
+							if (!MapMethods.has(FRAMEWORK_WRITES, wrapper))
+								refuseFixedAccessorDefinition(
+									wrapper.____slothlet,
+									wrapper.____slothletInternal.apiPath,
+									prop,
+									descriptor,
+									(typeof descriptor.get === "function" || typeof descriptor.set === "function") &&
+										wrapper.___definitionFixes(target, prop, { __proto__: null, ...descriptor, writable: false }) &&
+										// A definition the language refuses anyway (a fixed member described differently) gets the language's answer
+										// below, not the named refusal; a node that is not open answers any definition as it does without this rule.
+										Reflect.isExtensible(target) &&
+										canDefine(target, prop, descriptor) &&
+										// A member the node holds only as it describes it (an accessor of a node a run reads) keeps the `configurable` it is
+										// described with.
+										("configurable" in descriptor || getOwnPropertyDescriptorTrap(target, prop, false)?.configurable !== true)
+								);
 							// A definition naming a checking half of this node's member defines the half the node holds (#1470),
 							// before any route hands the definition on: the module's own Proxy a node fronts takes the definition
 							// as turned back, and a half of the taker's must not sit inside the member it defines (see
@@ -6694,6 +6719,10 @@ export function TrapsLayer(Base) {
 								const held = { __proto__: null, ...shellHalves(wrapper, prop, described) };
 								if ("get" in given) held.get = given.get;
 								if ("set" in given) held.set = given.set;
+								// A member stored non-configurable has its description pinned to the shell's halves (the proxy
+								// invariants), so they must decide at their call in every mode (#1470): the one decision
+								// shellHalves makes, asked with the member fixed.
+								if (held.configurable === false) return shellHalves(wrapper, prop, held, true);
 								return held;
 							};
 							// An object or function defined on the node is held as a node of its own, as one assigned to it is: what is
@@ -6870,12 +6899,24 @@ export function TrapsLayer(Base) {
 							// An array member defines on its current array (#602), unless the position lies past a read-only length.
 							if (Arrays.isArray(target)) return isPastFixedLength(target, prop) ? false : definePropertyTrap(target, prop, descriptor);
 							const bindsTarget = definitionBindsTarget(target, wrapper, prop, descriptor);
-							// A partial definition binding the shell (`{ configurable: false }`) keeps the member as it is: the shell
-							// takes the rest of its descriptor from the member, its value as the node holds it (#603 review).
+							// A partial definition keeps the member as it is: the shell, when the definition binds it, and the wrapper, when the
+							// member is not its own (a field of a class instance the node holds), take the rest of the descriptor from the
+							// member, its value as the node holds it (#603 review). An accessor the node holds keeps the halves and the
+							// attributes the definition leaves out; one made data by a definition naming a value or `writable` keeps its
+							// `enumerable` and `configurable` and is read-only unless it says otherwise (#1379). Both take the same
+							// completed member.
 							let shellDescriptor = descriptor;
-							if (bindsTarget && !hasOwn(target, prop) && !("get" in descriptor) && !("set" in descriptor)) {
+							let wrapperDescriptor = descriptor;
+							const shellHolds = hasOwn(target, prop);
+							const wrapperHolds = hasOwn(wrapper, prop);
+							const names = "get" in descriptor || "set" in descriptor;
+							// The shell holds a fixed accessor by the functions the definition gave it: a definition naming them is
+							// checked against those, not against the node's adopted ones (permissions off or disabled: the engine requires
+							// the exact functions).
+							if (names && shellHolds) shellDescriptor = raw;
+							if ((bindsTarget && !shellHolds) || (!wrapperHolds && (typeof prop === "symbol" || hasOwnMember(wrapper, prop)))) {
 								const member = getOwnPropertyDescriptorTrap(target, prop, false);
-								if (member && "value" in member) {
+								if (member && bindsTarget && !shellHolds && !names && "value" in member) {
 									// The member's own writability is taken with the rest of its descriptor: a member already
 									// read-only stays so, as the same partial definition of the plain object leaves it (#2147).
 									shellDescriptor = {
@@ -6886,6 +6927,22 @@ export function TrapsLayer(Base) {
 										configurable: member.configurable,
 										...descriptor
 									};
+								} else if (member && !("value" in member) && ("get" in member || "set" in member)) {
+									const makesData = "value" in descriptor || "writable" in descriptor;
+									const completed = (over) =>
+										makesData
+											? { __proto__: null, writable: false, enumerable: member.enumerable, configurable: member.configurable, ...over }
+											: {
+													__proto__: null,
+													get: member.get,
+													set: member.set,
+													enumerable: member.enumerable,
+													configurable: member.configurable,
+													...over
+												};
+									// The shell takes the functions a definition names as they were given (see above).
+									if (bindsTarget && !shellHolds) shellDescriptor = completed(names ? raw : descriptor);
+									if (!wrapperHolds) wrapperDescriptor = completed(descriptor);
 								}
 							}
 							// A node built from a copy of a module's own object defines the member on that object too, as the same
@@ -6899,16 +6956,31 @@ export function TrapsLayer(Base) {
 								moduleObject === null && !MapMethods.has(FRAMEWORK_WRITES, wrapper) && !inRunTree(wrapper) && definesOnInstance(wrapper)
 									? wrapper.____slothletInternal.impl
 									: null;
-							const instanceDescriptor = "value" in raw ? raw : descriptor;
+							// A definition naming the functions the node describes a fixed accessor with names, for each holder of the member,
+							// the functions that holder keeps: what a description reports is what the shell holds, and the object the node
+							// was built from holds the module's own.
+							const described = shellHolds ? Reflect.getOwnPropertyDescriptor(target, prop) : undefined;
+							const heldBy = (object, given) => {
+								if (described === undefined || "value" in described || (!("get" in given) && !("set" in given))) return given;
+								const own = Reflect.getOwnPropertyDescriptor(object, prop);
+								if (own === undefined || "value" in own) return given;
+								const out = { __proto__: null, ...given };
+								if (typeof given.get === "function" && given.get === described.get) out.get = own.get;
+								if (typeof given.set === "function" && given.set === described.set) out.set = own.set;
+								return out;
+							};
+							wrapperDescriptor = heldBy(wrapper, wrapperDescriptor);
+							const moduleDescriptor = moduleObject === null ? raw : heldBy(moduleObject, raw);
+							const instanceDescriptor = instance === null ? raw : heldBy(instance, "value" in raw ? raw : descriptor);
 							// All are checked before any changes, so a refusal by one leaves the others as they were.
 							if (
 								(bindsTarget && !canDefine(target, prop, shellDescriptor)) ||
-								!canDefine(wrapper, prop, descriptor) ||
-								(moduleObject !== null && !canDefine(moduleObject, prop, raw)) ||
+								!canDefine(wrapper, prop, wrapperDescriptor) ||
+								(moduleObject !== null && !canDefine(moduleObject, prop, moduleDescriptor)) ||
 								(instance !== null && !canDefine(instance, prop, instanceDescriptor))
 							)
 								return false;
-							if (moduleObject !== null && !Reflect.defineProperty(moduleObject, prop, raw)) return false;
+							if (moduleObject !== null && !Reflect.defineProperty(moduleObject, prop, moduleDescriptor)) return false;
 							if (instance !== null && !Reflect.defineProperty(instance, prop, instanceDescriptor)) return false;
 							if (moduleObject !== null) SetMethods.add(moduleObjectKeys(moduleObject), prop);
 							// Whether the member takes a write once defined, as the same definition leaves it on an object (#749): the
@@ -6920,7 +6992,7 @@ export function TrapsLayer(Base) {
 							// runs it. A definition with a value names neither half, so it passes through unchanged. The node's own
 							// store below keeps the bare half.
 							if (bindsTarget) Reflect.defineProperty(target, prop, fixedHalves(shellDescriptor));
-							if (!Reflect.defineProperty(wrapper, prop, storeDescriptorOf(wrapper, prop, descriptor))) return false;
+							if (!Reflect.defineProperty(wrapper, prop, storeDescriptorOf(wrapper, prop, wrapperDescriptor))) return false;
 							if ("value" in descriptor || "get" in descriptor || "set" in descriptor) dropAdoptedRecord(wrapper, prop);
 							// A deletion of the member queued for the load is behind this definition, which lands
 							// at once: the member ends as the defined one, as on the plain object (#653), and — a

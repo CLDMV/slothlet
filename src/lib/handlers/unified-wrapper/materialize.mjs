@@ -504,18 +504,23 @@ function proxyHalves(descriptor) {
  * checked with no taker, so it decides for whoever runs it, never for who closed or fixed the member. A half that is
  * not slothlet's is one the run wrote itself, since what a module's object holds is adopted where it is read (see
  * {@link contentHalves}): it stays exactly the function that was written. With the permission system off, and where
- * no wrapper stands for the node, nothing changes.
+ * no wrapper stands for the node, nothing changes — unless the member is fixed: a member stored non-configurable has
+ * its description pinned to these halves (the proxy invariants), so the stored half must decide at its call in every
+ * mode, and the checking halves are stored while the permission system is off as well, refusing once it is on, as a
+ * closed node's do.
  * @param {object|null} wrapper - The node's wrapper, or null when no wrapper stands for the value.
  * @param {string|symbol} prop - The member's key.
  * @param {PropertyDescriptor|undefined} described - The member as described, viewed or recorded.
+ * @param {boolean} [fixed=false] - Whether the member is stored non-configurable, whose description the engine pins
+ *   to these halves.
  * @returns {PropertyDescriptor|undefined} The member to hold: the same object when no half changes.
  * @private
  *
  * @example
  * Reflect.defineProperty(shell, key, shellHalves(wrapper, key, described));
  */
-function shellHalves(wrapper, prop, described) {
-	if (!described || "value" in described || !checksHalves(wrapper)) return described;
+function shellHalves(wrapper, prop, described, fixed = false) {
+	if (!described || "value" in described || (!fixed && !checksHalves(wrapper))) return described;
 	const held = { __proto__: null, ...described };
 	if (ownHalf(held.get)) held.get = checkedAccessorHalf(wrapper, unviewedHalf(wrapper, prop, held.get), "get", prop, null);
 	if (ownHalf(held.set)) held.set = checkedAccessorHalf(wrapper, unviewedHalf(wrapper, prop, held.set), "set", prop, null);

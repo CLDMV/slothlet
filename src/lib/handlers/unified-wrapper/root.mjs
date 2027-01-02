@@ -121,7 +121,7 @@ let trustedRootOwn,
 	assertOwnedWriteAt,
 	enforcePermission,
 	refuseFixedObjectDefinition,
-	refuseFixedAccessorDefinition,
+	refuseRootFixedAccessorDefinition,
 	inspectLabel,
 	inspectSafe,
 	inspectStable,
@@ -1299,7 +1299,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// answered where the description is (see {@link rootReaderDescriptor}). A member the invariants already bind is the
 	// engine's to judge: a definition it takes fixes nothing new, so the host's redefinition of an accessor a close
 	// pinned answers like plain JavaScript.
-	if (op === "define") refuseFixedAccessorDefinition(slothlet, prop, descriptor, api);
+	if (op === "define") refuseRootFixedAccessorDefinition(slothlet, prop, descriptor, api);
 	// A change the root refuses pins nothing: the function root's own `prototype` is fixed once the change is allowed.
 	if (op !== "set") fixRootPrototype(slothlet, target, prop);
 	// The root function's own `prototype`, fixed on the target, refuses a removal, as a function's does (#1652).
@@ -2444,7 +2444,7 @@ export function RootLayer(Base) {
 					memberHoldsCode = methods.rules.memberHoldsCode;
 					pinnedCodeMember = methods.rules.pinnedCodeMember;
 					refuseFixedObjectDefinition = methods.rules.refuseFixedObjectDefinition;
-					refuseFixedAccessorDefinition = methods.rules.refuseFixedAccessorDefinition;
+					refuseRootFixedAccessorDefinition = methods.rules.refuseRootFixedAccessorDefinition;
 					takeRunWrite = methods.run.takeRunWrite;
 					pendingRunWriteRecord = methods.run.pendingRunWriteRecord;
 					pendingRunOpeningDescriptor = methods.run.pendingRunOpeningDescriptor;
