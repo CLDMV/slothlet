@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T21:34:49-08:00 (1798868089)
+ *	@Last modified time: 2027-01-01T23:47:08-08:00 (1798876028)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -272,6 +272,100 @@ describe.each(CONFIGS)(
 			await build([{ caller: "hand.**", target: "capability:code", effect: "allow" }]);
 			const S = await api.hand.script();
 			expect(S.name).toBe("bound Script");
+		});
+
+		it("a subclass of a handed bound class decides its own instances", async () => {
+			await build([{ caller: "hand.**", target: "capability:code", effect: "allow" }]);
+			const S = await api.hand.script();
+			class X extends S {}
+			expect(new X() instanceof X).toBe(true);
+			expect(new S() instanceof X).toBe(false);
+		});
+
+		it("a built-in bound at the file's top level and handed away runs when a rule opens the capability for the file", async () => {
+			await build([{ caller: "top.**", target: "capability:code", effect: "allow" }]);
+			const handed = await api.top.handed;
+			expect(attempt(handed)).toBe("ran:2");
+			const holder = await api.top.getter();
+			expect(attempt(() => holder.x)).toBe("ran:2");
+		});
+
+		it("a built-in bound at the file's top level and handed away runs when a rule opens the capability, returned to the host under fast attribution", async () => {
+			await build([{ caller: "top.**", target: "capability:code", effect: "allow" }], { attribution: "fast" });
+			const handed = await api.top.handed;
+			expect(attempt(handed)).toBe("ran:2");
+		});
+
+		it("a built-in bound at the file's top level runs on the port it is wired to when a rule opens the capability for the file", async () => {
+			await build([{ caller: "top.**", target: "capability:code", effect: "allow" }]);
+			const notes = [];
+			const note = (error) => notes.push(error?.code ?? String(error?.message ?? error));
+			process.on("uncaughtException", note);
+			process.on("unhandledRejection", note);
+			try {
+				const { channel, ran } = await api.top.wirePort();
+				for (let i = 0; i < 6; i++) await new Promise((resolve) => setImmediate(resolve));
+				expect(notes).toEqual([]);
+				expect(globalThis.__I1954_TOP_PORT_RAN).toBe(true);
+				channel.port1.close();
+				channel.port2.close();
+				ran.port1.close();
+				ran.port2.close();
+			} finally {
+				process.off("uncaughtException", note);
+				process.off("unhandledRejection", note);
+			}
+		});
+
+		it("a built-in bound at the file's top level and handed away is refused with no rule opened", async () => {
+			await build();
+			const handed = await api.top.handed;
+			expect(attempt(handed)).toBe(REFUSED);
+			const holder = await api.top.getter();
+			expect(attempt(() => holder.x)).toBe(REFUSED);
+		});
+
+		it("a built-in bound at the file's top level is refused on the port it is wired to with no rule opened", async () => {
+			await build();
+			const notes = [];
+			const note = (error) => notes.push(error?.code ?? String(error?.message ?? error));
+			process.on("uncaughtException", note);
+			process.on("unhandledRejection", note);
+			try {
+				const { channel, ran } = await api.top.wirePort();
+				for (let i = 0; i < 6; i++) await new Promise((resolve) => setImmediate(resolve));
+				expect(notes).toContain("PERMISSION_CAPABILITY_REFUSED");
+				expect(globalThis.__I1954_TOP_PORT_RAN).toBe(true);
+				channel.port1.close();
+				channel.port2.close();
+				ran.port1.close();
+				ran.port2.close();
+			} finally {
+				process.off("uncaughtException", note);
+				process.off("unhandledRejection", note);
+			}
+		});
+
+		it("an instance with no permissions configured is not held to another instance's denial of the same folder", async () => {
+			const denied = await slothlet({
+				base: path.join(FIXTURE, "api"),
+				mode,
+				runtime,
+				silent: true,
+				permissions: {
+					policy: "allow",
+					rules: [{ caller: "top.**", target: "capability:code", effect: "deny" }]
+				}
+			});
+			let open;
+			try {
+				open = await slothlet({ base: path.join(FIXTURE, "api"), mode, runtime, silent: true });
+				const handed = await open.top.handed;
+				expect(attempt(handed)).toBe("ran:2");
+			} finally {
+				await shutdownTestApi(denied);
+				api = await shutdownTestApi(open ?? api);
+			}
 		});
 	}
 );
