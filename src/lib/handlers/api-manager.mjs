@@ -7475,6 +7475,38 @@ export class ApiManager extends ComponentBase {
 			had.runtime ? undefined : internal.runtimeKeys == null ? undefined : SetMethods.delete(internal.runtimeKeys, key);
 			had.assigned ? undefined : internal.userAssignedKeys == null ? undefined : SetMethods.delete(internal.userAssignedKeys, key);
 		};
+		// The tree's own node for each node of the instance the run changed or stored (see `holderOf` in
+		// `unified-wrapper/run`), found before any change is made: the tree as built holds the instance as of the run's
+		// start, so the node at a node's own path is its copy then. A change goes to that copy, and a key the run stored
+		// the node under holds it, wherever the run's changes move or remove the node's path afterward: the run's changes
+		// follow the node, not the path (#2099).
+		const copies = new Map();
+		const copyOf = (node) => {
+			const wrapper = node !== null && (typeof node === "object" || typeof node === "function") ? resolveWrapper(node) : null;
+			if (wrapper === null || wrapper.____slothlet !== this.slothlet) return null;
+			if (MapMethods.has(copies, wrapper)) return MapMethods.get(copies, wrapper);
+			let found = null;
+			const at = wrapper.____slothletInternal?.apiPath;
+			if (typeof at === "string" && at !== "" && !StringMethods.includes(at, "Symbol(")) {
+				let walked = root;
+				const names = splitText(at, ".");
+				try {
+					for (let step = 0; step < names.length && walked !== null && walked !== undefined; step++) walked = walked[names[step]];
+				} catch {
+					walked = undefined;
+				}
+				const copy = walked === null || walked === undefined ? null : resolveWrapper(walked);
+				if (copy !== null && copy.____slothletInternal?.apiPath === at) found = walked;
+			}
+			MapMethods.set(copies, wrapper, found);
+			return found;
+		};
+		for (let ofIndex = 0; ofIndex < log.length; ofIndex++) {
+			const entry = log[ofIndex];
+			if (entry.holder !== undefined && typeof entry.holder !== "string") copyOf(entry.holder);
+			if (entry.reference === true) copyOf(entry.op === "define" ? entry.descriptor?.value : entry.value);
+		}
+		const carriedFor = (entry, value) => (entry.reference === true ? (copyOf(value) ?? carried(value)) : carried(value));
 		for (let ofIndex = 0; ofIndex < log.length; ofIndex++) {
 			const entry = log[ofIndex];
 			if (entry.prop === null) {
@@ -7493,14 +7525,16 @@ export class ApiManager extends ComponentBase {
 				continue;
 			}
 			const parts = concatLists(entry.parts, [entry.prop]);
-			let parent;
-			try {
-				parent =
-					entry.parts.length === 0
-						? root
-						: this.ensureParentPath(root, mapList(parts, String), { moduleID: entry.created ?? null, sourceFolder: null });
-			} catch {
-				continue;
+			let parent = entry.holder !== undefined && typeof entry.holder !== "string" ? copyOf(entry.holder) : null;
+			if (parent === null) {
+				try {
+					parent =
+						entry.parts.length === 0
+							? root
+							: this.ensureParentPath(root, mapList(parts, String), { moduleID: entry.created ?? null, sourceFolder: null });
+				} catch {
+					continue;
+				}
 			}
 			const key = entry.prop;
 			const before = runtimeMemberState(parent, key);
@@ -7514,11 +7548,11 @@ export class ApiManager extends ComponentBase {
 					}
 					if (entry.op === "define") {
 						const descriptor = { __proto__: null, ...entry.descriptor };
-						if ("value" in descriptor) descriptor.value = value = carried(descriptor.value);
+						if ("value" in descriptor) descriptor.value = value = carriedFor(entry, descriptor.value);
 						Reflect.defineProperty(parent, key, descriptor);
 						return;
 					}
-					value = carried(entry.value);
+					value = carriedFor(entry, entry.value);
 					parent[key] = value;
 				});
 			} catch {
