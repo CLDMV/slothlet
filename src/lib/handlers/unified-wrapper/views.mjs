@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:23-08:00 (1798825343)
+ *	@Last modified time: 2027-01-02T02:14:11-08:00 (1798884851)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -204,6 +204,7 @@ let runtime_unwrapClassInstance,
 	resolveWrapper,
 	registerProxy,
 	nodesShared,
+	prototypeRecordOf,
 	recordPrototypePath,
 	rulesShared,
 	hostRunDefiner,
@@ -2278,9 +2279,10 @@ function selfView(node, reader, from = null, access = null) {
 		handed === undefined
 			? undefined
 			: memberRecord === undefined
-				? WeakMapMethods.get(PROTOTYPE_PATHS, handed)
+				? prototypeRecordOf(reader?.____slothlet ?? from?.____slothlet, handed)
 				: knownPrototype(memberRecord.slothlet, handed);
-	if (handedPrototype !== undefined) return prototypeHandedTo(handed, reader ?? selfReader(handedPrototype.slothlet, access));
+	if (handedPrototype !== undefined)
+		return prototypeHandedTo(handed, reader ?? selfReader(handedPrototype.slothlet, access), handedPrototype.slothlet);
 	// A member view handed to another reader is that reader's view of the same value at the same path.
 	if (memberRecord) {
 		if (reader === undefined || reader === memberRecord.reader) return node;
@@ -2375,12 +2377,12 @@ function selfView(node, reader, from = null, access = null) {
 		// the path it is read at now, whichever name the class was read under first; an instance's prototype, the handle its
 		// class's `prototype` is.
 		const prototype = behindMemberView(value);
-		if (prop === "prototype" && WeakMapMethods.has(PROTOTYPE_PATHS, prototype)) {
+		if (prop === "prototype" && prototypeRecordOf(slothlet, prototype) !== undefined) {
 			const parts = memberParts(prop);
 			if (readerHoldsPrototype(slothlet, reader, prototype, parts)) return prototype;
 			return prototypeHandleAt(slothlet, prototype, { parts });
 		}
-		if (prop === null && WeakMapMethods.has(PROTOTYPE_PATHS, prototype))
+		if (prop === null && prototypeRecordOf(slothlet, prototype) !== undefined)
 			return prototypeForHolder(slothlet, reader, prototypeHandleOf(slothlet, prototype));
 		// A plain value the node holds (a class's prototype, a method of it) is held to the node's path (#625).
 		return selfMemberOf(value, reader, slothlet, memberParts(prop), prop);
@@ -5110,6 +5112,7 @@ export function ViewsLayer(Base) {
 					versionDispatcherRecord = methods.uw.versionDispatcherRecord;
 					registerProxy = methods.values.registerProxy;
 					nodesShared = methods.nodes.nodesShared;
+					prototypeRecordOf = methods.nodes.prototypeRecordOf;
 					recordPrototypePath = methods.nodes.recordPrototypePath;
 					rulesShared = methods.rules.rulesShared;
 					hostRunDefiner = methods.rules.hostRunDefiner;
