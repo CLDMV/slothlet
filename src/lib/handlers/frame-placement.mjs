@@ -4909,10 +4909,6 @@ function loadOnStack(loads) {
 			if (tag) listPush(sameInstance, loading);
 		}
 		if (!sameInstance.length) return null;
-		// A frame in a file whose leaves are already built, and that none of the pending loads is loading, is a module's code
-		// running (a function it handed out, a promise reaction its code registered), not a helper a load is evaluating: the
-		// load did not import it, and a file whose leaves exist has finished its own top level (#1396).
-		if (runtime_leavesAtLocation(frame.path, frame.line) !== null) return null;
 		// A helper copy loaded for one api file (`helpers: "module"`) is evaluated by that file's load.
 		const loadedFor = tag ? runtime_helperCopyOf(tag, frame) : null;
 		if (loadedFor) {
@@ -4924,7 +4920,13 @@ function loadOnStack(loads) {
 			);
 			if (own.length) return own[0];
 		}
-		if (sameInstance.length === 1) return sameInstance[0];
+		if (sameInstance.length === 1) {
+			// A lone pending load is not the one a frame in a file whose leaves are already built belongs to: that file is not
+			// being loaded, and has finished its own top level, so the frame is a module's code running (a function it handed
+			// out, a promise reaction its code registered) and not a helper the load is evaluating (#1396).
+			if (runtime_leavesAtLocation(frame.path, frame.line) !== null) return null;
+			return sameInstance[0];
+		}
 		// Every pending candidate is a load of the one file, for the same mount: the same module either way, so the
 		// file's load stands for the registration, whichever of them the engine is running (#1175).
 		const first = sameInstance[0];
