@@ -145,6 +145,7 @@ let runtime_unwrapClassInstance,
 	engineSubarray,
 	holdsDataKind,
 	snapshotBarrier,
+	standsForRunCopy,
 	runSelfAt,
 	runSelfDelegated,
 	FRAMEWORK_MEMBER_NAMES,
@@ -2233,6 +2234,8 @@ function selfView(node, reader, from = null, access = null) {
 	// answers for on each access.
 	const runServed = () => {
 		if (inner === null || dispatch !== null || reader === HOST_READER || !anyRunOpen()) return null;
+		// A node over a run's copy is what the run's `self` reads: it answers for itself.
+		if (standsForRunCopy(inner)) return null;
 		// A node standing for its own object reads that object, as plain JavaScript reads the object a reference holds (#1469):
 		// one made for what a getter answered, or below one, is answered by the run's `self` only where it reads that very
 		// node; a data member's node whose object the module has since replaced in its export answers for itself.
@@ -4585,6 +4588,7 @@ export function ViewsLayer(Base) {
 					hasInternalSlots = methods.has.internalSlots;
 					holdsDataKind = methods.holds.dataKind;
 					snapshotBarrier = methods.run.snapshotBarrier;
+					standsForRunCopy = methods.run.standsForRunCopy;
 					runSelfAt = methods.run.runSelfAt;
 					runSelfDelegated = methods.run.runSelfDelegated;
 					inherits = methods.values.inherits;

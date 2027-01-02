@@ -388,11 +388,6 @@ setProxyCheck((value) => value !== null && (typeof value === "object" || typeof 
 setCloneViewReader((value) => {
 	const hostCopy = HOST_FRONTS === undefined ? undefined : WeakMapMethods.get(HOST_FRONTS, value);
 	if (hostCopy !== undefined) return hostCopy;
-	// A member view a run handed out for a built-in data object (#2353): the platform's cloning functions copy the value
-	// it stands over in its place, so a clone of the view reads through the same value the view's own reads do, and the
-	// view is never handed to the platform as the Proxy it is.
-	const runMemberBehind = RUN_BUILTIN_MEMBER_BEHINDS === undefined ? undefined : WeakMapMethods.get(RUN_BUILTIN_MEMBER_BEHINDS, value);
-	if (runMemberBehind !== undefined) return runMemberBehind;
 	const crossing = WeakMapMethods.get(CROSSINGS, value);
 	if (crossing === undefined) return undefined;
 	const behind = crossing.original;
@@ -734,7 +729,6 @@ let isPrototypeHandle,
 	isModuleProxy,
 	RUN_VIEWS,
 	HOST_FRONTS,
-	RUN_BUILTIN_MEMBER_BEHINDS,
 	SELF_MEMBER_VIEWS,
 	inherits,
 	dataKind,
@@ -1319,7 +1313,6 @@ class UnifiedWrapper extends TrapsLayer(
 			capturedViewTargets = methods.captured.viewTargets;
 			RUN_VIEWS = methods.views.RUN_VIEWS;
 			HOST_FRONTS = methods.views.HOST_FRONTS;
-			RUN_BUILTIN_MEMBER_BEHINDS = methods.run.RUN_BUILTIN_MEMBER_BEHINDS;
 			behindMemberView = methods.views.behindMemberView;
 			functionOf = methods.function.of;
 			SELF_MEMBER_VIEWS = methods.views.SELF_MEMBER_VIEWS;
@@ -1437,6 +1430,8 @@ class UnifiedWrapper extends TrapsLayer(
 	 *   adopts members, so the child's own members are built under the position-following path too.
 	 * @param {boolean} [options.__unindexed=false] - Internal: the node stands for what a getter answered, or lies below
 	 *   one, so it is not indexed at its file nor recorded as its function's node.
+	 * @param {boolean} [options.__runCopy=false] - Internal: the node stands over a run's copy of a built-in data object,
+	 *   or below one that does. Applied before the constructor adopts members, so the nodes below it carry it too.
 	 *
 	 * @description
 	 * Creates a unified wrapper instance for a specific API path. Extends ComponentBase
@@ -1483,6 +1478,9 @@ class UnifiedWrapper extends TrapsLayer(
 			// Set by ___createChildWrapper for a node standing for what a getter answered, and every node below one: the node
 			// is not indexed at its file nor recorded as its function's node (see answerNode in unified-wrapper/values).
 			__unindexed = false,
+			// Set for a node over a run's copy of a built-in data object (see runCopyNode in unified-wrapper/run), and by
+			// ___createChildWrapper for every node below one.
+			__runCopy = false,
 			// `{ value }` for a node built from a file whose module value is `null` or `undefined` (#792): a read of
 			// the node answers that value (see holdsNullish). initialImpl alone cannot say which it was.
 			nullishDefault = null
@@ -1507,6 +1505,7 @@ class UnifiedWrapper extends TrapsLayer(
 		internal.mode = mode;
 		internal.apiPath = apiPath;
 		if (__unindexed) internal.unindexed = true;
+		if (__runCopy) internal.runCopy = true;
 		if (__position) {
 			internal.sourceValue = __position.sourceValue;
 			followPosition(internal, __position.parent, __position.key, __position.byIndex);

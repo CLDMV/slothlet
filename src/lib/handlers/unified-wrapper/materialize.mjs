@@ -4088,7 +4088,9 @@ export function MaterializeLayer(Base) {
 						__position: position,
 						// A node standing for what a getter answered is not indexed at its file, nor is any node below it (see
 						// answerNode in values).
-						__unindexed: this.____slothletInternal.unindexed === true || this.____slothlet.____unindexedBuild > 0
+						__unindexed: this.____slothletInternal.unindexed === true || this.____slothlet.____unindexedBuild > 0,
+						// What a run's copy holds is the run's, however deep (see runCopyNode in run).
+						__runCopy: this.____slothletInternal.runCopy === true
 					});
 				} finally {
 					if (trackCycle) {

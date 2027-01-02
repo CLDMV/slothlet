@@ -186,6 +186,7 @@ let trustedRootOwn,
 	WAITING_CHAINS,
 	resolveWrapper,
 	snapshotBarrier,
+	standsForRunCopy,
 	definesOnInstance,
 	liveReceiver,
 	runStoredViewFor,
@@ -1684,6 +1685,9 @@ function answerNodesBelow(wrapper, found = new Set()) {
  * @private
  */
 function isDataMemberAt(slothlet, apiPath, readOn = null) {
+	// What a run's copy holds is data whether or not the instance has made a node of its own for the member yet: a lazy
+	// folder makes one when the member is first read outside a run (#2353).
+	if (readOn !== null && isRunCopyMemberAt(readOn, apiPath)) return true;
 	// The node the read is made on only adds to what the instance's api answers: the instance holds no node for an object a
 	// run stored (#1807), and where this node does not say the path is data the instance decides as it does for any read.
 	// What the instance's api does hold a member for, it decides itself, as it does for any read without the node (#1807).
@@ -1718,6 +1722,23 @@ function isDataMemberAt(slothlet, apiPath, readOn = null) {
 	for (let length = segments.length - 1; length >= 1; length--) {
 		const above = nodeAtPath(slothlet, ArrayMethods.join(copyList(segments, 0, length), "."));
 		if (above !== null && holdsAssignedData(above)) return true;
+	}
+	return false;
+}
+
+/**
+ * Whether the path is one of an object member of a run's copy, by the nodes from the one read on up to the copy's own
+ * (see `runCopyNode` in run). The copy's own path is none: it is the built-in object's, which the instance decides.
+ * @param {object} readOn - The node the read is made on.
+ * @param {string} apiPath - The path.
+ * @returns {boolean} Whether it is.
+ * @private
+ */
+function isRunCopyMemberAt(readOn, apiPath) {
+	if (!standsForRunCopy(readOn)) return false;
+	for (let node = readOn; (node.____slothletInternal.parentNode ?? null) !== null; node = node.____slothletInternal.parentNode) {
+		const { apiPath: at, impl, isCallable } = node.____slothletInternal;
+		if (at === apiPath) return !isCallable && impl !== null && typeof impl === "object" && !isTerminalData(impl);
 	}
 	return false;
 }
@@ -3222,6 +3243,8 @@ function isRestartStale(wrapper) {
 	// below every live one, and no tree copy answers for it — the flag is what the copy-epoch checks read, since a
 	// run's first tree copy is epoch -1 as well.
 	if (internal.repointed === true) return true;
+	// A node over a run's copy answers for the copy, whatever tree the instance or the run has since.
+	if (standsForRunCopy(wrapper)) return false;
 	// While copies hold trees of their own (#876), a node answers for the tree of the code reading it: the reading
 	// code's tree is the one whose epoch it reads, so a node of any other tree forwards to the node at its path there.
 	if (slothlet._treeCopies !== 0) {
@@ -4434,6 +4457,7 @@ export function ValuesLayer(Base) {
 					liveReceiver = methods.traps.liveReceiver;
 					isClassInstance = methods.is.classInstance;
 					snapshotBarrier = methods.run.snapshotBarrier;
+					standsForRunCopy = methods.run.standsForRunCopy;
 					runStoredViewFor = methods.run.runStoredViewFor;
 					runStoredAt = methods.run.runStoredAt;
 					runSelfDelegated = methods.run.runSelfDelegated;

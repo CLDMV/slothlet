@@ -145,6 +145,7 @@ let trustedRootOwn,
 	capturedViewShadows,
 	capturedView,
 	isRestartStale,
+	standsForRunCopy,
 	ownObjectSite,
 	ownObjectNode,
 	isArrayIndex,
@@ -680,7 +681,7 @@ function placingTrap(wrapper, trap, valueOf, kind) {
 			return FunctionMethods.apply(place, undefined, args);
 		// A write made in a run's own tree is no write to the instance: only the instance's live nodes are journaled.
 		const internal = wrapper.____slothletInternal;
-		if ((internal.epoch ?? 0) < 0 || wrapper.____slothlet.api !== wrapper.____slothlet[INSTANCE_FIELD]("api"))
+		if ((internal.epoch ?? 0) < 0 || standsForRunCopy(wrapper) || wrapper.____slothlet.api !== wrapper.____slothlet[INSTANCE_FIELD]("api"))
 			return FunctionMethods.apply(place, undefined, args);
 		// A full-isolation run's write through a node of the instance is kept in the run's own record: the node's trap hands it to
 		// the run, and the instance's node is not written (see takeRunWrite).
@@ -723,6 +724,8 @@ function placingTrapOf(wrapper, trap, valueOf) {
 			typeof prop !== "string" ||
 			isFrameworkReservedKey(prop) ||
 			MapMethods.has(FRAMEWORK_WRITES, wrapper) ||
+			// What a run creates or deletes on its copy is no member of the instance: nobody comes to own it there.
+			standsForRunCopy(wrapper) ||
 			slothlet.____buildDepth > 0
 		)
 			return FunctionMethods.apply(trap, undefined, args);
@@ -2898,8 +2901,8 @@ function hostChangeNode(wrapper) {
 function noteNodeChange(wrapper, trap, propChain, b, c) {
 	const internal = wrapper.____slothletInternal;
 	if (internal.invalid === true || internal.removed === true) return;
-	// A node a reload re-pointed carries no change into the instance's tree (#1302).
-	if (internal.repointed === true) return;
+	// A node a reload re-pointed carries no change into the instance's tree (#1302), nor does one over a run's copy.
+	if (internal.repointed === true || standsForRunCopy(wrapper)) return;
 	const apiPath = internal.apiPath;
 	if (typeof apiPath !== "string" || apiPath === "" || apiPath === "slothlet" || StringMethods.startsWith(apiPath, "slothlet.")) return;
 	const slothlet = wrapper.____slothlet;
@@ -3358,6 +3361,7 @@ export function RulesLayer(Base) {
 					runAsMaker = methods.run.asMaker;
 					hostOnInstance = methods.run.hostOnInstance;
 					runShared = methods.run.shared;
+					standsForRunCopy = methods.run.standsForRunCopy;
 					hostChange = methods.run.hostChange;
 					asHostInstanceChange = methods.run.asHostInstanceChange;
 					noteInstanceChange = methods.run.noteInstanceChange;

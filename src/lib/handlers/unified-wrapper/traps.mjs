@@ -257,6 +257,7 @@ let reservedKeysOwn,
 	checkpointHandout,
 	builtinBehind,
 	snapshotBarrier,
+	standsForRunCopy,
 	takeCapturedAccess,
 	withKeptAccessorRead,
 	isRestartStale,
@@ -1763,6 +1764,7 @@ export function TrapsLayer(Base) {
 		class Traps extends Base {
 			static {
 				Base.define("traps", {
+					callerReadsUnrestricted,
 					liveReceiver,
 					heldMemberDescriptor,
 					memberUnchanged,
@@ -1866,6 +1868,7 @@ export function TrapsLayer(Base) {
 					ownRunTreeArray = methods.run.ownRunTreeArray;
 					runTreeHides = methods.run.treeHides;
 					snapshotBarrier = methods.run.snapshotBarrier;
+					standsForRunCopy = methods.run.standsForRunCopy;
 					snapshotPrototype = methods.run.snapshotPrototype;
 					takeRunWrite = methods.run.takeRunWrite;
 					runKeptMemberWrite = methods.run.runKeptMemberWrite;
@@ -4416,6 +4419,18 @@ export function TrapsLayer(Base) {
 						// A member that is the node's own function, or an ancestor's, is described holding that node, as reading it gives.
 						const cycle = implDescriptor && "value" in implDescriptor ? nodeInCycle(wrapper, implDescriptor.value) : null;
 						if (cycle !== null) return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: cycle.___createProxy() });
+						// A run's copy describes an object it holds as the node a read of the member answers, so the rules on what the
+						// object holds decide a read of it here too (#2353). A member it only inherits has no descriptor of its own.
+						if (
+							implDescriptor !== null &&
+							implDescriptor !== undefined &&
+							standsForRunCopy(wrapper) &&
+							!asHeld &&
+							!engineCheck &&
+							implDescriptor.value !== null &&
+							(typeof implDescriptor.value === "object" || typeof implDescriptor.value === "function")
+						)
+							return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: readNode() });
 						if (implDescriptor !== null) return virtualizeDescriptor(describeImplMember(wrapper, implDescriptor));
 					}
 
@@ -5226,7 +5241,8 @@ export function TrapsLayer(Base) {
 						typeof key !== "string" ||
 						MapMethods.has(FRAMEWORK_WRITES, wrapper) ||
 						wrapper.____slothlet.____buildDepth > 0 ||
-						inRunTree(wrapper)
+						inRunTree(wrapper) ||
+						standsForRunCopy(wrapper)
 					) {
 						childRaw.___invalidate();
 						return;

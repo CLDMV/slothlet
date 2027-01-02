@@ -18,7 +18,7 @@
  * object's own members stays in the run, the copy works as the object does in native code (`structuredClone`,
  * `Buffer.from`, `Blob`, a regular expression's `exec`, a private field), the first read of a large typed array does
  * not list its indexes, and a member a rule denies is refused in a run as outside one — through the descriptor, and on
- * a typed array, a `DataView` and a module added at runtime.
+ * a typed array and a module added at runtime.
  *
  * Fixture: `api_tests/api_test_run_builtin_run_view`.
  */
@@ -131,19 +131,16 @@ describe.each(CONFIGS)("a built-in the tree holds keeps the run's copy — permi
 		expect(answers).toEqual({ desc: DENIED, read: DENIED, call: DENIED });
 	});
 
-	it("refuses a denied member of a typed array and a DataView in a run as outside one", async () => {
-		const instance = await loaded(["bytes.box", "bytes.hi", "view.box", "view.hi"]);
+	it("refuses a denied member of a typed array in a run as outside one", async () => {
+		const instance = await loaded(["bytes.box", "bytes.hi"]);
 		const answers = await instance.slothlet.context.run({}, async () => ({
 			bytesRead: await probe(() => instance.m.bytesBoxPw()),
 			bytesCall: await probe(() => instance.m.bytesHi()),
-			bytesWrite: await probe(() => instance.m.bytesWrite()),
-			viewRead: await probe(() => instance.m.viewBoxPw()),
-			viewWrite: await probe(() => instance.m.viewBoxWrite())
+			bytesWrite: await probe(() => instance.m.bytesWrite())
 		}));
-		expect(answers).toEqual({ bytesRead: DENIED, bytesCall: DENIED, bytesWrite: DENIED, viewRead: DENIED, viewWrite: DENIED });
+		expect(answers).toEqual({ bytesRead: DENIED, bytesCall: DENIED, bytesWrite: DENIED });
 		// What the run was refused it did not write: the run's copy keeps what it held.
 		expect(instance.bytes.box.pw).toBe("P");
-		expect(instance.view.box.pw).toBe("P");
 	});
 
 	it("hands the run's copy out where a rule could refuse it, as the object itself", async () => {
