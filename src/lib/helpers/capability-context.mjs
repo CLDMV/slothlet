@@ -97,9 +97,9 @@ const {
 	frameDefiner,
 	runtime_codeWritersOnStack,
 	runtime_frameModuleTag,
-	runtime_loadingFileCalling,
 	runtime_loadingFileRunning,
-	runtime_loadingHelper
+	runtime_loadingHelper,
+	runtime_loadingTopLevel
 } = framePlacementInternals("lib/helpers/capability-context");
 
 const { setCapabilityCheck, instanceClaimed, moduleCodeName } = instanceImportsInternals("lib/helpers/capability-context");
@@ -1275,20 +1275,18 @@ export function internals(consumer) {
 }
 
 /**
- * The load of an instance's file whose own code is running now, before its leaves exist (a file's top level as it first
- * loads, or as a reload reads it again): the code that makes an access then runs as the file's module path, as the
- * loader reads it ahead of the build (#1716), whatever the flow it runs in names. A package's code or a host file's
- * between the file's code and the access acts for the file's code; past 1024 frames of it the load's paths are not
- * known (see `runtime_loadingFileCalling`). Read only while the instance's loader is loading a file.
+ * The load of an instance's file whose top level is running now (see `runtime_loadingTopLevel`), read only while the
+ * instance's loader is loading a file: an access it makes is the file's module path's (#1716).
  * @param {object} slothlet - The instance.
+ * @param {boolean} [any=false] - Count a function of the file that can be a leaf's own too.
  * @returns {{path: string|null, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null.
  * @internal
  * @example
  * loadingTopLevel(slothlet); // { path: "/app/api/sync.mjs", moduleID: null, paths: ["sync"] } while sync.mjs loads
  */
-function loadingTopLevel(slothlet) {
+function loadingTopLevel(slothlet, any = false) {
 	if (slothlet?.processors?.loader?.isLoading?.() !== true) return null;
-	return runtime_loadingFileCalling(slothlet);
+	return runtime_loadingTopLevel(slothlet, any);
 }
 
 /**

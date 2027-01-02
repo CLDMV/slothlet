@@ -634,26 +634,21 @@ export class Loader extends ComponentBase {
 	/**
 	 * A file this loader is loading now, by its comparable path and the mount its URL names: what its top-level code
 	 * runs as while it first loads, before any node stands for it (S4: the file's module path).
-	 * @param {string} path - The file the code runs from, in comparable form: the source, or the compiled copy it is imported as.
+	 * @param {string} path - The file, in comparable form.
 	 * @param {string|null} [mount=null] - The mount tag the code's location carries.
-	 * @param {string|null} [location=null] - The code's location: a load that imported the file under another reload stamp
-	 *   is not the copy this code belongs to (an earlier copy's function running during a reload).
+	 * @param {boolean} [running=false] - Whether `path` is what the running code names: the file its URL imports (a
+	 *   TypeScript file's compiled copy, a browser's URL), known once the load has named that URL.
 	 * @returns {{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null when the
 	 *   file is not loading, or when two loads of it cannot be told apart.
 	 * @public
 	 * @example
 	 * loader.loadingFile("/app/api/ext/render.mjs", "ext"); // { path, moduleID: "ext", paths: ["ext.render"] }
 	 */
-	loadingFile(path, mount = null, location = null) {
+	loadingFile(path, mount = null, running = false) {
 		let found = null;
-		const stamp = location === null ? undefined : regExpStamp(location);
 		for (const entry of setValues(this.#loadingFiles)) {
-			// A TypeScript file runs from its compiled copy, not its source: its code's location names the copy the URL imports.
-			if (entry.path !== path && (entry.url === null || toComparablePath(entry.url) !== path)) continue;
-			if (mount !== null && entry.moduleID !== mount) continue;
-			// A copy that has not named its URL yet has not started evaluating: no frame with a location is its top level.
-			if (location !== null && entry.url === null) continue;
-			if (stamp !== undefined && (entry.url === null || regExpStamp(entry.url) !== stamp)) continue;
+			const from = running ? entry.url && toComparablePath(entry.url) : entry.path;
+			if (from !== path || (mount !== null && entry.moduleID !== mount)) continue;
 			if (found) return null;
 			found = entry;
 		}
@@ -762,8 +757,7 @@ export class Loader extends ComponentBase {
 					MapMethods.set(this.#commonJSLoaded, `${filePath}\u0000${moduleID ?? ""}`, copied);
 					return copied;
 				}
-				// The load names its copy before its top level runs (see Loader#loadingFile).
-				// It evaluates in one synchronous step: past it, code of the file is a leaf's (an earlier copy's too), not its top level.
+				// The load names its copy while that evaluates, in one synchronous step (see Loader#loadingFile).
 				if (load !== null) load.url = url.pathToFileURL(filePath).href;
 				try {
 					return this.#loadCJSIsolated(filePath, instanceID, moduleID);
@@ -1723,7 +1717,7 @@ export class Loader extends ComponentBase {
 	 * // config.loader.resolve = ({ path }) => `https://cdn.example.com/api/${path}`;
 	 * await this.#loadModuleBrowser("auth.mjs");
 	 */
-	async #loadModuleBrowser(filePath, instanceID, moduleID, cacheBust = null, entry = null) {
+	async #loadModuleBrowser(filePath, instanceID, moduleID, cacheBust = null, load = null) {
 		// The manifest says which files each api file imports (see `generateManifest`), and a browser has no resolve
 		// hook to record the imports itself: feed the instance's import graph the file's edges, before any of its code
 		// runs — a copy its imports evaluate runs with them recorded (#1233).
@@ -1741,7 +1735,7 @@ export class Loader extends ComponentBase {
 		// The helper files a leaf imports carry no tag in a browser: the folder the leaf came from tells them a module's.
 		noteModuleRoot(String(specifier), filePath);
 		// The load names its copy before its top level runs (see Loader#loadingFile).
-		if (entry) entry.url = String(imported);
+		if (load) load.url = String(imported);
 		const module = await import(imported);
 		// The browser counterpart of the Node site's record check (#571 review, #1301): the resolution
 		// of a module whose own `then` is callable goes through that `then`, and what it hands back is
@@ -1998,16 +1992,4 @@ export class Loader extends ComponentBase {
 
 		return exports;
 	}
-}
-
-/**
- * The reload stamp a module URL carries, null for the file's first load, and undefined for a location that names no
- * instance copy (a plain path, which says nothing of which load it belongs to).
- * @param {string} location - A module URL or a frame's location.
- * @returns {string|null|undefined} The stamp.
- * @private
- */
-function regExpStamp(location) {
-	if (!RegExpMethods.exec(/[?&]slothlet_instance=/, location)) return undefined;
-	return RegExpMethods.exec(/[?&]_reload=([^&#:)\s]+)/, location)?.[1] ?? null;
 }
