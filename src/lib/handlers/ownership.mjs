@@ -262,44 +262,12 @@ function frontsUserProxy(value) {
 }
 
 /**
- * Whether the walk's read of a member through the api would be refused, so the walk does not make it (#2383).
- *
- * @param {object|null} inner - The wrapper behind the member's node (from `resolveWrapper`).
- * @param {string} key - The member's key.
- * @param {string} parentPath - The api path of the node holding the member ("" at the top).
- * @returns {boolean} True when module privacy refuses the host the member, so the walk reads nothing of it.
- * @internal
- *
- * @description
- * The walk is the host's bookkeeping: it records who owns the members and hands nothing out, but the
- * read it makes goes through the api, where a private member is refused a host read (secure default
- * deny, #260) and would refuse the mount itself. This asks the host read's verdict where the gate is
- * consulted (a private terminal value or a private function), silently, so a member the gate allows is
- * still walked through the api as it always was.
- */
-function readRefusedToWalk(inner, key, parentPath) {
-	if (typeof key !== "string" || !inner) return false;
-	const targetPath = parentPath ? `${parentPath}.${key}` : key;
-	const permissionManager = inner.____slothlet?.handlers?.permissionManager;
-	if (!permissionManager?.isEnabled() || !permissionManager.isReadGatingEnabled()) return false;
-	if (!permissionManager.isPrivateTarget?.(targetPath)) return false;
-	return (
-		permissionManager.enforceAccess(null, targetPath, null, inner.____slothletInternal?.filePath ?? null, null, null, {
-			report: "none"
-		}) === false
-	);
-}
-
-/**
  * Read `proxy[key]` for a bookkeeping walk without starting a lazy child's materialization (#462).
  *
  * @param {object} proxy - The wrapper proxy being walked.
  * @param {object} inner - The wrapper behind it (from `resolveWrapper`).
  * @param {string} key - Child key.
- * @param {string} [parentPath=""] - The api path of the node holding the member ("" at the top), for the
- *   privacy verdict the walk's read would meet (#2383).
- * @returns {*} Exactly what `proxy[key]` returns, or `undefined` for a getter, which the walk does not run,
- *   or for a member the gate would refuse the walk's read of.
+ * @returns {*} Exactly what `proxy[key]` returns, or `undefined` for a getter, which the walk does not run.
  * @internal
  *
  * @description
@@ -309,41 +277,80 @@ function readRefusedToWalk(inner, key, parentPath) {
  * unchanged, and its only other effect is to start a fire-and-forget `___materialize()`. That child
  * is read from the wrapper directly, so observing the tree never loads it.
  */
-function readWithoutMaterializing(proxy, inner, key, parentPath = "") {
+function readWalkMember(proxy, inner, key) {
 	let stored;
 	const own = Objects.getOwnPropertyDescriptor(inner, key);
 	// A member that is a getter is read only when the program reads it, as in plain JavaScript; running
 	// it here would run user code at load, and a getter that throws would fail the load.
-	if (own && typeof own.get === "function") return undefined;
-	// A private member is not read through the api (#2383): the walk is the host's bookkeeping, and
-	// module privacy refuses the host a private member (secure default deny, #260), so the read would
-	// refuse the mount itself. The walk hands nothing out — it records who owns the member — so a read
-	// the gate would refuse is simply not made: an accessor is registered by its descriptor below, and
-	// a value member is recorded by nobody. A private member is walked by no one now, on a sealed node
-	// as on an open one — there the listing withholds a private terminal value or a private function
-	// from the walk, while a private plain object it lists and its read was ungated, so those were
-	// registered before and are not now. This is how a private member reaches the walk at all: a sealed
-	// node's listing cannot withhold its members (the engine's invariant asks a sealed target's keys
-	// exactly), and a setter-only one is listed where a getter-less accessor is not (see
-	// isReadRedactedWalk, whose accessor arm asks a getter). The check is the host read's own, asked
-	// silently — one answer for the walk and the read alike — and the member's own read stands whenever
-	// the gate would allow it.
-	if (readRefusedToWalk(inner, key, parentPath)) return undefined;
+	if (own && typeof own.get === "function") return { value: undefined, refused: false };
 	if (own) {
 		stored = inner[key];
 	} else {
 		const impl = inner.____slothletInternal?.impl;
 		if (impl !== null && (typeof impl === "object" || typeof impl === "function")) {
 			// The same holds for a getter the module's value owns (#585 review).
-			if (typeof Objects.getOwnPropertyDescriptor(impl, key)?.get === "function") return undefined;
+			if (typeof Objects.getOwnPropertyDescriptor(impl, key)?.get === "function") return { value: undefined, refused: false };
 			stored = impl[key];
 		}
 	}
 	const child = resolveWrapper(stored);
 	if (child && child.____slothletInternal.mode === "lazy" && !child.____slothletInternal.state.materialized) {
-		return stored;
+		return { value: stored, refused: false };
 	}
-	return proxy[key];
+	try {
+		return { value: proxy[key], refused: false };
+	} catch (error) {
+		// A member the gate refuses the walk's own read of — a module-private one, which a read with no attributed
+		// caller is denied outright (#508) — is registered from the value the node holds, the one the checks above
+		// read with no gate and none of the module's code run. The walk is the framework's own: no gate runs for it,
+		// and a closed node's fixed member may only be described with its value or refused with a throw (#603),
+		// so without this the walk crashed the open on a module that freezes what it exports (#2688). Every
+		// other error is the read's own, and propagates as it did. The walk does not walk beneath what it read raw:
+		// the refusal's value is no node's wrapper, and listing it would run an accessor getter the walk must never
+		// run at load.
+		if (error?.code !== "PERMISSION_DENIED") throw error;
+		return { value: stored, refused: true };
+	}
+}
+
+/**
+ * The members a bookkeeping walk lists at a node: the ones the node's shell holds beside the ones the module's own
+ * value holds, read with no gate and none of the module's code run. A walk never lists through the wrapper's gated
+ * listing: a listing with no attributed caller is refused outright on a module-private member (#508), and a closed
+ * node's fixed member may only be described with its value or refused with a throw (#603) — so enumerating
+ * the wrapper crashed the open on a module that freezes what it exports (#2688), and the same walk at an
+ * `api.add()` crashed the composition the same way. A node with no object or function impl of its own (a lazy
+ * folder before its load, a node fronting a module's own Proxy) lists through the wrapper's own listing, whose scan
+ * names and queues answer there.
+ * @param {object} api - The node being walked (its wrapper proxy).
+ * @param {object|null} inner - The wrapper behind it (from `resolveWrapper`), or null for a value no node fronts.
+ * @returns {Array<string>} The member keys, the shell's then the impl's, without repeats.
+ * @internal
+ */
+export function walkListedMembers(api, inner) {
+	const impl = inner === null ? null : inner.____slothletInternal?.impl;
+	return impl !== null && impl !== undefined && (typeof impl === "object" || typeof impl === "function") && !util.types.isProxy(impl)
+		? setToArray(setFrom(concatLists(Objects.keys(inner), Objects.keys(impl))))
+		: Objects.keys(api);
+}
+
+/**
+ * The descriptor a bookkeeping walk reads for a member it listed: the shell's own, or the module's own value's when
+ * the shell holds none — read with no gate, as the listing is. The revert walks keep to the enumerable members, so a
+ * descriptor the walk cannot read as enumerable (a getter with no stored member to revert) is passed by by the caller.
+ * @param {object} api - The node being walked (its wrapper proxy).
+ * @param {object|null} inner - The wrapper behind it (from `resolveWrapper`), or null for a value no node fronts.
+ * @param {string} key - The member key.
+ * @returns {object|undefined} The member's descriptor, or undefined when neither side holds one.
+ * @internal
+ */
+export function walkMemberDescriptor(api, inner, key) {
+	if (inner === null) return Objects.getOwnPropertyDescriptor(api, key);
+	const impl = inner.____slothletInternal?.impl;
+	return (
+		Objects.getOwnPropertyDescriptor(inner, key) ??
+		(impl !== null && (typeof impl === "object" || typeof impl === "function") ? Objects.getOwnPropertyDescriptor(impl, key) : undefined)
+	);
 }
 
 /**
@@ -2536,8 +2543,21 @@ export class OwnershipManager extends ComponentBase {
 		// `api.slothlet.api.add()` resolved and made what add() returned depend on timing (#462). Such a
 		// child registers its own descendants when it materializes.
 		const inner = resolveWrapper(api);
+		// The walk lists the members the module's own value holds, and the ones the node's shell holds beside them,
+		// never through the wrapper's gated listing (see walkListedMembers). What the walk records is still what the
+		// module contributed: the member's value is read the way the walk reads it (see readWalkMember), and the
+		// wrapper holds no member of its own but the framework's, which the loop below skips.
+		const listed = walkListedMembers(api, inner);
+		// A member whose read the gate refuses is registered from the value the node holds (see readWalkMember), and
+		// the walk stops there: the refusal's value is no node's wrapper, and listing beneath it would run an
+		// accessor getter at load, which the walk never does (#2688).
+		const refused = new Set();
 		const entries = inner
-			? mapList(Objects.keys(api), (key) => [key, readWithoutMaterializing(api, inner, key, path)])
+			? mapList(listed, (key) => {
+					const read = readWalkMember(api, inner, key);
+					if (read.refused) SetMethods.add(refused, key);
+					return [key, read.value];
+				})
 			: Objects.entries(api);
 		for (let ofIndex = 0, ofList = entries; ofIndex < ofList.length; ofIndex++) {
 			const ofEntry = ofList[ofIndex],
@@ -2563,8 +2583,16 @@ export class OwnershipManager extends ComponentBase {
 				// Recurse for objects (not functions with properties), but not into a node that fronts a module's own
 				// Proxy: its members are the Proxy's to answer, and they are read only when the program reads them, as in
 				// plain JavaScript. Walking them ran the Proxy's traps at load in eager mode only — a lazy node is never
-				// walked below — so what the module's own code saw differed by mode.
-				if (value !== null && typeof value === "object" && !Arrays.isArray(value) && !frontsUserProxy(value)) {
+				// walked below — so what the module's own code saw differed by mode. Nor beneath a member whose read the
+				// gate refused: the walk registered it from the value the node holds, and that value is no node's
+				// wrapper to walk (#2688).
+				if (
+					value !== null &&
+					typeof value === "object" &&
+					!Arrays.isArray(value) &&
+					!frontsUserProxy(value) &&
+					!SetMethods.has(refused, key)
+				) {
 					this.registerSubtree(value, moduleID, childPath, { collisionMode, visited });
 				}
 			} else {
@@ -2840,8 +2868,13 @@ export class OwnershipManager extends ComponentBase {
 		// reading it, so its own member read fails closed (`layouts/dup-getter`'s pair of accessors,
 		// refused when the rejected candidate's own revert walked them). registerSubtree()'s walk already
 		// passes a getter by for the same reason, so an accessor — which holds no stored member of its own
-		// for the walk to revert — is passed by here too.
-		for (let ofIndex = 0, ofList = Objects.keys(api); ofIndex < ofList.length; ofIndex++) {
+		// for the walk to revert — is passed by here too. The listing and the descriptors are read off the
+		// node's shell and the module's own value (see walkListedMembers), never through the wrapper's
+		// gated listing: a closed node's fixed member may only be described with its value or refused with
+		// a throw, and the revert of a rejected candidate whose module freezes what it exports crashed the
+		// composition the same way the open did (#2688).
+		const inner = resolveWrapper(api);
+		for (let ofIndex = 0, ofList = walkListedMembers(api, inner); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
 			// Skip internal properties
 			const skipProps = ["___materialize", "____impl", "____slothletInternal"];
@@ -2849,8 +2882,8 @@ export class OwnershipManager extends ComponentBase {
 				continue;
 			}
 			// Object.entries() listed the node's own enumerable members only; the descriptor walk keeps to
-			// the same set.
-			const descriptor = Objects.getOwnPropertyDescriptor(api, key);
+			// the same set. The descriptor is read the way the listing is (see walkMemberDescriptor).
+			const descriptor = walkMemberDescriptor(api, inner, key);
 			if (!descriptor?.enumerable) continue;
 			const value = descriptor.value;
 

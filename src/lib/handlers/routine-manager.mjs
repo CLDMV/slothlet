@@ -29,6 +29,9 @@ import { ownThen } from "#helpers/promise-context";
 import { ComponentBase } from "#factories/component-base";
 import { SlothletError } from "#errors";
 import { internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
+// The bookkeeping walks' member listing is ownership's own (see walkListedMembers): one listing for every walk,
+// gated for none of them (#2688 review). Their member descriptors answer the same way (see walkMemberDescriptor).
+import { walkListedMembers, walkMemberDescriptor } from "#handlers/ownership";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { isFrameworkInternal, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { compilePattern, expandBraces } from "#helpers/pattern-matcher";
@@ -1159,16 +1162,22 @@ export class RoutineManager extends ComponentBase {
 		// it, so its own member read fails closed (`layouts/dup-getter`'s pair of accessors, refused when
 		// the rejected candidate's own revert walked them). The eager collision merge branch reads
 		// descriptors for the same reason (see ApiAssignment). An accessor holds no stored member of its own
-		// for the walk to revert, so it is passed by, as ownership's walk passes a getter by.
-		for (let ofIndex = 0, ofList = Objects.keys(api); ofIndex < ofList.length; ofIndex++) {
+		// for the walk to revert, so it is passed by, as ownership's walk passes a getter by. The listing and
+		// the descriptors are read off the node's shell and the module's own value (see ownership's
+		// walkListedMembers), never through the wrapper's gated listing: a closed node's fixed member may
+		// only be described with its value or refused with a throw, and the revert of a rejected candidate
+		// whose module freezes what it exports crashed the composition the same way the open did (#2688 review).
+		const inner = resolveWrapper(api);
+		for (let ofIndex = 0, ofList = walkListedMembers(api, inner); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
 			const skipProps = ["___materialize", "____impl", "____slothletInternal"];
 			if (ArrayMethods.includes(skipProps, key)) {
 				continue;
 			}
 			// Object.entries() listed the node's own enumerable members only; the descriptor walk keeps to
-			// the same set.
-			const descriptor = Objects.getOwnPropertyDescriptor(api, key);
+			// the same set. The descriptor is read the way the listing is (see ownership's
+			// walkMemberDescriptor).
+			const descriptor = walkMemberDescriptor(api, inner, key);
 			if (!descriptor?.enumerable) continue;
 			const value = descriptor.value;
 			const childPath = path ? `${path}.${key}` : key;
