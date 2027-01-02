@@ -1622,10 +1622,13 @@ export function MaterializeLayer(Base) {
 
 				const target = createNamedProxyTarget(internal.apiPath, "callableProxy");
 				defineProxyInspect(wrapper, target);
-				const newProxy = enrollFront(target, withRestartForwarding(internal.proxyHandler, wrapper), () => wrapper.___brandRoute());
+				const newTraps = withRestartForwarding(internal.proxyHandler, wrapper);
+				const newProxy = enrollFront(target, newTraps, () => wrapper.___brandRoute());
 				internal.proxy = newProxy;
 				// The node's closing is the new target's: a freeze or a seal after this goes to it.
 				WeakMapMethods.set(NODE_TARGETS, wrapper, target);
+				internal.shellHandler = internal.proxyHandler;
+				internal.shellTraps = newTraps;
 				internal.proxyHandler = null;
 				internal.proxyTraps = null;
 				// A callable node keeps its callable proxy through a reset; the lazy proxy a settle kept is not taken back (#811).
@@ -1636,6 +1639,54 @@ export function MaterializeLayer(Base) {
 				// reference) and forwards everything to whichever proxy is current.
 				forwardHandlerTo(oldTraps, () => internal.proxy, wrapper);
 				wrapper.___replaceInParent(oldProxy, newProxy);
+			}
+
+			/**
+			 * Replace this wrapper's callable proxy with the object or array shell a node of its value is built on (#1449).
+			 *
+			 * @description
+			 * A Proxy's callability, `typeof` and `Array.isArray` come from its target, which is fixed when it is created. A
+			 * reload that takes a callable node's function away leaves a namespace (or an array), which a fresh load builds on an
+			 * object (or array) shell: a new proxy is built from the same handler on that shell, registered for this wrapper and
+			 * put in the parent in place of the callable one, as {@link UnifiedWrapper#___upgradeToCallableProxy} does the other
+			 * way. The old proxy's traps are re-pointed at the new proxy, so a reference held from before keeps reading,
+			 * writing and listing the node, but is not `===` to the new one and keeps its old callability.
+			 *
+			 * @returns {boolean} True when the proxy was replaced.
+			 * @private
+			 *
+			 * @example
+			 * if (wrapper.____slothletInternal.isCallable && !UnifiedWrapper._isCallableImpl(impl)) wrapper.___downgradeToObjectProxy();
+			 */
+			___downgradeToObjectProxy() {
+				const wrapper = this;
+				const internal = wrapper.____slothletInternal;
+				const handler = internal.shellHandler;
+				const oldTraps = internal.shellTraps;
+				const oldProxy = internal.proxy;
+				if (!handler || !oldTraps || !oldProxy) return false;
+				const target = Arrays.isArray(internal.impl) ? [] : Objects.create(null);
+				defineProxyInspect(wrapper, target);
+				const traps = withRestartForwarding(handler, wrapper);
+				const newProxy = enrollFront(target, traps, () => wrapper.___brandRoute());
+				internal.proxy = newProxy;
+				internal.isCallable = false;
+				internal.isCallableLocked = true;
+				internal.shellHandler = handler;
+				internal.shellTraps = traps;
+				internal.lazyProxyHandler = null;
+				internal.lazyProxyTraps = null;
+				internal.settledFrom = null;
+				if (Arrays.isArray(target)) adoptArrayIntegrity(wrapper);
+				else {
+					// Like any object-shell node, it can still become callable.
+					internal.proxyHandler = handler;
+					internal.proxyTraps = traps;
+				}
+				registerProxy(newProxy, wrapper);
+				forwardHandlerTo(oldTraps, () => internal.proxy, wrapper);
+				wrapper.___replaceInParent(oldProxy, newProxy);
+				return true;
 			}
 
 			/**
@@ -1684,6 +1735,9 @@ export function MaterializeLayer(Base) {
 				internal.proxy = newProxy;
 				// The node's closing is the new target's: a freeze or a seal after this goes to it.
 				WeakMapMethods.set(NODE_TARGETS, wrapper, target);
+				internal.shellHandler = handler;
+				internal.shellTraps = traps;
+
 				if (Arrays.isArray(target)) adoptArrayIntegrity(wrapper);
 				registerProxy(newProxy, wrapper);
 				// Indexed at its file once the file is known (#1182), as at the materialization above: a node settled here
@@ -2082,6 +2136,9 @@ export function MaterializeLayer(Base) {
 					this.____slothletInternal.state.inFlight = true;
 					// The node this load is for: a reload that replaces it while it loads moves the generation on (#653).
 					const changeGeneration = this.____slothletInternal.changeGeneration;
+					// This load, so that its end leaves alone the state of a load a reload started after it (#1693).
+					const loadMark = {};
+					this.____slothletInternal.loadMark = loadMark;
 					// The instance's own note of the load, which a reset of this node does not drop (#2261). Made last before the
 					// try, so nothing can throw between the note and the finally that ends it.
 					const loadEnded = this.____slothlet._loadStarted?.();
@@ -2108,7 +2165,9 @@ export function MaterializeLayer(Base) {
 								// catches invalidation BEFORE materialization starts, not while it's in flight.
 								// Re-checking here stops a rejected candidate's materializeFunc from applying
 								// its result at all, even when it calls this setter synchronously (#372 review).
-								if (this.____slothletInternal.invalid) {
+								// A reload that rebuilt the node while this load ran moved its generation on: the value is the old file's,
+								// and the node answers from the file the reload read (#1693).
+								if (this.____slothletInternal.invalid || this.____slothletInternal.changeGeneration !== changeGeneration) {
 									UnifiedWrapper._uncountUnappliedImpl(value);
 									return false;
 								}
@@ -2121,9 +2180,22 @@ export function MaterializeLayer(Base) {
 
 							// Same in-flight invalidation as lazy_setImpl above — re-check after the await in
 							// case invalidation happened while materializeFunc was running (#372 review).
-							if (this.____slothletInternal.invalid) {
+							// A reload that rebuilt the node while this load ran moved its generation on: the value is the old file's,
+							// and the node answers from the file the reload read (#1693).
+							if (this.____slothletInternal.invalid || this.____slothletInternal.changeGeneration !== changeGeneration) {
 								UnifiedWrapper._uncountUnappliedImpl(result);
-								return;
+								// A node the reload kept is loaded from the file the reload read: whoever awaited this load awaits
+								// that one, and settles on the node as the reload left it (#1693). A node taken off the tree, or
+								// re-pointed at another value, never loads again, and its awaits settle here.
+								if (this.____slothletInternal.invalid || this.____slothletInternal.repointed === true) return;
+								// This load's state goes first when no load took its place, so the next load starts afresh
+								// instead of handing back this one's promise.
+								if (this.____slothletInternal.loadMark === loadMark) {
+									this.____slothletInternal.loadMark = null;
+									this.____slothletInternal.state.inFlight = false;
+									this.____slothletInternal.materializationPromise = null;
+								}
+								return this.___materialize();
 							}
 
 							// If materializeFunc didn't call setter, set ____impl from return value
@@ -2181,7 +2253,8 @@ export function MaterializeLayer(Base) {
 					} finally {
 						loadEnded?.();
 						// Changes queued for a node that did not load are dropped with it: what failed the load fails the awaits (#653).
-						if (!this.____slothletInternal.state.materialized) {
+						// A load a reload overtook leaves them alone: the reload took the old node's, and any queued since are the new node's (#1693).
+						if (!this.____slothletInternal.state.materialized && this.____slothletInternal.changeGeneration === changeGeneration) {
 							this.____slothletInternal.pendingChanges = null;
 							WeakMapMethods.get(PENDING_CHANGES, this.____slothlet) == null
 								? undefined
@@ -2191,9 +2264,13 @@ export function MaterializeLayer(Base) {
 						// nothing to carry, so a reference held to the node still follows the node now at its path.
 						const waitingRepoint = this.____slothletInternal.repointAfterLoad ?? null;
 						this.____slothletInternal.repointAfterLoad = null;
-						// CRITICAL: Always clear inFlight flag and promise reference, before anything that can throw runs
-						this.____slothletInternal.state.inFlight = false;
-						this.____slothletInternal.materializationPromise = null;
+						// CRITICAL: Always clear inFlight flag and promise reference, before anything that can throw runs. A load a
+						// reload overtook clears them only while no later load has taken its place (#1693).
+						if (this.____slothletInternal.loadMark === loadMark) {
+							this.____slothletInternal.loadMark = null;
+							this.____slothletInternal.state.inFlight = false;
+							this.____slothletInternal.materializationPromise = null;
+						}
 						// A reload that replaced this node while it loaded re-points it now that its changes have replayed and the flags are
 						// clear (#1486). After a failed load it runs with nothing to carry. A failure of the re-point is reported, not thrown:
 						// the load itself ended.

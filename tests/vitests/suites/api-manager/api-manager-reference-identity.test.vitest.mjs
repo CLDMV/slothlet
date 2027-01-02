@@ -97,11 +97,11 @@ describe.each(HOT_RELOAD_MATRIX)("Hot Reload Reference Identity - $name", ({ con
 		await api.slothlet.api.reload("extra");
 
 		if (config.mode === "lazy") {
-			// Lazy reload fully resets wrappers - references break
-			expect(api.extra?.mathCjs).not.toBe(mathCjsRef);
-			expect(api.extra?.mathCjs?.multiply).not.toBe(multiplyRef);
-			expect(api.extra?.mathEsm).not.toBe(mathEsmRef);
-			expect(api.extra?.mathEsm?.add).not.toBe(addRef);
+			// references held after the load stay the same
+			expect(api.extra?.mathCjs).toBe(mathCjsRef);
+			expect(api.extra?.mathCjs?.multiply).toBe(multiplyRef);
+			expect(api.extra?.mathEsm).toBe(mathEsmRef);
+			expect(api.extra?.mathEsm?.add).toBe(addRef);
 		} else {
 			// Eager mode: same references after reloadApi
 			expect(api.extra?.mathCjs).toBe(mathCjsRef);
@@ -131,9 +131,9 @@ describe.each(HOT_RELOAD_MATRIX)("Hot Reload Reference Identity - $name", ({ con
 		await api.slothlet.api.reload("deep");
 
 		if (config.mode === "lazy") {
-			// Lazy reload fully resets wrappers - references break
-			expect(api.deep?.util).not.toBe(utilRef);
-			expect(api.deep?.math).not.toBe(mathRef);
+			// references held after the load stay the same
+			expect(api.deep?.util).toBe(utilRef);
+			expect(api.deep?.math).toBe(mathRef);
 		} else {
 			// Eager mode: same references after reloadApi
 			expect(api.deep?.util).toBe(utilRef);
@@ -162,10 +162,11 @@ describe.each(HOT_RELOAD_MATRIX)("Hot Reload Reference Identity - $name", ({ con
 		await api.slothlet.api.reload("extra");
 
 		if (config.mode === "lazy") {
-			// Lazy reload fully resets wrappers - references break
-			expect(api.extra?.mixed).not.toBe(mixedRef);
-			expect(api.extra?.mixed?.mixedNamed).not.toBe(mixedNamedRef);
-			expect(api.extra?.mixed?.mixedAnother).not.toBe(mixedAnotherRef);
+			// references held after the load stay the same; a folder is awaited before its members are read
+			expect(api.extra?.mixed).toBe(mixedRef);
+			await api.extra?.mixed;
+			expect(api.extra?.mixed?.mixedNamed).toBe(mixedNamedRef);
+			expect(api.extra?.mixed?.mixedAnother).toBe(mixedAnotherRef);
 		} else {
 			// Eager mode: same references after reloadApi
 			expect(api.extra?.mixed).toBe(mixedRef);
@@ -185,6 +186,9 @@ describe.each(HOT_RELOAD_MATRIX)("Hot Reload Reference Identity - $name", ({ con
 			await api.comprehensive?.mixed?.mixedNamed();
 		}
 
+		// Lazy: the folder is loaded before a reference to it is taken; one taken before is the stand-in (#811).
+		await api.comprehensive?.advanced;
+		await api.comprehensive?.advanced?.nest2;
 		// Capture references for ALL entity types
 		const refs = {
 			math: api.comprehensive?.math,
@@ -203,12 +207,12 @@ describe.each(HOT_RELOAD_MATRIX)("Hot Reload Reference Identity - $name", ({ con
 		await api.slothlet.api.reload("comprehensive");
 
 		if (config.mode === "lazy") {
-			// Lazy reload fully resets wrappers - references break
-			expect(api.comprehensive?.math).not.toBe(refs.math);
-			expect(api.comprehensive?.util).not.toBe(refs.util);
-			expect(api.comprehensive?.advanced).not.toBe(refs.advanced);
-			expect(api.comprehensive?.mixed).not.toBe(refs.mixed);
-			expect(api.comprehensive?.config).not.toBe(refs.config);
+			// references held after the load stay the same
+			expect(api.comprehensive?.advanced).toBe(refs.advanced);
+			expect(api.comprehensive?.math).toBe(refs.math);
+			expect(api.comprehensive?.util).toBe(refs.util);
+			expect(api.comprehensive?.mixed).toBe(refs.mixed);
+			expect(api.comprehensive?.config).toBe(refs.config);
 		} else {
 			// Eager mode: verify ALL references are preserved
 			expect(api.comprehensive?.math).toBe(refs.math);

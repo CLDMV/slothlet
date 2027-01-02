@@ -90,7 +90,9 @@ const {
 } = runtimeTraps(asyncRuntime, {
 	current: () => {
 		const ctx = safeGetContext();
-		return ctx?.self ? ctx : null;
+		// A file's own load, while the file is still being evaluated, has no `self` (#1696): its top level runs before its
+		// leaves exist, on a reload as on the first load.
+		return ctx?.self && ctx.moduleLoad?.evaluating !== true ? ctx : null;
 	},
 	store: safeGetContext,
 	loadingInstance: () => {

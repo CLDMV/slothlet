@@ -19,12 +19,12 @@
  *
  * With no worker setup recording what the vitest server sends, the first compile of each load is decided by the code
  * making it, and nothing else about a compile is known but its name. Once the load's file was compiled, code of another
- * module compiling under the very name the runner compiled it under is placed as the file's code and refused. When two
- * reloads import under one stamp, vitest compiles the file once; the second load's compile is never made, and code of
- * another module compiling under the file's name, exactly or with the query changed, is still refused, whether the first
- * load still runs or is over. A first load's compile is the runner's only under the exact name the load imports: a
- * compile under that name with a parameter added is refused and the file still loads. The fixture freezes `Date`, so
- * every reload takes the same stamp.
+ * module compiling under the very name the runner compiled it under is placed as the file's code and refused. Two
+ * reloads import under stamps of their own even with the clock frozen, and code of another module compiling under the
+ * second load's name, exactly or with the query changed, is still refused, whether the first load still runs or is over.
+ * A first load's compile is the runner's only under the exact name the load imports: a compile under that name with a
+ * parameter added is refused and the file still loads. The fixture freezes `Date`, so the stamps can't differ by the
+ * clock.
  */
 
 import { describe, it, expect } from "vitest";
@@ -74,20 +74,20 @@ describe("vitest runner compile during a reload — no slothlet plugin, only ser
 	});
 
 	it.each(EAGER)(
-		"refuses another module's compile under the file's name with the stamp dropped while two reloads share a stamp — %s",
+		"refuses another module's compile under the file's name with the stamp dropped while two reloads run with the clock frozen — %s",
 		(config) => {
 			const renamed = out[config]?.renamed;
 			expect(renamed?.stamps).toHaveLength(2);
-			expect(renamed.stamps[0]).toBe(renamed.stamps[1]);
+			expect(renamed.stamps[0]).not.toBe(renamed.stamps[1]);
 			expect(renamed).toEqual({ stamps: renamed.stamps, reloads: ["settled", "settled"], result: REFUSED });
 		}
 	);
 
-	it.each(EAGER)("refuses another module's compile under the exact name two running reloads under one stamp import — %s", (config) => {
+	it.each(EAGER)("refuses another module's compile under the exact name the second of two running reloads imports — %s", (config) => {
 		const exact = out[config]?.exact;
 		expect(exact?.stamps).toHaveLength(2);
 		expect(exact.stamps[0]).not.toBeNull();
-		expect(exact.stamps[0]).toBe(exact.stamps[1]);
+		expect(exact.stamps[0]).not.toBe(exact.stamps[1]);
 		expect(exact).toEqual({ stamps: exact.stamps, reloads: ["settled", "settled"], result: REFUSED });
 	});
 
@@ -95,17 +95,17 @@ describe("vitest runner compile during a reload — no slothlet plugin, only ser
 		const stamped = out[config]?.stamped;
 		expect(stamped?.stamps).toHaveLength(2);
 		expect(stamped.stamps[0]).not.toBeNull();
-		expect(stamped.stamps[0]).toBe(stamped.stamps[1]);
+		expect(stamped.stamps[0]).not.toBe(stamped.stamps[1]);
 		expect(stamped).toEqual({ stamps: stamped.stamps, reloads: ["settled", "settled"], result: REFUSED });
 	});
 
 	it.each(EAGER)(
-		"refuses another module's compile under the exact name of a reload that repeats an earlier reload's stamp — %s",
+		"refuses another module's compile under the exact name of a reload made after another with the clock frozen — %s",
 		(config) => {
 			const later = out[config]?.after;
 			expect(later?.stamps).toHaveLength(2);
 			expect(later.stamps[0]).not.toBeNull();
-			expect(later.stamps[0]).toBe(later.stamps[1]);
+			expect(later.stamps[0]).not.toBe(later.stamps[1]);
 			expect(later).toEqual({ stamps: later.stamps, reloads: ["settled", "settled"], result: REFUSED });
 		}
 	);

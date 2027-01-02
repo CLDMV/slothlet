@@ -235,6 +235,10 @@ An add of a single file reloads by its moduleID or its path like any other: the 
 3. Ownership history (modules that registered the exact path)
 4. Parent cache (most specific cache whose scope covers the path)
 
+A reload by path rebuilds what loading that path builds: the folder at the path, or for a file, the files of its folder, plus any file that shares the path's name. When those files change what the load makes of a parent (a default export makes a folder callable, a flatten rule turns on or off), the parent changes the same way. Nothing else is read again. `reload(".")`, a mount's path and a module ID rebuild the whole module.
+
+A path that no file or folder holds reloads the nearest level that exists. Listeners and principals that code of the files read again registered are dropped (that code runs again to register them); the ones registered by the module's other files stay.
+
 **Options:**
 
 | Option             | Default     | Description                                                   |
@@ -318,7 +322,7 @@ On next access:     api.math.add    ← materializes fresh, returns fn_v2
 
 **Key implication for lazy mode:** In eager mode, the reload result is immediately visible to all code paths. In lazy mode, the update is visible only **after the next access** to that namespace. Code that has already read `api.math.add` into a local variable holds the old function until the wrapper re-materializes.
 
-If a lazy namespace **has already been materialized** when reload runs, the `___resetLazy` path still applies - the wrapper is reset, children are cleared, and the next access loads fresh content. The previously-materialized function objects are eligible for garbage collection once no other references hold them.
+If a lazy namespace **has already been materialized** when reload runs, the `___resetLazy` path still applies - the wrapper is reset, children are cleared, and the next access loads fresh content. The folder holds the children it had only weakly while it is reset. A child something outside the tree holds (`const leaf = api.d1.d2.leaf`) stays the node: when its folder loads again, the folder takes the same node back and fills it with the fresh code, so the reference is still `===` to `api.d1.d2.leaf`, as in eager mode. A child whose reference was dropped and collected before the folder loads again is built fresh, and the old one is released; one dropped but not yet collected may still be taken back, which nobody can tell apart. A reference taken before its node loaded is the lazy stand-in, not the loaded node: it keeps working and follows the fresh code, but it is not `===` to the loaded node, before or after a reload.
 
 **A reload runs no getter.** An accessor in a module (`get`/`set` in its default export object, for example) is carried over as an accessor, never read and kept as the value it answered, whether the mount is reloaded on its own or by a full `api.slothlet.reload()`. The getter runs when something reads it, as after a fresh import, and answers the module's current state. A getter that throws does not break a reload: its error is thrown to the code that reads it. An accessor defined at runtime with `Object.defineProperty` is kept like any other runtime write.
 
@@ -347,7 +351,7 @@ inner[0]; // "a"
 | **Before first access**   | Impl already loaded                                         | Proxy shell only (no impl)                          |
 | **Reload mechanism**      | `___setImpl(newImpl)` - member diff against the fresh value | `___resetLazy(newMaterializeFunc)` - reset to shell |
 | **Update visible**        | Immediately after `await reload()`                          | On next access to that namespace                    |
-| **Memory freed**          | Old impl replaced immediately                               | Materialized children freed on reset                |
+| **Memory freed**          | Old impl replaced immediately                               | Children nobody holds freed on reset                |
 | **Root-level files**      | Eager path                                                  | Eager path (root files always eager)                |
 | **Subdirectory wrappers** | Eager path                                                  | Lazy reset path                                     |
 | **Proxy reference**       | Preserved                                                   | Preserved                                           |
@@ -373,9 +377,20 @@ console.log(typeof api.math.add); // "function" (fresh from disk)
 console.log(api.myProp); // "custom" - a reload keeps runtime writes
 ```
 
-A reload keeps what was written at runtime: a member set on the api root (`api.myProp = ...`), members written onto a module's nodes, and a value written over one of a module's own members (`api.math.add = customFn` stays `customFn`). This holds for a full reload (`api.slothlet.reload()`) and a reload by path or module ID (`api.slothlet.api.reload(...)`), in eager and lazy mode. A deletion is a write too: a member deleted at runtime (`delete api.math.add`, `delete api.config.nested.key`, `delete api.tool`) stays deleted while the file still holds the member — when the file drops it too, the deletion is spent, and a later version of the file that has the member brings it back, at the file's place. A change to an exported array (`push`, an index set or delete, a `length` set) is kept, so the api reads after the reload as it read before it. A write or a delete made before a full reload is dropped for a member that an `add()` replaced while the reload ran: the added module stands. A reload by path reloads every file of the module that holds the path (see the resolution order above), and what was changed in that module's other files at runtime stays as well. A member a module created at runtime stays that module's, so the permission system still answers for it as before the reload. Only [`restart()`](#apislothletrestart) throws runtime writes away.
+A reload keeps what was written at runtime: a member set on the api root (`api.myProp = ...`), members written onto a module's nodes, and a value written over one of a module's own members (`api.math.add = customFn` stays `customFn`). This holds for a full reload (`api.slothlet.reload()`) and a reload by path or module ID (`api.slothlet.api.reload(...)`), in eager and lazy mode. A deletion is a write too: a member deleted at runtime (`delete api.math.add`, `delete api.config.nested.key`, `delete api.tool`) stays deleted while the file still holds the member — when the file drops it too, the deletion is spent, and a later version of the file that has the member brings it back, at the file's place. A function's own `name` and `length` follow the function the reload builds: a lazy instance re-evaluates the file, so a deleted `name` or `length` is back on the fresh function, as it is on any freshly created function, while eager mode keeps the delete. A change to an exported array (`push`, an index set or delete, a `length` set) is kept, so the api reads after the reload as it read before it. A write or a delete made before a full reload is dropped for a member that an `add()` replaced while the reload ran: the added module stands. A reload by path reloads every file of the module that holds the path (see the resolution order above), and what was changed in that module's other files at runtime stays as well. A member a module created at runtime stays that module's, so the permission system still answers for it as before the reload. Only [`restart()`](#apislothletrestart) throws runtime writes away.
 
 One case changes the reference at a path: a plain namespace that an `add()`, `reload()` or `remove()` makes callable (a later module's default export flattens onto it). A proxy's callability is fixed when it is created, so `api.<path>` gets a new, callable proxy; a reference taken before keeps reading, writing and enumerating the same namespace but stays non-callable. Re-read `api.<path>` to call it. See [O09](API-RULES/API-COLLISION-CONDITIONS.md#o09-namespace-vs-callable--callable-wins).
+
+A reload keeps a held reference the same object as long as the node keeps its kind. When the reload changes what the node is (a folder gains a default export and becomes callable, or loses it, or a flatten rule turns on or off), the node gets a new reference, as an `add()` that makes a namespace callable does (O09). A reference held from before keeps reading, writing and listing the node and follows the fresh code, but it is not `===` to the new one and keeps its old callability. Re-read the path:
+
+```js
+const tools = api.tools; // tools/ is a namespace
+// tools/tools.mjs gains `export default function tools() {}`
+await api.slothlet.api.reload("tools");
+tools === api.tools; // false: api.tools is callable now
+typeof tools.helper; // still works through the old reference
+api.tools(); // call through a fresh read
+```
 
 ---
 
@@ -418,7 +433,7 @@ The replay reproduces the full runtime state, including operations that are not 
 - **Scoped removals** (`remove(apiPath, id)`) are recorded with their module id and replayed as the two-argument form, so a scoped removal stays applied after `api.slothlet.reload()` instead of the module reappearing. A module's id survives an instance reload — the `add` op records `options.id` and it is reused on re-add — which is what lets the scoped remove resolve the same module on replay.
 - **Synthetic / in-memory adds** (an inline function, an export map, or the `{ exports, … }` shorthand) record their original inline value as the replay source, so `api.slothlet.reload()` re-runs the identical synthetic add; the mount is not lost on a base reload and stays removable by its `moduleID` afterward.
 
-Targeted reloads (by path or moduleID) rebuild only the affected cache entries and do not replay operation history - they operate on the existing namespace tree in-place.
+Targeted reloads (by path or moduleID) do not replay operation history - they operate on the existing namespace tree in-place. A reload by moduleID rebuilds that module's cache entry; a reload by path inside a module reads again only what loading that path builds (see the paragraph after the resolution order list under [`api.slothlet.api.reload()`](#apislothletapireload)), and nothing else of the module is read again.
 
 ---
 

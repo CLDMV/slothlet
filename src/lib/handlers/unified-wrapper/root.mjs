@@ -115,6 +115,7 @@ let trustedRootOwn,
 	assertRootChange,
 	assertOwnedWriteAt,
 	enforcePermission,
+	loadHeldRead,
 	refuseFixedObjectDefinition,
 	refuseFixedAccessorDefinition,
 	inspectLabel,
@@ -653,9 +654,9 @@ function rootMemberRead(slothlet, prop, value) {
 			if (rootFunction !== null && typeof impl === "function" && (impl === rootFunction || layerUnderlying(impl) === rootFunction)) {
 				return slothlet.boundApi;
 			}
-			// A node is traversal, as at any node; a file's primitive, null or undefined default export is its value,
-			// read through the gate.
-			if (!node.___holdsValue()) return value;
+			// A node is traversal, as at any node (held to a file whose own top-level code reads it as it loads, see
+			// rootLoadHeld); a file's primitive, null or undefined default export is its value, read through the gate.
+			if (!node.___holdsValue()) return rootLoadHeld(slothlet, value);
 			const held = node.___heldValue();
 			enforceRead(rootGate(slothlet), prop, held);
 			return held;
@@ -746,7 +747,25 @@ function rootMemberDescriptor(slothlet, prop, descriptor, describeSet = true) {
 	const value = descriptor.value;
 	if (!("value" in descriptor) || value === null || (typeof value !== "object" && typeof value !== "function")) return descriptor;
 	const node = resolveWrapper(value);
-	return node !== null && node.___holdsValue() ? { __proto__: null, ...descriptor, value: node.___heldValue() } : descriptor;
+	if (node === null) return descriptor;
+	if (node.___holdsValue()) return { __proto__: null, ...descriptor, value: node.___heldValue() };
+	// A node described to a file's own top-level code as it loads is held to the file, as one it reads is.
+	const held = rootLoadHeld(slothlet, value);
+	return held === value ? descriptor : { __proto__: null, ...descriptor, value: held };
+}
+
+/**
+ * A node read off the api root, as it is handed out: while one of the instance's files loads and the file's own
+ * top-level code makes the read, a view of the node held to the file, as a node read off any node is (#1716); otherwise
+ * the node itself.
+ * @param {object} slothlet - The instance.
+ * @param {object} value - The node read.
+ * @returns {object} What the read hands out.
+ * @private
+ */
+function rootLoadHeld(slothlet, value) {
+	if (slothlet.processors?.loader?.isLoading?.() !== true) return value;
+	return loadHeldRead(rootGate(slothlet), value);
 }
 
 /**
@@ -858,13 +877,16 @@ function rootMemberNode(slothlet, prop, value) {
 /**
  * A member the api root's target holds fixed (non-configurable), as the invariants require it be reported, once the
  * reader may read it: a read-only value is checked as a read of the member and handed as the target holds it, a
- * writable one is the api's current value as a read answers it.
+ * writable one is the api's current value as a read answers it. A read-only node a loading file's top-level code reads
+ * or describes, which a view held to the file can't stand in for, is refused unless no rule could refuse the file a
+ * call through it (#1716).
  * @param {object} slothlet - The instance.
  * @param {string|symbol} prop - The member's key.
  * @param {PropertyDescriptor} fixed - The target's own descriptor.
  * @param {boolean} described - Whether the descriptor is asked for (rather than the value read).
  * @returns {*} The value read, or the descriptor.
- * @throws {SlothletError} PERMISSION_DENIED when the reader may not read the member.
+ * @throws {SlothletError} PERMISSION_DENIED when the reader may not read the member, or a loading file's top level
+ *   reads a read-only node a rule could refuse it a call through.
  * @internal
  */
 function rootFixedMember(slothlet, prop, fixed, described) {
@@ -877,12 +899,18 @@ function rootFixedMember(slothlet, prop, fixed, described) {
 		if (described) return fixed;
 		const decision = rootHalfDecision(slothlet, prop, fixed, "get");
 		if (decision?.allowed === false) refuseRootAccessor(slothlet, prop, decision);
-		return Reflect.get(slothlet.api, prop);
+		// The read itself is a member read off the root, so a file's top level taking it is told as such (see rootRead).
+		return rootMemberRead(slothlet, prop, rootRead(slothlet, prop));
 	}
 	if (!fixed.writable) {
 		// A stand-in for the root function's code is described to anyone: each use of it is checked.
 		if (described && WeakMapMethods.has(PINNED_CODE_MEMBERS, fixed.value)) return fixed;
-		rootMemberRead(slothlet, prop, behindPinnedCode(fixed.value));
+		const value = behindPinnedCode(fixed.value);
+		const read = rootMemberRead(slothlet, prop, value);
+		// A node the read would hold to a loading file (see rootLoadHeld) can't be handed as that view here, as the target
+		// holds it fixed: the node itself, when no rule could refuse the file a call through it, else the read is refused.
+		if (read !== value && read !== slothlet.boundApi && resolveWrapper(value)?.___holdsValue() === false)
+			loadHeldRead(rootGate(slothlet), value, true);
 		return described ? fixed : fixed.value;
 	}
 	// A writable member is described with the value the reader may not read withheld, as a node describes one (#825).
@@ -2272,6 +2300,7 @@ export function RootLayer(Base) {
 					makerInstanceID = methods.nodes.makerInstanceID;
 					prototypeForReader = methods.prototype.forReader;
 					enforcePermission = methods.rules.enforcePermission;
+					loadHeldRead = methods.rules.loadHeldRead;
 					FRAMEWORK_VIEW_TARGETS = methods.rules.FRAMEWORK_VIEW_TARGETS;
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
 					ROOT_PROXIES = methods.rules.ROOT_PROXIES;
