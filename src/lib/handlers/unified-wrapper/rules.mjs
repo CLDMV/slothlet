@@ -4030,13 +4030,16 @@ export function RulesLayer(Base) {
 				// framework's own (see {@link asBookRead}) runs in no caller's context by design (#597): the walk that made it
 				// is not a call by an unknown caller, so its own accessor run is not gated. A caller a suspended flow names
 				// stays checked, as does the code the accessor itself runs (its own reads resolve it and are gated as its).
-				// A node whose impl is the module's own Proxy keeps the call of the node out: an exact deny on its own path
-				// covers the path alone (#1994), and the members under it are decided at their own paths, before the trap
-				// and on its answer (see below).
+				// A node whose impl is the module's own Proxy keeps the call of the node out of a MEMBER read: an exact deny
+				// on its own path covers the path alone (#1994), and the members under it are decided at their own paths,
+				// before the trap and on its answer (see below). A consult that runs the Proxy's traps for a member ask — a
+				// descriptor, a listing, no member path named — is still a call of the node: the gate decides it (#632,
+				// #2093).
 				const bookRead = bookReadDepth > 0 && !reader?.unresolved && !reader?.currentWrapper;
 				if (!bookRead) {
 					if (accessorReader === undefined) {
-						if (!moduleProxyMember(wrapper.____slothletInternal?.impl)) enforcePermission(wrapper, args, false, kept);
+						if (proxyMember === undefined || !moduleProxyMember(wrapper.____slothletInternal?.impl))
+							enforcePermission(wrapper, args, false, kept);
 					} else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, args);
 				}
 				const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
