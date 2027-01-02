@@ -345,12 +345,61 @@ describe.each(getMatrixConfigs({}))("the function api root closed (#1342) > $nam
 		base = undefined;
 	});
 
+	it("the whole print before closing equals the whole print after preventExtensions", () => {
+		const before = util.inspect(api);
+		Object.preventExtensions(api);
+		expect(util.inspect(api)).toBe(before);
+	});
+
+	it("the whole print before closing equals the whole print after seal", () => {
+		const before = util.inspect(api);
+		Object.seal(api);
+		expect(util.inspect(api)).toBe(before);
+	});
+
+	it("the whole print before closing equals the whole print after freeze", () => {
+		const before = util.inspect(api);
+		Object.freeze(api);
+		expect(util.inspect(api)).toBe(before);
+	});
+
+	it("a hook defined, then seal, still decides the print", () => {
+		Object.defineProperty(api, util.inspect.custom, { value: () => "Z", configurable: false });
+		Object.seal(api);
+		expect(util.inspect(api)).toBe("Z");
+	});
+
+	it("a hook defined, then freeze, still decides the print", () => {
+		Object.defineProperty(api, util.inspect.custom, { value: () => "Z", configurable: false });
+		Object.freeze(api);
+		expect(util.inspect(api)).toBe("Z");
+	});
+
 	it("after preventExtensions the delete answers what the target gives, as the plain function does", () => {
 		const plain = function root() {};
 		Object.preventExtensions(plain);
 		const plainAnswer = Reflect.deleteProperty(plain, util.inspect.custom);
 		Object.preventExtensions(api);
 		expect(Reflect.deleteProperty(api, util.inspect.custom)).toBe(plainAnswer);
+	});
+
+	// After seal or freeze the hook that prints the members is pinned, so the delete is refused — a false where a
+	// plain function, which holds no hook of its own, answers true, as on the base this issue was filed from. The
+	// answer is not asserted: it is only observable through `Reflect.deleteProperty`, and a strict `delete` of the
+	// pinned hook throws the language's own refusal, as it does on a plain frozen function's own non-configurable
+	// property. The print keeps the hook, which is what the root holds it for.
+	it("after seal the delete is refused and the print keeps the hook", () => {
+		const before = util.inspect(api);
+		Object.seal(api);
+		expect(Reflect.deleteProperty(api, util.inspect.custom)).toBe(false);
+		expect(util.inspect(api)).toBe(before);
+	});
+
+	it("after freeze the delete is refused and the print keeps the hook", () => {
+		const before = util.inspect(api);
+		Object.freeze(api);
+		expect(Reflect.deleteProperty(api, util.inspect.custom)).toBe(false);
+		expect(util.inspect(api)).toBe(before);
 	});
 
 	it("after a hook written and deleted, the closed root's delete answers what the target gives, as the plain function does", () => {
