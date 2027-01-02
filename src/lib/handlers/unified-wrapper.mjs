@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:24-08:00 (1798825344)
+ *	@Last modified time: 2027-01-02T00:22:08-08:00 (1798878128)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -109,6 +109,8 @@ const { runtime_unwrapClassInstance, runtime_classInstanceCreator, setModuleInst
 const trustedRootOwn = trustedRootInternals("lib/handlers/unified-wrapper");
 
 const {
+	enterCall,
+	enterHeldFunction,
 	fileNodes,
 	handedLeafFunctions,
 	registerLeafFile,
@@ -1363,6 +1365,8 @@ class UnifiedWrapper extends TrapsLayer(
 			runtime_unwrapClassInstance,
 			runtime_classInstanceCreator,
 			trustedRootOwn,
+			enterCall,
+			enterHeldFunction,
 			fileNodes,
 			handedLeafFunctions,
 			registerLeafFile,

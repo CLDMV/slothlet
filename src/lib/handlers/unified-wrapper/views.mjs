@@ -155,6 +155,7 @@ let runtime_unwrapClassInstance,
 	snapshotBarrier,
 	runSelfAt,
 	runSelfDelegated,
+	enterHeldCall,
 	takeRunCall,
 	FRAMEWORK_MEMBER_NAMES,
 	frameworkViewOf,
@@ -2557,10 +2558,20 @@ function selfView(node, reader, from = null, access = null) {
 				}
 				return { __proto__: null, ...descriptor, value: viewMember(prop, descriptor.value) };
 			},
-			ownKeys(_) {
+			ownKeys(target) {
 				refuseEnded();
 				const at = openServed();
-				return at !== null ? runSelfDelegated(() => Reflect.ownKeys(at)) : Reflect.ownKeys(node);
+				const keys = at !== null ? runSelfDelegated(() => Reflect.ownKeys(at)) : Reflect.ownKeys(node);
+				// A member the target holds fixed is described as the node describes it (see the descriptor trap), so the
+				// engine requires its key in the answer, whatever the served path lists (#1905).
+				let held = null;
+				for (let index = 0, listed = Reflect.ownKeys(target); index < listed.length; index++) {
+					const described = Reflect.getOwnPropertyDescriptor(target, listed[index]);
+					if (described === undefined || described.configurable || ArrayMethods.includes(keys, listed[index])) continue;
+					if (held === null) held = copyList(keys);
+					listPush(held, listed[index]);
+				}
+				return held ?? keys;
 			},
 			// A call reaches the node as one made on it would. The method runs as its own module: called on the
 			// node it was read from, it gets that module's view of the node as its receiver, the one it reads
@@ -2575,7 +2586,15 @@ function selfView(node, reader, from = null, access = null) {
 			apply(_, thisArg, args) {
 				refuseEnded();
 				const at = runServed();
-				if (typeof at === "function") return runSelfDelegated(() => Reflect.apply(at, thisArg, args));
+				if (typeof at === "function") {
+					// A member the run's `self` serves is applied through the node it belongs to, as a call made on it is:
+					// its own code runs as the node's own call, under no ceiling of the caller (#1905), whether the node
+					// holds it now or the run's start world answers with the one it held. The view stands over the value
+					// itself (`node` is it), so the entry names the member's wrapper (`inner`): without one the code runs
+					// inside the caller's call, and a write it makes is read as code that call was handed (#597).
+					const served = resolveWrapper(at) ?? at;
+					return runSelfDelegated(() => enterHeldCall(inner, served, thisArg, args));
+				}
 				const ownThis = inner && selfIsMethodNode(thisArg, inner) ? selfViewFor(thisArg, inner) : thisArg;
 				let result;
 				try {
@@ -4983,6 +5002,7 @@ export function ViewsLayer(Base) {
 					snapshotBarrier = methods.run.snapshotBarrier;
 					runSelfAt = methods.run.runSelfAt;
 					runSelfDelegated = methods.run.runSelfDelegated;
+					enterHeldCall = methods.run.enterHeldCall;
 					takeRunCall = methods.run.takeRunCall;
 					inherits = methods.values.inherits;
 					isArrayMember = methods.is.arrayMember;

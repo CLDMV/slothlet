@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:20-08:00 (1798825340)
+ *	@Last modified time: 2027-01-02T00:22:02-08:00 (1798878122)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1551,6 +1551,22 @@ function enterCall(wrapper, fn, thisArg, args) {
 	const impl = wrapper.____slothletInternal?.impl;
 	if (fn === impl || fn === runtime_ownDefault(impl)) return slothlet_enterLeaf(wrapper, fn, thisArg, args);
 	return slothlet_enterCall(fn, thisArg, args);
+}
+
+/**
+ * Enter a function a run held (the start's code, #1905) as the wrapper's module's own: the frames inside end at a
+ * frame of this function's, so the walk reads them as the wrapper's module's, and the script the function runs in is
+ * learned as its (see {@link runtime_learnEntered}). Unlike {@link enterCall}, the function is no wrapper's own
+ * implementation — a member of what the run held — so the wrapper names the module and the function runs under it.
+ * @param {object} wrapper - The wrapper of the node the function belongs to.
+ * @param {Function} fn - The function to run.
+ * @param {*} thisArg - Its receiver.
+ * @param {ArrayLike<*>} args - Its arguments.
+ * @returns {*} What it returned.
+ * @internal
+ */
+function enterHeldFunction(wrapper, fn, thisArg, args) {
+	return slothlet_enterLeaf(wrapper, fn, thisArg, args);
 }
 
 /**
@@ -8988,6 +9004,7 @@ export function internals(consumer) {
 		releaseModuleLoadsFor,
 		describeCall,
 		enterCall,
+		enterHeldFunction,
 		fileNodes,
 		forgetInstanceScripts,
 		generationRecords,
@@ -9087,6 +9104,8 @@ const guarded_runtime_captureBudget = guardInternal(runtime_captureBudget, "runt
 const guarded_forgetInstanceScripts = guardInternal(forgetInstanceScripts, "forgetInstanceScripts", import.meta.url);
 /** @type {typeof enterCall} */
 const guarded_enterCall = guardInternal(enterCall, "enterCall", import.meta.url);
+/** @type {typeof enterHeldFunction} */
+const guarded_enterHeldFunction = guardInternal(enterHeldFunction, "enterHeldFunction", import.meta.url);
 /** @type {typeof describeCall} */
 const guarded_describeCall = guardInternal(describeCall, "describeCall", import.meta.url);
 /** @type {typeof createFramePlacer} */
@@ -9156,6 +9175,7 @@ export {
 	guarded_runtime_windowHoldsOnlyOwn as runtime_windowHoldsOnlyOwn,
 	guarded_forgetInstanceScripts as forgetInstanceScripts,
 	guarded_enterCall as enterCall,
+	guarded_enterHeldFunction as enterHeldFunction,
 	guarded_describeCall as describeCall,
 	guarded_createFramePlacer as createFramePlacer,
 	guarded_stackHoldsInstanceCode as stackHoldsInstanceCode,

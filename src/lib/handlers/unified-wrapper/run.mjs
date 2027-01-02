@@ -185,6 +185,8 @@ let trustedRootOwn,
 	makerOf,
 	makerInstanceID,
 	resolveWrapper,
+	enterCall,
+	enterHeldFunction,
 	viewAccessor,
 	accessorList,
 	instanceAccessors,
@@ -4508,6 +4510,16 @@ const RUN_MEMBER_ENUMS = new WeakMap();
 const RUN_VIEW_FUNCTIONS = new WeakMap();
 
 /**
+ * The instance a method of a `#private` class runs on (see {@link privateCallReceiverOf}) → the node the run answers
+ * from at the method's path (`node`) and the member's value it held there (`value`), when that is not the live one:
+ * the method applied to the instance comes from the start as well, and is entered as the node's module's (see
+ * {@link startCallFunction}).
+ * @type {WeakMap<object, object>}
+ * @private
+ */
+const START_CALL_RECEIVERS = new WeakMap();
+
+/**
  * How each view a run's `self` hands out of a node makes a change to the node itself (its prototype, its
  * extensibility): an inner run's view reading through it hands it the change, kept by the inner run (see
  * {@link makeRunSelf}).
@@ -4545,9 +4557,135 @@ function privateCallReceiver(node) {
  */
 function privateCallReceiverOf(thisArg) {
 	if (thisArg === null || (typeof thisArg !== "object" && typeof thisArg !== "function")) return null;
-	if (!WeakMapMethods.has(RUN_VIEW_REALS, thisArg)) return null;
-	// A run opened in another reads through its parent's view: the instance is behind the outer run's view.
-	return privateCallReceiver(instanceNodeOf(WeakMapMethods.get(RUN_VIEW_REALS, thisArg)));
+	if (WeakMapMethods.has(RUN_VIEW_REALS, thisArg)) {
+		// A run opened in another reads through its parent's view: the instance is behind the outer run's view.
+		const real = instanceNodeOf(WeakMapMethods.get(RUN_VIEW_REALS, thisArg));
+		// The instance a method of the run's start runs on is the one the run held as well (see nodeAtStart, which takes
+		// the method from the same tree): once a reload outside the run has replaced the node, the view's node is the
+		// instance's live one, so the instance comes from the tree the run answers from, at the path the view stands at,
+		// when that tree holds a copy of the start's node there (#1905). Anything else — no run record, a node of no
+		// path, a tree that answers with the live node — leaves the live instance, as a method the live tree answers
+		// runs on it.
+		const runState = WeakMapMethods.get(RUN_OF_VIEW, thisArg);
+		const record = runState === undefined || runState === null ? null : (runState.record ?? null);
+		const path = nodeWrapperOf(real)?.____slothletInternal?.apiPath;
+		if (record !== null && typeof path === "string" && path !== "") {
+			const instance = startPrivateReceiverAt(record, path, real);
+			if (instance !== null) return instance;
+		}
+		return privateCallReceiver(real);
+	}
+	// A stand-in over a path the api holds, called inside a run: a reference a module held before the run opened reads
+	// the run's world, as its reads through the api do, so a method of the instance it stands for runs on the instance
+	// the run held, as the start's code (#1905). Outside a run there is no record to answer from, and the live
+	// instance is what the stand-in stands for.
+	const wrapper = nodeWrapperOf(thisArg);
+	const path = wrapper?.____slothletInternal?.apiPath;
+	if (typeof path === "string" && path !== "") {
+		const slothlet = wrapper?.____slothlet;
+		if (slothlet !== null && slothlet !== undefined) {
+			const record = runningRecord(slothlet);
+			if (record !== null && record !== undefined) {
+				const impl = wrapper.____slothletInternal?.impl;
+				const real = impl !== null && impl !== undefined && typeof impl === "object" ? layerUnderlying(impl) : null;
+				if (real !== null && typeof real === "object") {
+					const instance = startPrivateReceiverAt(record, path, real);
+					if (instance !== null) return instance;
+				}
+			}
+		}
+	}
+	return null;
+}
+
+/**
+ * The instance a method of the run's start runs on, taken from the tree the run answers from at a path: the member
+ * the path names as the run's start held it, when that is not the live one and it is an instance of a class that
+ * declares `#private` fields (see {@link privateCallReceiver}); null otherwise (#1905).
+ * @param {object} record - The record of the run the read answers for.
+ * @param {string} path - The path the view or stand-in stands at.
+ * @param {object} real - The live instance the view reads through.
+ * @returns {object|null} The instance the run held.
+ * @private
+ */
+function startPrivateReceiverAt(record, path, real) {
+	const slothlet = record.owner;
+	if (slothlet === null || slothlet === undefined) return null;
+	const segments = splitText(path, ".");
+	const held = asOwnRun(record, () => {
+		let at = slothlet.api;
+		for (let index = 0; index < segments.length - 1 && at !== null && at !== undefined; index++) {
+			const described = Reflect.getOwnPropertyDescriptor(at, segments[index]);
+			at = described !== undefined && "value" in described ? resolveWrapper(described.value) : null;
+		}
+		return at;
+	});
+	const snap = record.snap ?? null;
+	const version = held !== null && held !== undefined ? nodeVersion(held, snap) : null;
+	const member = version !== null ? MapMethods.get(version.members, segments[segments.length - 1]) : undefined;
+	const startValue = member !== undefined && member !== null && !member.accessor ? (member.live === true ? real : member.value) : undefined;
+	const startWrapper = startValue === undefined ? null : resolveWrapper(startValue);
+	if (startWrapper === null || startValue === real || startValue === null || startValue === undefined) return null;
+	const instance = privateCallReceiver(startValue);
+	if (instance !== null) WeakMapMethods.set(START_CALL_RECEIVERS, instance, { node: held, value: startValue });
+	return instance;
+}
+
+/**
+ * The start's function for a method a run's start answers on the instance it held (see
+ * {@link privateCallReceiverOf}), with the node it answers from: the function of the same name on the instance the
+ * run held, so a method the reloaded file replaced still runs as the code the run read (#1905). Undefined when the
+ * start holds no function of that name — an accessor, or a name the start's chain does not carry — and the
+ * handed-out method runs as it was handed.
+ * @param {object} instance - The instance the run held.
+ * @param {Function} method - The method handed out.
+ * @returns {{wrapper: object, fn: Function}|undefined} The node and the function.
+ * @private
+ */
+function startCallFunction(instance, method) {
+	const start = WeakMapMethods.get(START_CALL_RECEIVERS, instance);
+	if (start === undefined || start.node === null || start.node === undefined || typeof method !== "function" || method.name === "")
+		return undefined;
+	let at = start.value;
+	while (at !== null && at !== NativeObject.prototype && (typeof at === "object" || typeof at === "function")) {
+		const described = Reflect.getOwnPropertyDescriptor(at, method.name);
+		if (described !== undefined)
+			return "value" in described && typeof described.value === "function" ? { wrapper: start.node, fn: described.value } : undefined;
+		at = Reflect.getPrototypeOf(at);
+	}
+	return undefined;
+}
+
+/**
+ * Run a function the run's start answers as the node's own call, under no ceiling of the caller that held it
+ * (#1905): the run's start world answers for the code, as a call through the run's `self` does, so what it reads
+ * and writes is the start module's, and its frames are read as its node's (see {@link enterHeldFunction}). Outside
+ * a context manager's reach the frames anchor alone stands.
+ * @param {object} wrapper - The wrapper of the node the code belongs to.
+ * @param {Function} fn - The function to run.
+ * @param {*} thisArg - Its receiver.
+ * @param {ArrayLike<*>} args - Its arguments.
+ * @returns {*} What it returned.
+ * @private
+ */
+function enterHeldCall(wrapper, fn, thisArg, args) {
+	const slothlet = wrapper?.____slothlet;
+	const contextManager = slothlet?.contextManager;
+	const instanceID = slothlet?.instanceID;
+	if (contextManager?.runInContext && instanceID)
+		return contextManager.runInContext(
+			instanceID,
+			() => enterHeldFunction(wrapper, fn, thisArg, args),
+			thisArg,
+			args,
+			wrapper,
+			true,
+			false,
+			null,
+			null,
+			true
+		);
+	return enterHeldFunction(wrapper, fn, thisArg, args);
 }
 
 /**
@@ -4577,7 +4715,14 @@ function isRunViewReceiver(thisArg) {
 function callOnRunView(method, thisArg, args) {
 	const instance = privateCallReceiverOf(thisArg);
 	if (instance === null) return Reflect.apply(method, thisArg, args);
-	return privateCallResult(Reflect.apply(method, instance, args), instance, thisArg);
+	// The method the run's start answers runs as the code the run read too (see startCallFunction): the one handed
+	// out once a reload outside the run replaced the node is the reloaded file's, whose class the start's instance
+	// never declared (#1905).
+	const start = startCallFunction(instance, method);
+	if (start === undefined) return privateCallResult(Reflect.apply(method, instance, args), instance, thisArg);
+	// The start's code the run answers from runs as its node's own call, under no ceiling of the caller that held
+	// it, and its frames are read as its node's (#1905).
+	return privateCallResult(enterHeldCall(start.wrapper, start.fn, instance, args), instance, thisArg);
 }
 
 /**
@@ -7897,7 +8042,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							const result = throughRunView(() => {
 								instance = privateCallReceiverOf(thisArg);
 								const node = nodeAtStart();
-								const call = () => forwardedTo(node, () => asRunCall(node, () => Reflect.apply(node, instance ?? thisArg, args)));
+								// A method the run's start answers runs as its own module, as a call through the api runs a leaf
+								// (#1905): the start's function is the reloaded file's old code, whose frames the walk no longer
+								// names, so what it reads would be judged as the caller's. The start's node carries the module the
+								// code belongs to (see markHeldNode); the live function's frames still name their file.
+								const start = resolveWrapper(node);
+								const impl = start?.____slothletInternal?.impl;
+								const apply = () =>
+									start !== null && typeof impl === "function" && (start.____slothletInternal.epoch ?? 0) < 0
+										? enterCall(start, impl, instance ?? thisArg, args)
+										: Reflect.apply(node, instance ?? thisArg, args);
+								const call = () => forwardedTo(node, () => asRunCall(node, apply));
 								// With no run borrowing there is no pass to set.
 								if (slothlet._borrowers === 0) return call();
 								// The one trap this call makes on a node the run borrows answers as the node itself (see VIEW_PASS).
@@ -9960,6 +10115,7 @@ export function RunLayer(Base) {
 					runStoredViewFor,
 					runStoredAt,
 					runSelfDelegated,
+					enterHeldCall,
 					takeRunCall,
 					getterCopy: runGetterCopy,
 					snapshotBarrier,
@@ -10049,6 +10205,8 @@ export function RunLayer(Base) {
 					fileNodes = methods.uw.fileNodes;
 					outerCallerCeiling = methods.uw.outerCallerCeiling;
 					resolveWrapper = methods.uw.resolveWrapper;
+					enterCall = methods.uw.enterCall;
+					enterHeldFunction = methods.uw.enterHeldFunction;
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					viewAccessor = methods.nodes.viewAccessor;
 					runHeldHalf = methods.materialize.runHeldHalf;
