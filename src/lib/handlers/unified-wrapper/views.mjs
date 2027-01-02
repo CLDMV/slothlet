@@ -3401,8 +3401,9 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		let childKeys;
 		try {
 			childKeys = asKept(() => Reflect.ownKeys(child));
-		} catch (error) {
-			if (error?.code !== "PERMISSION_DENIED") throw error;
+		} catch (___error) {
+			// Inspecting never throws for a listing it cannot make: plain `util.inspect` does not run a Proxy's traps at all, so a
+			// refusal, or an error the module's own trap throws, leaves the node's members unshown and the holder shown.
 			childKeys = [];
 		}
 		for (let k = 0; k < childKeys.length; k++) {

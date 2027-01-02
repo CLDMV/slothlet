@@ -881,7 +881,11 @@ describe.each(CONFIGS)(
 				await api.ally;
 				const denied = await api.user.inspectAt(["parent"]);
 				expect(denied).not.toEqual("SlothletError");
-				expect(denied).toContain("plain: 1");
+				// The denied reader's answer is whole: the Proxy member in its form alone, consistent with Object.keys, which lists
+				// it, while JSON leaves it out.
+				expect(denied).toEqual("{ callp: [Function: callp], plain: 1 }");
+				expect(await api.user.keysAt(["parent"])).toEqual(["callp", "plain"]);
+				expect(await api.user.jsonAt(["parent"])).toEqual('{"plain":1}');
 				expect(await api.ally.inspectAt(["parent"])).toContain("plain: 1");
 				expect(inspect(await api.parent)).toContain("plain: 1");
 				await api.slothlet.shutdown();
@@ -895,6 +899,169 @@ describe.each(CONFIGS)(
 				const twin = inspect({ callp: new Proxy(function callp() {}, {}), plain: 1 });
 				expect(await api.ally.inspectAt(["parent"])).toEqual(twin);
 				expect(inspect(await api.parent)).toEqual(twin);
+				await api.slothlet.shutdown();
+			});
+		});
+
+		describe("a mount under a Proxy member keeps its members when the parent is serialized", () => {
+			const MNT2 = resolve("api_tests/api_test_instance_member_nodes/mnt2");
+			const twin = { a: 1, mnt: { extra: { e: 1 } } };
+
+			it.each([
+				["with no rules", undefined],
+				["with a deny set for someone else", { policy: "allow", rules: [deny("data2.deep.l2.other")] }]
+			])("serializes the Proxy's keys and the mounted members, as Object.keys lists them, %s", async (_name, permissions) => {
+				const api = await boot(config, permissions);
+				await api.ally;
+				await api.slothlet.api.add("data2.deep.l2.mnt", MNT2);
+				const node = (await api.data2).deep.l2;
+				expect(JSON.parse(JSON.stringify(node))).toEqual(twin);
+				expect(JSON.parse(await api.ally.jsonAt(["data2", "deep", "l2"]))).toEqual(twin);
+				expect(Object.keys(node)).toEqual(["a", "mnt"]);
+				expect(await api.ally.keysAt(["data2", "deep", "l2"])).toEqual(["a", "mnt"]);
+				await api.slothlet.shutdown();
+			});
+		});
+
+		describe("members added to a Proxy member's node other than by a mount are serialized too", () => {
+			const MNT2 = resolve("api_tests/api_test_instance_member_nodes/mnt2");
+			const L2 = ["data2", "deep", "l2"];
+			const grown = async (api, add) => {
+				await api.ally;
+				await add(api);
+			};
+			const CASES = [
+				[
+					"another module assigns an object member",
+					L2,
+					{ a: 1, added: { q: 1 } },
+					(api) => api.ally.assignAt(L2, "added", { q: 1 }).then((answer) => expect(answer).toEqual("ok"))
+				],
+				[
+					"another module assigns a primitive member",
+					L2,
+					{ a: 1, n: 5 },
+					(api) => api.ally.assignAt(L2, "n", 5).then((answer) => expect(answer).toEqual("ok"))
+				],
+				[
+					"the host assigns a member",
+					L2,
+					{ a: 1, added: { q: 1 } },
+					async (api) => {
+						(await api.data2).deep.l2.added = { q: 1 };
+					}
+				],
+				[
+					"a property is defined with a value",
+					L2,
+					{ a: 1, d: 7 },
+					(api) =>
+						api.ally.defineAt(L2, "d", { value: 7, enumerable: true, configurable: true }).then((answer) => expect(answer).toEqual("ok"))
+				],
+				[
+					"a property is defined with a getter",
+					L2,
+					{ a: 1, g: 9 },
+					(api) =>
+						api.ally
+							.defineAt(L2, "g", { get: () => 9, enumerable: true, configurable: true })
+							.then((answer) => expect(answer).toEqual("ok"))
+				],
+				["a sibling file's default export merges onto it", ["d3", "l2"], { a: 1, s: 1 }, async () => {}, "eager"],
+				["a sibling file's named export is added to a named export of the Proxy", ["d4", "l2"], { a: 1, s: 1 }, async () => {}]
+			].filter(([, , , , only]) => only === undefined || only === config.mode);
+
+			// The owning module mounts under its own Proxy member's node with permissions on and a rule set for another module.
+			// In the async runtime the add is refused today (the add's own walk of the path is checked as a call with no caller,
+			// #1548), so the row is expected to fail there with the same answer pinned.
+			const mountsUnder = config.runtime === "async" ? it.fails : it;
+			mountsUnder("a module mounts under the node with permissions on, and its members serialize (#1548 in async)", async () => {
+				const api = await boot(config, { policy: "allow", rules: [deny("data2.deep.l2.other")] });
+				await api.ally;
+				expect(await api.ally.mountAt("data2.deep.l2.mod", MNT2)).toEqual("ok");
+				const twin = { a: 1, mod: { extra: { e: 1 } } };
+				const node = (await api.data2).deep.l2;
+				expect(JSON.parse(JSON.stringify(node))).toEqual(twin);
+				expect(JSON.parse(await api.ally.jsonAt(["data2", "deep", "l2"]))).toEqual(twin);
+				expect(Object.keys(node)).toEqual(Object.keys(twin));
+				await api.slothlet.shutdown();
+			});
+
+			it.each(
+				CASES.flatMap(([name, path, twin, add]) => [
+					[name, path, twin, add, "with no rules", undefined],
+					[name, path, twin, add, "with a deny set for someone else", { policy: "allow", rules: [deny("data2.deep.l2.other")] }]
+				])
+			)("%s: JSON equals the twin and agrees with Object.keys, %s %s", async (_name, path, twin, add, _rules, permissions) => {
+				const api = await boot(config, permissions);
+				await grown(api, add);
+				let node = api;
+				for (const segment of path) node = await node[segment];
+				expect(JSON.parse(JSON.stringify(node))).toEqual(twin);
+				expect(JSON.parse(await api.ally.jsonAt(path))).toEqual(twin);
+				expect(Object.keys(node)).toEqual(Object.keys(twin));
+				expect(await api.ally.keysAt(path)).toEqual(Object.keys(twin));
+				await api.slothlet.shutdown();
+			});
+		});
+
+		describe("a member the Proxy dropped is not listed, with or without rules", () => {
+			it.each([
+				["with no rules", undefined],
+				["with a deny set for someone else", { policy: "allow", rules: [deny("pd.deep.l2.other")] }]
+			])("Object.keys of the node lists what the Proxy lists now, %s", async (_name, permissions) => {
+				const api = await boot(config, permissions);
+				await api.ally;
+				const node = (await api.pd).deep.l2;
+				expect(node.o).toEqual({ k: 1 });
+				expect(Object.keys(node)).toEqual(["a", "o"]);
+				await api.pd.ctl.drop("o");
+				expect(Object.keys(node)).toEqual(["a"]);
+				expect(await api.ally.keysAt(["pd", "deep", "l2"])).toEqual(["a"]);
+				expect(JSON.parse(JSON.stringify(node))).toEqual({ a: 1 });
+				await api.slothlet.shutdown();
+			});
+		});
+
+		describe("an error a module's own code throws surfaces, whatever code it carries", () => {
+			// The node is loaded before the trap is armed, so lazy mode builds it as eager does, and the trap's error is met when a
+			// reader asks, not while the node is being built.
+			const armed = async (api, run) => {
+				await api.ally.jsonAt(["thparent"]);
+				globalThis.__throwyArmed = true;
+				try {
+					await run();
+				} finally {
+					globalThis.__throwyArmed = false;
+				}
+			};
+
+			// A guard: the serialization already surfaced the error before this round, so this row is not one of the red ones.
+			it("surfaces from a parent's serialization, for the host and an allowed reader, when a member's key listing throws", async () => {
+				const api = await boot(config);
+				await api.ally;
+				await armed(api, async () => {
+					expect(await api.ally.jsonAt(["thparent"])).toEqual("Error");
+					expect(() => JSON.stringify(api.thparent)).toThrow("the module's own error");
+				});
+				await api.slothlet.shutdown();
+			});
+
+			it("does not throw from an allowed reader's inspection of the parent whose member's key listing throws, and shows the member without its members", async () => {
+				const api = await boot(config);
+				await api.ally;
+				await armed(api, async () => {
+					const shown = await api.ally.inspectAt(["thparent"]);
+					expect(shown).toEqual("{ x: 1, inner: Proxy({ a: 1 }) }");
+				});
+				await api.slothlet.shutdown();
+			});
+
+			it("surfaces from the serialization of a parent whose getter throws, for the host and an allowed reader", async () => {
+				const api = await boot(config);
+				await api.ally;
+				expect(await api.ally.jsonAt(["boomy"])).toEqual("Error");
+				expect(() => JSON.stringify(api.boomy)).toThrow("the module's own error");
 				await api.slothlet.shutdown();
 			});
 		});
