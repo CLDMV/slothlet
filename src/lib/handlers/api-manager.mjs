@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T18:37:33-08:00 (1798252653)
+ *	@Last modified time: 2026-12-25T20:10:22-08:00 (1798258222)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2983,17 +2983,12 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 *
 	 * @description
-	 * The walk reads raw wrappers' own properties (children are own data properties), so no proxy trap
-	 * runs and nothing materializes.
+	 * The path is read as {@link ApiManager#memberAtPath} reads it, by descriptor, so no proxy trap or
+	 * getter runs and nothing materializes.
 	 */
 	#isLiveWrapper(raw) {
 		if (!raw) return false;
-		let node = this.slothlet.api;
-		for (let ofIndex = 0, ofList = splitText(String(raw.____slothletInternal.apiPath), "."); ofIndex < ofList.length; ofIndex++) {
-			const segment = ofList[ofIndex];
-			node = (resolveWrapper(node) ?? node)?.[segment];
-		}
-		return resolveWrapper(node) === raw;
+		return resolveWrapper(this.#memberAtPath(this.slothlet.api, splitText(String(raw.____slothletInternal.apiPath), "."))) === raw;
 	}
 
 	/**
@@ -3455,7 +3450,7 @@ export class ApiManager extends ComponentBase {
 	 * @example
 	 * const deleted = await await this.deletePath(api, ["plugins", "tools"]);
 	 */
-	async deletePath(root, parts) {
+	async deletePath(root, parts, accessors = null) {
 		let current = root;
 		const stack = [];
 		const walked = [];
@@ -3498,22 +3493,31 @@ export class ApiManager extends ComponentBase {
 		}
 
 		// Get the impl being removed and its metadata before deletion
-		const removedImpl = readApiMember(current, finalKey);
+		// An accessor on a node is taken off without being read: its getter is the module's own code, which a
+		// removal does not run, so it is announced without a value and there is none to release (#2186).
+		const isNodeAccessor = resolveWrapper(current) !== null && this.#rawMember(current, finalKey).accessor;
+		const removedImpl = isNodeAccessor ? undefined : readApiMember(current, finalKey);
 		const apiPath = ArrayMethods.join(parts, ".");
 		// An alias removed is only the member holding it: the node it stands for is another node, left whole (#625).
 		const removesAlias = isAlias(current, finalKey, apiPath);
 
 		// Emit lifecycle event for removal BEFORE deletion
-		if (removedImpl && !removesAlias && this.slothlet.handlers?.lifecycle) {
-			const metadata = this.slothlet.handlers.metadata?.getSystemMetadata?.(removedImpl);
-			await this.slothlet.handlers.lifecycle.emit("impl:removed", {
-				path: copyList(parts),
-				impl: removedImpl,
-				source: "removal",
-				module: metadata?.moduleID,
-				file: metadata?.filePath,
-				folder: metadata?.sourceFolder
-			});
+		if ((removedImpl || isNodeAccessor) && !removesAlias && this.slothlet.handlers?.lifecycle) {
+			// A value's facts are read off the value; an accessor's off its path's record, and it is announced once.
+			const records = isNodeAccessor ? (accessors ?? this.#accessorRecords()) : null;
+			const record = records === null ? null : (MapMethods.get(records, apiPath) ?? {});
+			const metadata = record === null ? this.slothlet.handlers.metadata?.getSystemMetadata?.(removedImpl) : null;
+			if (record?.announced !== true) {
+				if (record !== null) MapMethods.set(records, apiPath, { ...record, announced: true });
+				await this.slothlet.handlers.lifecycle.emit("impl:removed", {
+					path: copyList(parts),
+					impl: removedImpl,
+					source: "removal",
+					module: record === null ? metadata?.moduleID : record.module,
+					file: record === null ? metadata?.filePath : record.file,
+					folder: record === null ? metadata?.sourceFolder : record.folder
+				});
+			}
 		}
 
 		// The records the removed node filled go with it (#1375): they are keyed by the objects and functions the
@@ -5726,6 +5730,30 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * The record of every path whose current owner holds it as an accessor, as a removal finds it (#2186).
+	 * @returns {Map<string, {module: string, file: (string|undefined), folder: (string|undefined)}>} By api path: the
+	 *   module, file and folder the accessor came from. Its `impl:removed` event carries those three, as its value is
+	 *   never read.
+	 * @private
+	 */
+	#accessorRecords() {
+		const ownership = this.slothlet.handlers.ownership;
+		const records = new Map();
+		for (const apiPath of mapKeys(ownership?.pathToModule ?? new Map())) {
+			const entry = ownership.getCurrentOwner(apiPath);
+			if (!entry || entry.value !== undefined || entry.accessor == null) continue;
+			// A single-file add's folder is the one its file is in, not the file path it was added by.
+			const cached = this.slothlet.handlers.apiCacheManager?.get(entry.moduleID);
+			MapMethods.set(records, apiPath, {
+				module: entry.moduleID,
+				file: entry.filePath ?? undefined,
+				folder: cached?.file?.dir ?? cached?.folderPath ?? undefined
+			});
+		}
+		return records;
+	}
+
+	/**
 	 * The member's key at a path's end: the member key whose segment the path's last segment is (#2186).
 	 * @param {object} holder - The object the member lives on.
 	 * @param {string} segment - The path's last segment.
@@ -6057,6 +6085,8 @@ export class ApiManager extends ComponentBase {
 	 */
 	async #removeApiComponentNow(pathOrModuleId, options = {}) {
 		const recordHistory = options.recordHistory !== false;
+		// Read before any record is dropped: every removal below drops a path's record before it deletes the member.
+		const accessors = this.#accessorRecords();
 		if (typeof pathOrModuleId !== "string" || !pathOrModuleId) {
 			// A path or a module id — the caller meant an address into the api either way (#1358).
 			throw new this.SlothletError(
@@ -6293,20 +6323,9 @@ export class ApiManager extends ComponentBase {
 							// does — an assignment onto the accessor would be refused as the object's is (#2186).
 							this.#restoreDataMemberOverAccessor(this.slothlet.api, targetParts, revertValue);
 							this.#restoreDataMemberOverAccessor(this.slothlet.boundApi, targetParts, revertValue);
-							// A node the owner placed comes back by its impl, as the whole-module restore sets it: an
-							// assignment would walk the value's members onto the node, and a member that is an
-							// accessor — the owner's own, restored above — takes no assignment (#2186).
-							const liveNode = resolveWrapper(this.#memberAtPath(this.slothlet.api, targetParts));
-							const liveBoundNode = resolveWrapper(this.#memberAtPath(this.slothlet.boundApi, targetParts));
-							if (liveNode !== null || liveBoundNode !== null) {
-								if (liveNode !== null && !SetMethods.has(restoreContext.restored, liveNode)) liveNode.___setImpl(revertValue, revertOwner);
-								if (liveBoundNode !== null && !SetMethods.has(restoreContext.restored, liveBoundNode))
-									liveBoundNode.___setImpl(revertValue, revertOwner);
-							} else {
-								const revertOptions = { mutateExisting: true, allowOverwrite: true, collisionMode: "replace", moduleID: revertOwner };
-								await this.setValueAtPath(this.slothlet.api, targetParts, revertValue, revertOptions);
-								await this.setValueAtPath(this.slothlet.boundApi, targetParts, revertValue, revertOptions);
-							}
+							const revertOptions = { mutateExisting: true, allowOverwrite: true, collisionMode: "replace", moduleID: revertOwner };
+							await this.setValueAtPath(this.slothlet.api, targetParts, revertValue, revertOptions);
+							await this.setValueAtPath(this.slothlet.boundApi, targetParts, revertValue, revertOptions);
 						} else {
 							// Unreachable defensive mirror of the single-node restore path: removePath only returns
 							// "restore" when an owner remains on the node's stack, and every ownership entry
@@ -6329,8 +6348,8 @@ export class ApiManager extends ComponentBase {
 						return false;
 					});
 					if (!stillHasChild) {
-						await this.deletePath(this.slothlet.api, targetParts);
-						await this.deletePath(this.slothlet.boundApi, targetParts);
+						await this.deletePath(this.slothlet.api, targetParts, accessors);
+						await this.deletePath(this.slothlet.boundApi, targetParts, accessors);
 					}
 					// A member another module's replace held off the api is removed there too, or removing that module
 					// would bring it back.
@@ -6381,8 +6400,8 @@ export class ApiManager extends ComponentBase {
 			// or a nested routine capture (e.g. "auth.initialize" under a removed "auth") outlives
 			// its own subtree (#372/#373 review, suppressed finding).
 			this.slothlet.handlers.routineManager?.pruneSubtree?.(normalizedPath, moduleIDKey);
-			await this.deletePath(this.slothlet.api, pathParts);
-			await this.deletePath(this.slothlet.boundApi, pathParts);
+			await this.deletePath(this.slothlet.api, pathParts, accessors);
+			await this.deletePath(this.slothlet.boundApi, pathParts, accessors);
 			// The subtree left the api whoever owned its nodes, so nothing below the path stays recorded: a later add
 			// there is then its only owner, and removing it removes its members instead of reverting them (#799).
 			this.slothlet.handlers.ownership.removeSubtree(normalizedPath);
@@ -6584,8 +6603,8 @@ export class ApiManager extends ComponentBase {
 				// it, which is deleted too: deleting the member itself would change the module's own object, which code
 				// outside the api may still hold.
 				if (this.#heldByRemovedNode(parts, removedSet)) continue;
-				await this.deletePath(this.slothlet.api, parts);
-				await this.deletePath(this.slothlet.boundApi, parts);
+				await this.deletePath(this.slothlet.api, parts, accessors);
+				await this.deletePath(this.slothlet.boundApi, parts, accessors);
 				// A symbol-keyed member sits under a key no string path reaches: the registry names it by the
 				// key's string form, and the delete above finds no member by that name. Take the member off the
 				// node by its symbol key, where the module's accessor lives (#2186).
@@ -6655,8 +6674,8 @@ export class ApiManager extends ComponentBase {
 						(!isRootMount || !this._hasForeignOwnedDescendant(root, moduleIDKey))
 					) {
 						const parts = root === mountRoot ? rootParts : this.normalizeApiPath(root).parts;
-						await this.deletePath(this.slothlet.api, parts);
-						await this.deletePath(this.slothlet.boundApi, parts);
+						await this.deletePath(this.slothlet.api, parts, accessors);
+						await this.deletePath(this.slothlet.boundApi, parts, accessors);
 						// A mount of another module inside the removed container is gone with it (#625).
 						if (root !== "") this.#releaseMountsUnder(root, recordHistory);
 					}
@@ -6832,8 +6851,8 @@ export class ApiManager extends ComponentBase {
 
 		if (ownershipResult.action === "none") {
 			if (pathExists) {
-				await this.deletePath(this.slothlet.api, parts);
-				await this.deletePath(this.slothlet.boundApi, parts);
+				await this.deletePath(this.slothlet.api, parts, accessors);
+				await this.deletePath(this.slothlet.boundApi, parts, accessors);
 				// Clean up user metadata
 				// Without a metadata handler there is no user metadata to clean up.
 				if (this.slothlet.handlers.metadata) {
@@ -6858,8 +6877,8 @@ export class ApiManager extends ComponentBase {
 		// just above), so "delete"/"restore" never fire here. Defensive parity with the owner-tracked branches.
 		/* v8 ignore start */
 		if (ownershipResult.action === "delete") {
-			await this.deletePath(this.slothlet.api, parts);
-			await this.deletePath(this.slothlet.boundApi, parts);
+			await this.deletePath(this.slothlet.api, parts, accessors);
+			await this.deletePath(this.slothlet.boundApi, parts, accessors);
 			// Clean up user metadata
 			if (this.slothlet.handlers.metadata) {
 				this.slothlet.handlers.metadata.removeUserMetadataByApiPath(normalizedPath);
@@ -7098,18 +7117,6 @@ export class ApiManager extends ComponentBase {
 			previousApi: mounted(oldEntry.api),
 			ownershipBefore,
 			placement
-		});
-
-		// The record holds what the module's members are now: the restore above writes the fresh members
-		// over the tree, but a member it overwrote — one the file holds differently than the record does,
-		// data where an accessor was, a new value — fires no registration, and the record keeps what the
-		// member was. The walk registers what the fresh content holds, so register's own update sets what
-		// the member is whole — the value, the impl and the accessor together — and a later removal puts
-		// back what the file holds, not what it held before (#2186). restoreStacks below puts the paths'
-		// order back where another module's claim decides it. The root's endpoint is "." or "" at this
-		// call, and the walk takes the empty path for it.
-		this.slothlet.handlers.ownership?.registerSubtree?.(freshMounted, moduleID, oldEntry.endpoint === "." ? "" : oldEntry.endpoint, {
-			collisionMode: oldEntry.collisionMode
 		});
 
 		// DEBUG: Check if freshApi was mutated

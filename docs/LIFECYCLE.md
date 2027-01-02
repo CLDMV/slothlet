@@ -172,7 +172,8 @@ Emitted when a module is removed via `api.slothlet.api.remove()`, before its mem
 ```javascript
 {
 	path: ["plugins", "oldModule"],   // API path (segments) being removed
-	impl: [Function],                 // The implementation being removed (a module's subscriber gets its own view of it)
+	impl: [Function],                 // The implementation being removed (a module's subscriber gets its own view of it);
+	                                  // undefined for a getter or setter member, which is not run (null for a module's subscriber)
 	source: "remove",                 // The operation that caused the event
 	module: "plugins_old123",         // Module identifier of the removed implementation
 	file: "/path/to/oldModule.mjs",   // Absolute source file path

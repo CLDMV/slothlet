@@ -1862,7 +1862,16 @@ export class OwnershipManager extends ComponentBase {
 	 * // ...buildAPI runs, candidate is rejected...
 	 * ownership.revertSpeculativeSubtree(apiToMerge, "same-mod", "thing", priorEntries);
 	 */
-	revertSpeculativeSubtree(api, moduleID, path, priorEntries, visited = new WeakSet()) {
+	revertSpeculativeSubtree(api, moduleID, path, priorEntries, visited) {
+		// An accessor is no member the walk below reads: its records are taken off the module's own entries,
+		// whatever key and depth it sits at, once per rejected candidate (#2186).
+		if (visited === undefined) {
+			visited = new WeakSet();
+			this.revertSpeculativeState(moduleID, priorEntries, (recordedPath, entry) => {
+				return entry.value === undefined && entry.accessor != null && StringMethods.startsWith(recordedPath, `${path}.`);
+			});
+		}
+
 		// A callable leaf (a function-typed wrapper proxy) is a common top-level shape here — unlike
 		// registerSubtree()'s callers, which only ever pass its own already-`typeof === "object"`
 		// children recursively, addApiComponent's cleanup call passes `apiToMerge` directly, which is
@@ -1932,6 +1941,8 @@ export class OwnershipManager extends ComponentBase {
 	 * @param {Map<string, {value: *, filePath: (string|null), source: string, isMergeLoss: boolean}>} priorEntries -
 	 *   Snapshot from {@link OwnershipManager#snapshotModuleEntries}, taken before the candidate
 	 *   build ran.
+	 * @param {?function(string, object): boolean} [only=null] - Given, only the paths it answers true for, asked
+	 *   with the path and the module's entry there.
 	 * @returns {void}
 	 * @public
 	 *
@@ -1955,9 +1966,13 @@ export class OwnershipManager extends ComponentBase {
 	 *   throw err;
 	 * }
 	 */
-	revertSpeculativeState(moduleID, priorEntries) {
+	revertSpeculativeState(moduleID, priorEntries, only = null) {
 		for (let ofIndex = 0, ofList = setToArray(MapMethods.get(this.moduleToPath, moduleID)); ofIndex < ofList.length; ofIndex++) {
 			const path = ofList[ofIndex];
+			if (only !== null) {
+				const entry = ArrayMethods.find(MapMethods.get(this.pathToModule, path) ?? [], (candidate) => candidate.moduleID === moduleID);
+				if (entry === undefined || !only(path, entry)) continue;
+			}
 			const prior = MapMethods.get(priorEntries, path);
 			if (prior) {
 				this.restoreEntry(moduleID, path, prior);

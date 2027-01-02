@@ -339,3 +339,198 @@ for (const { mode, runtime } of RELOAD_CONFIGS) {
 		});
 	});
 }
+
+for (const mode of ["eager", "lazy"]) {
+	describe(`a removal leaves ordinary members as their owners hold them (${mode})`, () => {
+		const dir = path.join(testDir, `own-${mode}`);
+		const base = path.join(dir, "base");
+		let api;
+
+		afterEach(async () => {
+			if (api?.shutdown) await api.shutdown();
+			api = null;
+			delete globalThis.__slothlet2186runs;
+		});
+
+		/**
+		 * Write one fixture file of these rows.
+		 * @param {string} file - The path under the rows' folder.
+		 * @param {string} source - The file's content.
+		 * @returns {Promise<string>} The absolute path written.
+		 */
+		async function put(file, source) {
+			const target = path.join(dir, file);
+			await fs.mkdir(path.dirname(target), { recursive: true });
+			await fs.writeFile(target, source);
+			return target;
+		}
+
+		/**
+		 * Start an instance over the base folder, the api collision mode being the one the row adds with.
+		 * @param {string} collision - The instance's api collision mode.
+		 * @returns {Promise<object>} Slothlet API proxy.
+		 */
+		async function start(collision) {
+			return slothlet({
+				base,
+				mode,
+				silent: true,
+				api: { collision: { mode: { initial: "merge", api: collision } }, mutations: { add: true, remove: true, reload: true } }
+			});
+		}
+
+		/**
+		 * Mount a file at a path as the module of an id.
+		 * @param {string} apiPath - Where.
+		 * @param {string} file - The file.
+		 * @param {string} id - The module's id.
+		 * @param {string} collision - The collision mode.
+		 * @returns {Promise<void>}
+		 */
+		async function add(apiPath, file, id, collision) {
+			await api.slothlet.api.add(apiPath, file, { id, collision: { mode: collision } });
+		}
+
+		it("a module reload gives a merge that lost no place among three modules", async () => {
+			await put("base/h/three.mjs", 'export default { plain: "b" };\n');
+			const x = await put("x/three.mjs", 'export default { plain: "x" };\n');
+			const y = await put("y/three.mjs", 'export default { plain: "y" };\n');
+			api = await start("merge");
+			await api.h.three;
+			await add("h.three", x, "x", "merge");
+			await add("h.three", y, "y", "merge");
+			await api.slothlet.api.reload("x");
+			await api.slothlet.api.remove("y");
+			expect(api.h.three.plain).toBe("b");
+		});
+
+		it("removing a module a skip never placed leaves the base's function", async () => {
+			await put("base/h/skipped.mjs", 'export default function skipped() { return "base-fn"; }\n');
+			const x = await put("x/skipped.mjs", 'export default { plain: 2, get g() { return "xg"; } };\n');
+			api = await start("skip");
+			await api.h.skipped;
+			await add("h.skipped", x, "x", "skip");
+			await api.slothlet.api.remove("x");
+			expect(await api.h.skipped()).toBe("base-fn");
+		});
+
+		it("removing a module a merge never placed leaves the base's string", async () => {
+			await put("base/h/word.mjs", 'export default "bword";\n');
+			const x = await put("x/word.mjs", 'export default { plain: 2, get g() { return "xg"; } };\n');
+			api = await start("merge");
+			await add("h.word", x, "x", "merge");
+			await api.slothlet.api.remove("x");
+			expect(String(api.h.word)).toBe("bword");
+		});
+
+		it("a scoped removal gives the base's array and null back as they are", async () => {
+			await put("base/h/kinds.mjs", 'export default { plain: 1, list: ["b", 1], none: null };\n');
+			const x = await put("x/kinds.mjs", 'export default { plain: 2, list: "xl", none: "xn" };\n');
+			api = await start("replace");
+			await api.h.kinds;
+			await add("h.kinds", x, "x", "replace");
+			await api.slothlet.api.remove("h.kinds", "x");
+			expect(Array.isArray(api.h.kinds.list)).toBe(true);
+			expect([...api.h.kinds.list]).toEqual(["b", 1]);
+			expect(api.h.kinds.none).toBeNull();
+		});
+
+		it("a removal runs no getter, of the base's or of the removed module's", async () => {
+			globalThis.__slothlet2186runs = 0;
+			await put("base/h/quiet.mjs", 'export default { plain: 1, get k() { globalThis.__slothlet2186runs++; return "bk"; } };\n');
+			const x = await put(
+				"x/quiet.mjs",
+				'export default { plain: 2, k() { return "xk"; }, get own() { globalThis.__slothlet2186runs++; return "xo"; } };\n'
+			);
+			api = await start("replace");
+			await api.h.quiet;
+			await add("h.quiet", x, "x", "replace");
+			globalThis.__slothlet2186runs = 0;
+			await api.slothlet.api.remove("x");
+			expect(globalThis.__slothlet2186runs).toBe(0);
+			expect(api.h.quiet.k).toBe("bk");
+		});
+
+		it("a scoped removal after a module's member became a getter leaves none of its members on the base's function", async () => {
+			await put("base/h/fnk.mjs", 'export default { plain: "b", k() { return "bfn"; } };\n');
+			const x = await put("x/fnk.mjs", 'export default { plain: "x", k: { s: "x" } };\n');
+			api = await start("replace");
+			await api.h.fnk;
+			await add("h.fnk", x, "x", "replace");
+			await put("x/fnk.mjs", 'export default { plain: "x", get k() { return "xget"; } };\n');
+			await api.slothlet.api.reload("x");
+			await api.slothlet.api.remove("h.fnk", "x");
+			expect(await api.h.fnk.k()).toBe("bfn");
+			expect(api.h.fnk.k.s).toBeUndefined();
+		});
+	});
+}
+
+for (const mode of ["eager", "lazy"]) {
+	describe(`a removal announces an accessor without running it (${mode})`, () => {
+		const dir = path.join(testDir, `event-${mode}`);
+		const base = path.join(dir, "base");
+		let api;
+
+		beforeAll(async () => {
+			await fs.mkdir(path.join(base, "h"), { recursive: true });
+			await fs.mkdir(path.join(dir, "x"), { recursive: true });
+			await fs.writeFile(
+				path.join(base, "h", "t.mjs"),
+				'export default { plain: 1, get g() { globalThis.__slothlet2186event++; return "bg"; } };\n'
+			);
+			await fs.writeFile(
+				path.join(dir, "x", "t.mjs"),
+				'export default { plain: 2, get own() { globalThis.__slothlet2186event++; return "xo"; } };\n'
+			);
+		});
+
+		afterEach(async () => {
+			if (api?.shutdown) await api.shutdown();
+			api = null;
+			delete globalThis.__slothlet2186event;
+		});
+
+		/**
+		 * Start an instance and collect the removal events of one path.
+		 * @param {string} at - The dotted path listened for.
+		 * @returns {Promise<object[]>} The events heard, filled as removals run.
+		 */
+		async function start(at) {
+			globalThis.__slothlet2186event = 0;
+			api = await slothlet({ base, mode, silent: true, api: { mutations: { add: true, remove: true } } });
+			await api.h.t;
+			const events = [];
+			api.slothlet.lifecycle.on("impl:removed", (data) => {
+				if (data.path.join(".") === at) events.push(data);
+			});
+			return events;
+		}
+
+		it("a removal of the accessor's path sends one event, with the path's module", async () => {
+			const events = await start("h.t.g");
+			const [owner] = await api.slothlet.owner.get("h.t.g");
+			globalThis.__slothlet2186event = 0;
+			await api.slothlet.api.remove("h.t.g");
+			expect(events.length).toBe(1);
+			expect(events[0].path).toEqual(["h", "t", "g"]);
+			expect(events[0].module).toBe(owner);
+			expect(events[0].impl).toBeUndefined();
+			expect(events[0].file).toBe(path.join(base, "h", "t.mjs"));
+			expect(events[0].folder).toBeDefined();
+			expect(globalThis.__slothlet2186event).toBe(0);
+		});
+
+		it("a removal of the module that added the accessor sends it for that path", async () => {
+			const events = await start("h.t.own");
+			await api.slothlet.api.add("h.t", path.join(dir, "x", "t.mjs"), { id: "x" });
+			globalThis.__slothlet2186event = 0;
+			await api.slothlet.api.remove("x");
+			expect(events.length).toBe(1);
+			expect(events[0].module).toBe("x");
+			expect(events[0].folder).toBe(path.join(dir, "x"));
+			expect(events[0].impl).toBeUndefined();
+			expect(globalThis.__slothlet2186event).toBe(0);
+		});
+	});
+}
