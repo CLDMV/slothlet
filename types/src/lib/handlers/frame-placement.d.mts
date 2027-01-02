@@ -965,12 +965,14 @@ declare function ownReceiver(parent: {
  * @param {string|null} [running=null] - The instance whose flow is running, when something names one (see the
  *   context managers' `runningInstanceID`): a file several running instances load untold apart is then that one's.
  * @param {Iterable<object>|null} [stack=null] - The stack, when already read (see {@link readNearStack}).
- * @returns {{wrapper: object, callers: Array<object>}|{leaves: Array<object>, callers: Array<object>}|{unplaced: true, shared?: true, foreign?: true}|null} The
+ * @param {boolean} [withCallers=true] - Whether to work out the definer's `callers`, for a caller that reads them.
+ * @returns {{wrapper: object, callers: Array<object>}|{leaves: Array<object>, callers: Array<object>}|{unplaced: true, shared?: true, foreign?: true, copy?: string|null}|null} The
  *   definer. `shared` marks code of a file more than one running instance holds, with nothing naming which; `foreign`
- *   code at an instance's file running in a script that is not the file's (see {@link isForeignScript}).
+ *   code at an instance's file running in a script that is not the file's (see {@link isForeignScript}). `copy` is the
+ *   instance whose copy of the file the code runs in, when the frame names one (see {@link runtime_copyInstance}).
  * @internal
  */
-declare function frameDefiner(running?: string | null, stack?: Iterable<object> | null): {
+declare function frameDefiner(running?: string | null, stack?: Iterable<object> | null, withCallers?: boolean): {
     wrapper: object;
     callers: Array<object>;
 } | {
@@ -980,6 +982,7 @@ declare function frameDefiner(running?: string | null, stack?: Iterable<object> 
     unplaced: true;
     shared?: true;
     foreign?: true;
+    copy?: string | null;
 } | null;
 /**
  * The waiting call of a tie that the frames place (#1639): among the tie's waiting calls, the one whose leaf a frame
@@ -1088,10 +1091,11 @@ declare function runtime_acceptedRegistryPath(file: any): string | null;
  * as such; anything else (the host's own code, a package's) is the host's. Read from the stack, so a function a module
  * left on an object of the host's, or on `globalThis`, is that module's whoever calls it later.
  * @param {object} slothlet - The instance.
+ * @param {Array<object>|null} [none=[]] - The answer when the stack holds no such code at all (Node's own runs alone).
  * @returns {Array<object>|null} The leaves whose code it is, empty for the host's, or null for code no one accounts for.
  * @internal
  */
-declare function runtime_codeWritersOnStack(slothlet: object): Array<object> | null;
+declare function runtime_codeWritersOnStack(slothlet: object, none?: Array<object> | null): Array<object> | null;
 /**
  * The load of an instance's file whose own code is running now, before any node stands for it: the file of the nearest
  * frame that is not slothlet's own or Node's, or the file an import is being resolved for, among the files the

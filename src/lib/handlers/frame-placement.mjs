@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:20-08:00 (1798825340)
+ *	@Last modified time: 2027-01-02T04:05:04-08:00 (1798891504)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -116,6 +116,7 @@ const {
 	instanceImporters,
 	instanceLadderImporters,
 	importersUnknownModules,
+	claimedHere,
 	loadedScriptLookup,
 	loadedScriptText,
 	packageImporters,
@@ -5703,15 +5704,6 @@ export function attributesResults(wrapper) {
 const LIVE_INSTANCES = new Map();
 
 /**
- * The ID of every instance this copy of slothlet has registered, kept after the instance shuts down, restarts or is
- * collected: a CommonJS script sealed for one of them names that instance. A script sealed for any other ID is another
- * copy of slothlet's, which this copy can say nothing about (see {@link runtime_scopeOf}).
- * @type {Set<string>}
- * @private
- */
-const REGISTERED_INSTANCES = new Set();
-
-/**
  * Whether an instance still has a context its code can run in: it is not shut down. A reload switches the instance to
  * its new ID only once that ID's context is set up.
  * @param {object} slothlet - The instance.
@@ -5815,22 +5807,25 @@ function runtime_leavesAtLocation(path, line, running = null, location = null, s
  * @param {string|null} [running=null] - The instance whose flow is running, when something names one (see the
  *   context managers' `runningInstanceID`): a file several running instances load untold apart is then that one's.
  * @param {Iterable<object>|null} [stack=null] - The stack, when already read (see {@link readNearStack}).
- * @returns {{wrapper: object, callers: Array<object>}|{leaves: Array<object>, callers: Array<object>}|{unplaced: true, shared?: true, foreign?: true}|null} The
+ * @param {boolean} [withCallers=true] - Whether to work out the definer's `callers`, for a caller that reads them.
+ * @returns {{wrapper: object, callers: Array<object>}|{leaves: Array<object>, callers: Array<object>}|{unplaced: true, shared?: true, foreign?: true, copy?: string|null}|null} The
  *   definer. `shared` marks code of a file more than one running instance holds, with nothing naming which; `foreign`
- *   code at an instance's file running in a script that is not the file's (see {@link isForeignScript}).
+ *   code at an instance's file running in a script that is not the file's (see {@link isForeignScript}). `copy` is the
+ *   instance whose copy of the file the code runs in, when the frame names one (see {@link runtime_copyInstance}).
  * @internal
  */
-function frameDefiner(running = null, stack = null) {
+function frameDefiner(running = null, stack = null, withCallers = true) {
 	const trace = { ranOut: false };
 	const near = stack ?? runtime_captureFrames(24);
-	const definer = runtime_holdDetachedJob(runtime_definerAt(near, running, trace), near);
+	const told = runtime_definerAt(near, running, trace, withCallers);
+	const definer = withCallers ? runtime_holdDetachedJob(told, near) : told;
 	// A capture that ended before the walk could say (the module's frame lies past the frames of slothlet's own, as it does
 	// under the run of a run) is read further: a stack read to the end says who the code is, and one cut off again stays as read.
 	if (near.truncated && trace.ranOut) {
 		const farTrace = { ranOut: false };
 		const far = runtime_captureFrames(FAR_FRAMES);
-		const further = runtime_holdDetachedJob(runtime_definerAt(far, running, farTrace), far);
-		if (!far.truncated || !farTrace.ranOut) return further;
+		const further = runtime_definerAt(far, running, farTrace, withCallers);
+		if (!far.truncated || !farTrace.ranOut) return withCallers ? runtime_holdDetachedJob(further, far) : further;
 	}
 	return definer;
 }
@@ -6697,7 +6692,7 @@ function runtime_siteCount(_error, callSites) {
  *   past the last frame with nothing decided, or placing the code on its leaf needed frames past the last one.
  * @param {boolean} [withCallers=true] - Whether to work out the definer's `callers`, which a caller that reads only the definer's
  *   own leaf leaves out (the walk over the frames further out is the costly part).
- * @returns {{wrapper: object, callers: Array<object>}|{leaves: Array<object>, callers: Array<object>}|{unplaced: true, shared?: true}|null} The definer.
+ * @returns {{wrapper: object, callers: Array<object>}|{leaves: Array<object>, callers: Array<object>}|{unplaced: true, shared?: true, copy?: string|null}|null} The definer.
  * @private
  */
 function runtime_definerAt(frames, running, trace = null, withCallers = true) {
@@ -6723,7 +6718,7 @@ function runtime_definerAt(frames, running, trace = null, withCallers = true) {
 		const copy = runtime_leafFileCopyOf(frame) !== null;
 		const leaves = copy ? null : runtime_leavesAtFrame(frame, running);
 		if (leaves === null) {
-			if (!copy && runtime_isInstanceFile(frame.path)) return { unplaced: true, shared: true };
+			if (!copy && runtime_isInstanceFile(frame.path)) return { unplaced: true, shared: true, copy: runtime_copyInstance(frame) };
 			// A helper file of an instance that is no api file (one a leaf imports): its code runs for the leaf whose code
 			// called it, so the walk goes on outward to the first frame of a leaf's file.
 			const owner = runtime_helperOwner(frame, helper?.slothlet ?? null);
@@ -6836,7 +6831,7 @@ function runtime_loadingFileRunning(slothlet, importer = null, evaluatingHelpers
 		if (frame.evaluated || isForeignScript(frame)) return null;
 		const mount = runtime_frameModuleTag(frame.line);
 		return (
-			loader.loadingFile(frame.path, mount) ?? (runtime_frameInstanceTag(frame.line) ? runtime_loadingHelper(slothlet, frame.path) : null)
+			loader.loadingFile(frame.path, mount) ?? (runtime_copyInstance(frame) !== null ? runtime_loadingHelper(slothlet, frame.path) : null)
 		);
 	}
 	return null;
@@ -7244,7 +7239,21 @@ function runtime_helperCopyOf(family, frame) {
 function runtime_scopeOf(frame, helper) {
 	if (!isNode || frame.evaluated || !frame.hash || !frame.key || runtime_frameInstanceTag(frame.line)) return null;
 	const scope = loadedScriptLookup(frame.key, frame.hash).scope;
-	return scope && scope.helper === helper && SetMethods.has(REGISTERED_INSTANCES, scope.instance) ? scope : null;
+	return scope && scope.helper === helper && claimedHere(scope.instance) ? scope : null;
+}
+
+/**
+ * The instance whose copy of a file a frame runs in: the one its location's tag names, or, for a CommonJS file, whose
+ * location carries none, the one whose scope loaded its script (see {@link runtime_scopeOf}), a leaf's file and a helper
+ * file alike. Null for a frame neither names: the host's code, a package's, evaluated code, a copy of a file slothlet
+ * did not load. Compare the ID with {@link runtime_sameRun}, since a full reload gives the instance a new one.
+ * @param {{line: string, hash?: string|null, key?: string|null, evaluated?: boolean}} frame - The frame.
+ * @returns {string|null} The instance's ID when the copy was loaded, or null.
+ * @private
+ */
+function runtime_copyInstance(frame) {
+	if (frame.evaluated) return null;
+	return runtime_frameInstanceTag(frame.line) ?? (runtime_scopeOf(frame, false) ?? runtime_scopeOf(frame, true))?.instance ?? null;
 }
 
 /**
@@ -7662,7 +7671,6 @@ function registerLeafFile(wrapper, at = undefined) {
 			: WeakRefMethods.deref(MapMethods.get(LIVE_INSTANCES, slothlet.instanceID)))
 	) {
 		MapMethods.set(LIVE_INSTANCES, slothlet.instanceID, new WeakRef(slothlet));
-		SetMethods.add(REGISTERED_INSTANCES, slothlet.instanceID);
 		placementEpoch++;
 	}
 	let files = WeakMapMethods.get(LEAF_FILES, slothlet);
@@ -8373,10 +8381,11 @@ function leafOfCopy(slothlet, fn) {
  * as such; anything else (the host's own code, a package's) is the host's. Read from the stack, so a function a module
  * left on an object of the host's, or on `globalThis`, is that module's whoever calls it later.
  * @param {object} slothlet - The instance.
+ * @param {Array<object>|null} [none=[]] - The answer when the stack holds no such code at all (Node's own runs alone).
  * @returns {Array<object>|null} The leaves whose code it is, empty for the host's, or null for code no one accounts for.
  * @internal
  */
-function runtime_codeWritersOnStack(slothlet) {
+function runtime_codeWritersOnStack(slothlet, none = []) {
 	const family = slothlet.instanceID;
 	const sources = [{ family, slothlet, roots: [] }];
 	// In the flow of framework work the instance does as the host, the code past the frame that work runs in asked for
@@ -8392,11 +8401,10 @@ function runtime_codeWritersOnStack(slothlet) {
 		if (frame.evaluated || isForeignScript(frame)) return stackHoldsInstanceCode(sources) ? null : [];
 		const leaves = runtime_leavesAt(slothlet, frame);
 		if (leaves.length) return leaves;
-		const tag = runtime_frameInstanceTag(frame.line);
-		if (tag && StringMethods.startsWith(tag, splitText(String(family), "_reload_")[0])) return null;
-		return [];
+		const copy = runtime_copyInstance(frame);
+		return copy !== null && runtime_sameRun(copy, family) ? null : [];
 	}
-	return [];
+	return none;
 }
 
 /**
@@ -9029,6 +9037,7 @@ export function internals(consumer) {
 		runtime_orphanDefiner,
 		runtime_loadingFileRunning,
 		runtime_loadingHelper,
+		runtime_sameRun,
 		runtime_readAtLoadingTopLevel,
 		setApiValueCheck,
 		setHandedOutCheck,

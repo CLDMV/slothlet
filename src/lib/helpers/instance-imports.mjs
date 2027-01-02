@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:29-08:00 (1798825349)
+ *	@Last modified time: 2027-01-02T04:05:06-08:00 (1798891506)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1261,6 +1261,14 @@ const NODE_LOADED = new Set();
  * @private
  */
 const OWN_CLAIMS = new Set();
+
+/**
+ * Every instance ID claimed through this copy's own {@link claimInstanceScope}, kept after the claim is released: a
+ * CommonJS script sealed for one of them names that instance, from the first file it loads on and after it is gone.
+ * @type {Set<string>}
+ * @private
+ */
+const CLAIMED_HERE = new Set();
 
 /**
  * Virtual-module prefix: `slothlet-own:<url>` is an ES module that re-exports the namespace this copy evaluated for
@@ -4391,7 +4399,20 @@ function claimInstanceScope(instanceID) {
 	const handle = (isKeeper() ? claimHere(instanceID) : sharedState().claim(instanceID)) ?? null;
 	// Claimed by this copy's own slothlet: its files are given this copy's runtime (see isOtherCopysFile).
 	if (handle && isKeeper()) SetMethods.add(OWN_CLAIMS, instanceID);
+	if (handle) SetMethods.add(CLAIMED_HERE, instanceID);
 	return handle;
+}
+
+/**
+ * Whether an instance ID was ever claimed by this copy of slothlet (see {@link CLAIMED_HERE}).
+ * @param {string} instanceID - The instance ID.
+ * @returns {boolean} True when it was.
+ * @internal
+ * @example
+ * claimedHere("slothlet_1"); // true
+ */
+function claimedHere(instanceID) {
+	return SetMethods.has(CLAIMED_HERE, instanceID);
 }
 
 /**
@@ -4882,6 +4903,9 @@ function loadInstanceModule(url, context, nextLoad) {
 		base = unpacked6[0],
 		query = unpacked6[1] === undefined ? "" : unpacked6[1];
 	const params = new URLSearchParams(query);
+	// A file an instance's scope requires: its copy names the scope, as one required under its bare path does.
+	const scoped = URLSearchParamsMethods.has(params, REQUIRE_PARAM) ? sealScopeLoad(base, result) : null;
+	if (scoped !== null) return scoped;
 	// A CommonJS file's source is recorded as it is loaded, as an ES module's is below (#597) — but not a package's
 	// under `node_modules` as written: frame placement hashes such a file from disk when it needs to.
 	if (shouldRecordCommonJS(base, result)) recordLoadedSource(url, result);
@@ -5205,6 +5229,21 @@ function sealLoadedSource(url, result, helper = false, scope = null) {
 }
 
 /**
+ * The source of a CommonJS file an instance's scope is loading, sealed for that scope: the script names the scope that
+ * loads it, as every copy of the file runs under one path, in one source.
+ * @param {string} url - The file's URL.
+ * @param {object} result - The load hook's result.
+ * @returns {object|null} The result to hand on, or null for a file no scope loads or whose source is not recorded.
+ * @private
+ */
+function sealScopeLoad(url, result) {
+	const kind = StringMethods.startsWith(url, "file:") ? scopeLoadKind(url) : null;
+	if (kind === null || !shouldRecordCommonJS(url, result)) return null;
+	const scope = { instance: String(ACTIVE.instanceID), mount: kind === "leaf" ? (ACTIVE.leafMount ?? null) : null };
+	return sealLoadedSource(url, result, kind === "helper", scope);
+}
+
+/**
  * Whether sources are recorded for a script key, and whether a given one is among them (see
  * {@link recordLoadedSource}), and, when it is, whether it is a helper load of the file (see {@link HELPER_SCRIPTS}).
  * @param {string} key - The script key.
@@ -5478,13 +5517,7 @@ const HOOKS = Objects.freeze({
 		const result = nextLoad(url, context);
 		// A CommonJS file an instance's scope loads is recorded as it loads (#597). A `require()` of the file anywhere else
 		// is another module of the file (#691). A leaf's file an api file requires itself is a helper of that file's.
-		const kind = StringMethods.startsWith(url, "file:") ? scopeLoadKind(url) : null;
-		if (kind !== null && shouldRecordCommonJS(url, result)) {
-			// The script names the scope that loads it: every copy of the file runs under one path, in one source.
-			const scope = { instance: String(ACTIVE.instanceID), mount: kind === "leaf" ? (ACTIVE.leafMount ?? null) : null };
-			return sealLoadedSource(url, result, kind === "helper", scope);
-		}
-		return result;
+		return sealScopeLoad(url, result) ?? result;
 	}
 });
 
@@ -6135,6 +6168,7 @@ export function internals(consumer) {
 		throw ownBindingsRefusal("lib/helpers/instance-imports", import.meta.url);
 	return {
 		claimInstanceScope,
+		claimedHere,
 		installInstanceImportHooks,
 		instanceClaimed,
 		instanceCommonJSFiles,
