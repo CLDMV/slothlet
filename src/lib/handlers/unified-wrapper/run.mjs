@@ -46,6 +46,7 @@ import {
 	listPush,
 	Map,
 	MapMethods,
+	NativeObject,
 	NativeProxy,
 	Objects,
 	Promise,
@@ -5343,6 +5344,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const accessor = viewAccessor(real, prop);
 				if (accessor !== null) {
 					if (typeof accessor.set !== "function") return false;
+					mayWriteSetter(prop);
 					runViewAccessor(accessor, accessor.set, view, [payload]);
 					return true;
 				}
@@ -5758,6 +5760,48 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			};
 		};
 		/**
+		 * Whether the module running may write `prop` here, as a write to it is checked outside the run: a setter about to run
+		 * for a write on a receiver is a write to the member it belongs to.
+		 * @param {string|symbol} prop - The member.
+		 * @returns {void}
+		 * @throws {SlothletError} When the writer may not write it.
+		 */
+		const mayWriteSetter = (prop) => {
+			const node = real === undefined || atInstanceRoot ? null : nodeWrapperOf(real);
+			if (node !== null) return assertOwnedWrite(node, prop);
+			const apiManager = slothlet.handlers.apiManager;
+			const at = typeof prop === "string" ? concatLists(parts, [prop]) : parts;
+			if (!apiManager.writeChecked(at)) return;
+			const writing = trustedRootOwn.writersOf(runningStore() ?? {});
+			for (let index = 0; index < writing.length; index++) if (writing[index]) apiManager.assertOwnedWrite(at, writing[index]);
+		};
+		/**
+		 * Run a setter on a receiver as a node's accessor runs: as the module it belongs to, with the call check the node makes.
+		 * @param {Function} set - The setter.
+		 * @param {object} receiver - Its `this`.
+		 * @param {*} value - The value.
+		 * @returns {void}
+		 */
+		const runSetter = (set, receiver, value) => {
+			const gate = real === undefined || atInstanceRoot ? null : nodeWrapperOf(real);
+			if (gate !== null) runViewAccessor({ wrapper: gate }, set, receiver, [value]);
+			else asUserCode(slothlet, () => Reflect.apply(set, receiver, [value]));
+		};
+		/**
+		 * The accessor an object inherits for a member, found among plain objects (a proxy answers for itself, and what every
+		 * object inherits from the language is left to the language).
+		 * @param {object} from - Where the lookup starts.
+		 * @param {string|symbol} prop - The member.
+		 * @returns {{set: (Function|undefined)}|undefined} The accessor's setter, or undefined for a data member or none.
+		 */
+		const inheritedAccessor = (from, prop) => {
+			for (let at = from; at !== null && at !== NativeObject.prototype && !util.types.isProxy(at); at = Reflect.getPrototypeOf(at)) {
+				const found = Reflect.getOwnPropertyDescriptor(at, prop);
+				if (found !== undefined) return "value" in found ? undefined : { set: found.set };
+			}
+			return undefined;
+		};
+		/**
 		 * A write the language hands the view with a receiver of its own (#1278): an object that inherits from the view
 		 * writing a member, or `Reflect.set` given a receiver. It lands on the receiver as on an ordinary object: the
 		 * member the view reports decides it — a setter runs with the receiver as `this` (as the module the node belongs
@@ -5770,27 +5814,40 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {boolean} Whether it was made.
 		 */
 		const receiverSet = (prop, value, receiver) => {
+			// Only what the view answers from is the run's `self` delegating: the write on the receiver, and any code it runs (a
+			// setter, a trap of the receiver), is the receiver's own business and meets the views it touches for itself.
 			const held = Reflect.getOwnPropertyDescriptor(view, prop);
 			if (held === undefined) {
 				const from = Reflect.getPrototypeOf(view);
-				return Reflect.set(from === null ? NO_MEMBER_HOLDER : from, prop, value, receiver);
+				const inherited = from === null ? undefined : inheritedAccessor(from, prop);
+				if (inherited !== undefined) {
+					if (typeof inherited.set !== "function") return false;
+					mayWriteSetter(prop);
+					runSetter(inherited.set, receiver, value);
+					return true;
+				}
+				return asUserCode(slothlet, () => Reflect.set(from === null ? NO_MEMBER_HOLDER : from, prop, value, receiver));
 			}
-			if ("value" in held) return held.writable === true && Reflect.set(NO_MEMBER_HOLDER, prop, value, receiver);
+			if ("value" in held)
+				return held.writable === true && asUserCode(slothlet, () => Reflect.set(NO_MEMBER_HOLDER, prop, value, receiver));
 			if (typeof held.set !== "function") return false;
-			if (forked()) return Reflect.set(current(), prop, value, receiver);
+			if (forked()) return asUserCode(slothlet, () => Reflect.set(current(), prop, value, receiver));
 			// An accessor the run defined is the run's own, which the node holds nothing of: its setter runs on the receiver.
 			const mine = own(prop);
 			if (mine !== undefined && mine.op === "define" && !("value" in mine.descriptor)) {
-				asUserCode(slothlet, () => Reflect.apply(held.set, receiver, [value]));
+				mayWriteSetter(prop);
+				runSetter(held.set, receiver, value);
 				return true;
 			}
 			const accessor = real === undefined || atInstanceRoot ? null : viewAccessor(real, prop);
 			if (accessor !== null && typeof accessor.set === "function") {
+				mayWriteSetter(prop);
 				runViewAccessor(accessor, accessor.set, receiver, [value]);
 				return true;
 			}
-			if (real !== undefined) return Reflect.set(real, prop, value, receiver);
-			Reflect.apply(held.set, receiver, [value]);
+			if (real !== undefined) return asUserCode(slothlet, () => Reflect.set(real, prop, value, receiver));
+			mayWriteSetter(prop);
+			runSetter(held.set, receiver, value);
 			return true;
 		};
 		const view = markSlothletProxy(
