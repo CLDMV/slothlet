@@ -115,6 +115,8 @@ A file's top level runs under the file's own module: the async runtime loads eac
 
 One case runs in another file's flow: when two api files import a module with its own top-level `await` and the other file started loading it, this file is evaluated in that file's load. A timer it starts at its top level there is still held to its own module alone, on both runtimes — what the timer runs past the first `await` of an async callback of its own is held to the flow's module as well on the async runtime, where nothing on the stack says whose the continuation is; see [PERMISSIONS.md](PERMISSIONS.md#file-level-code-has-its-own-permission-path) and [#762](https://github.com/CLDMV/slothlet/issues/762).
 
+While two or more different files are loading, the live runtime refuses, with `REGISTRATION_OWNER_UNRESOLVED`, a timer, job or listener registered by code it can name no module for: for example a function kept from a loaded file and run with no call entered, or a hand-written thenable's `then` that queues a callback when it is awaited outside any call, and on Node 24 and earlier also when it is awaited inside one.
+
 ### `AsyncLocalStorage.snapshot()`, `bind()` and `AsyncResource` in the live runtime
 
 These three capture Node's async context when they are made and restore it when they run code. In the async runtime slothlet's store is part of that context, so code they run later is the module that made them. The live runtime keeps identity outside Node's async context, so it patches them: `AsyncLocalStorage.snapshot()`, `AsyncLocalStorage.bind()`, and `AsyncResource` (its constructor, `runInAsyncScope()`, which a resource's `bind()` runs through, and the static `AsyncResource.bind()`). What a snapshot, a bound function or a resource runs is pinned to the load or call of the module that made it (or to the host's `run()` / `scope()` it was made in), so the code of the module that made it carries that module and that call's context, with the call that runs it as a caller too, as in the async runtime.
@@ -295,7 +297,7 @@ Await or handle the run's promise; a call dropped _inside_ the callback follows 
 - **In Node, `for await (const x of [p])` and `Array.fromAsync([p])`** in the file, which react to the promise without making one V8 can report.
 - **A handler attached after the last instance shut down** is not seen.
 
-A hand-written thenable (an object with a `then` method that is not a promise) is handed on as it is, and none of what runs at its `then` is seen: as in plain JS its `then` is read and called at the `await` — a hooked call defers its reactions to that await too — and only a call that is already asynchronous (a promise result, or an asynchronous handler) calls it on the call.
+A hand-written thenable (an object with a `then` method that is not a promise) is handed on as it is, and none of what runs at its `then` is seen: as in plain JS its `then` is read and called at the `await` — a hooked call defers its reactions to that await too — and only a call that is already asynchronous (a promise result, or an asynchronous handler) calls it on the call. So `then` sees the `run()` it is awaited in, not the one the call was made in.
 
 ---
 

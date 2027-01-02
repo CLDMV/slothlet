@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:36:47-08:00 (1797975407)
+ *	@Last modified time: 2026-12-25T11:33:58-08:00 (1798227238)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5426,7 +5426,8 @@ function runtime_loadIsAtPath(loading, path) {
  * a loading instance (a helper the file imports, evaluated as part of the load) is pinned by a ladder (#1175) —
  * every pending candidate a load of the one file (the same module either way) is that file's load; else the load
  * whose file's import reached the helper first, the first importer the graph recorded, is the load that evaluated it;
- * else one pending load alone reaches it through other files, and is it. `false` when nothing could be told — the
+ * else one pending load alone reaches it through other files, and is it. A frame of a file the instance has already
+ * built leaves from, which no pending load is for, is not the one pending load's code. `false` when nothing could be told — the
  * registration is refused, never guessed (#1175); null when it is not a loading file's code.
  * @param {Iterable<{slothlet: object, filePath: string, moduleID: string|null}>} loads - The loads pending.
  * @returns {object|false|null} The load, false, or null.
@@ -5490,7 +5491,13 @@ function loadOnStack(loads) {
 			);
 			if (own.length) return own[0];
 		}
-		if (sameInstance.length === 1) return sameInstance[0];
+		// One load pending: the frame is that load's, unless it is in a file the instance has already built leaves from
+		// (no pending load is for it, or it would have answered above). Handing such a frame to the one load would be a
+		// guess: the code is a function of one of those leaves, and who it runs as is for the call identity to say. With
+		// several loads pending nothing is guessed: the ladder below names the one whose import reached the file, or
+		// refuses (#1175).
+		if (sameInstance.length === 1)
+			return runtime_loadedFileLeaves(sameInstance[0].slothlet, frame.path, mount).length ? null : sameInstance[0];
 		// Every pending candidate is a load of the one file, for the same mount: the same module either way, so the
 		// file's load stands for the registration, whichever of them the engine is running (#1175).
 		const first = sameInstance[0];
