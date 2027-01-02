@@ -122,6 +122,7 @@ let trustedRootOwn,
 	registerProxy,
 	captureNode,
 	runTreeHides,
+	inRunTree,
 	heldMemberDescriptor,
 	memberUnchanged,
 	noteRuntimeChange,
@@ -958,6 +959,7 @@ export function MaterializeLayer(Base) {
 					registerProxy = methods.values.registerProxy;
 					captureNode = methods.run.captureNode;
 					runTreeHides = methods.run.treeHides;
+					inRunTree = methods.run.inRunTree;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
 					memberUnchanged = methods.traps.memberUnchanged;
 					noteRuntimeChange = methods.traps.noteRuntimeChange;
@@ -1225,9 +1227,7 @@ export function MaterializeLayer(Base) {
 						return own.withheld ? impl : { toJSON: own.value };
 					}
 					if (
-						readMember === null ||
-						typeof impl.toJSON === "function" ||
-						(extractFullImpl_held === undefined && extractFullImpl_hidden === undefined)
+						readMember === null || typeof impl.toJSON === "function" || !inRunTree(wrapper)
 					)
 						return impl;
 					const extractFullImpl_written = filterList(
@@ -1244,13 +1244,20 @@ export function MaterializeLayer(Base) {
 							enumerable: true,
 							configurable: true
 						});
-					for (let ofIndex = 0; ofIndex < extractFullImpl_kept.length; ofIndex++)
-						extractFullImpl_put(extractFullImpl_kept[ofIndex], impl[extractFullImpl_kept[ofIndex]]);
-					for (let ofIndex = 0; ofIndex < extractFullImpl_written.length; ofIndex++) {
-						const held = wrapper[extractFullImpl_written[ofIndex]];
+					const extractFullImpl_ownWritten = (key) => {
+						const held = wrapper[key];
 						const child = resolveWrapper(held);
-						extractFullImpl_put(extractFullImpl_written[ofIndex], child ? UnifiedWrapper._extractFullImpl(child, readMember) : held);
+						extractFullImpl_put(key, child ? UnifiedWrapper._extractFullImpl(child, readMember) : held);
+					};
+					for (let ofIndex = 0; ofIndex < extractFullImpl_kept.length; ofIndex++) {
+						const key = extractFullImpl_kept[ofIndex];
+						if (extractFullImpl_held === undefined || !SetMethods.has(extractFullImpl_held, key)) {
+							const cached = hasOwn(wrapper, key) ? resolveWrapper(wrapper[key]) : null;
+							extractFullImpl_put(key, cached && cached.____slothletInternal.sourceValue === impl[key] ? UnifiedWrapper._extractFullImpl(cached, readMember) : impl[key]);
+						} else if (Reflect.getOwnPropertyDescriptor(wrapper, key)?.enumerable) extractFullImpl_ownWritten(key);
 					}
+					for (let ofIndex = 0; ofIndex < extractFullImpl_written.length; ofIndex++)
+						if (!hasOwn(extractFullImpl_instance, extractFullImpl_written[ofIndex])) extractFullImpl_ownWritten(extractFullImpl_written[ofIndex]);
 					return extractFullImpl_instance;
 				}
 
@@ -1271,6 +1278,20 @@ export function MaterializeLayer(Base) {
 					(key) =>
 						!SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key) && !(extractFullImpl_isPlainArray && (key === "length" || isPosition(key)))
 				);
+				if (readMember !== null && extractFullImpl_isPlainArray && !extractFullImpl_hasMembers && inRunTree(wrapper)) {
+					let extractFullImpl_copy = null;
+					for (let ofIndex = 0; ofIndex < impl.length; ofIndex++) {
+						const child = hasOwn(wrapper, String(ofIndex)) ? resolveWrapper(wrapper[ofIndex]) : null;
+						if (!child || child.____slothletInternal.sourceValue !== impl[ofIndex]) continue;
+						if (extractFullImpl_copy === null) {
+							extractFullImpl_copy = [];
+							extractFullImpl_copy.length = impl.length;
+							for (let at = 0; at < impl.length; at++) if (hasOwn(impl, String(at))) extractFullImpl_copy[at] = impl[at];
+						}
+						extractFullImpl_copy[ofIndex] = UnifiedWrapper._extractFullImpl(child, readMember);
+					}
+					if (extractFullImpl_copy !== null) return extractFullImpl_copy;
+				}
 				if (Arrays.isArray(impl) && !isCompositionLayer(impl) && !extractFullImpl_hasMembers) return impl;
 				if (isCompositionLayer(impl) || Arrays.isArray(impl)) {
 					const extractFullImpl_layer = copyForComposition(impl, {
