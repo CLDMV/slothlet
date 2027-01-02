@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:29:56-08:00 (1797046196)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1992,9 +1992,6 @@ class Slothlet {
 			});
 		}
 
-		// Inject runtime-aware metadata functions that have proper context access
-		this.injectRuntimeMetadataFunctions(apiWithBuiltins);
-
 		// Apply init metadata if provided in config
 		if (this.config.metadata && typeof this.config.metadata === "object") {
 			// Set as global metadata so it's inherited by all future api.add() calls
@@ -3787,7 +3784,6 @@ class Slothlet {
 				timestamp: this.#clock.now()
 			});
 		}
-		this.injectRuntimeMetadataFunctions(apiWithBuiltins);
 		if (kind !== "copy" && this.config.metadata && typeof this.config.metadata === "object") {
 			for (let ofIndex = 0, ofList = Objects.entries(this.config.metadata); ofIndex < ofList.length; ofIndex++) {
 				handlers.metadata.setGlobalMetadata(ofList[ofIndex][0], ofList[ofIndex][1]);
@@ -5027,29 +5023,6 @@ class Slothlet {
 
 		// ESM modules are cached by URL and can't be cleared directly
 		// The loadModule will handle cache-busting via query params for ESM
-	}
-
-	/**
-	 * Inject runtime-aware metadata functions into api.slothlet.metadata
-	 * These functions use the context manager to access current execution context
-	 * @param {Object} api - API object with slothlet namespace
-	 * @private
-	 */
-	injectRuntimeMetadataFunctions(api) {
-		if (!api.slothlet?.metadata) {
-			return;
-		}
-
-		const metadataHandler = this.handlers.metadata;
-
-		// Delegate to Metadata class methods — all logic lives in metadata.mjs
-		api.slothlet.metadata.self = function slothlet_metadata_self_runtime() {
-			return metadataHandler.self();
-		};
-
-		api.slothlet.metadata.caller = function slothlet_metadata_caller_runtime() {
-			return metadataHandler.caller();
-		};
 	}
 
 	/**

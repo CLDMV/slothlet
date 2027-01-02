@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:24-08:00 (1795869144)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -151,11 +151,17 @@ describe.each(matrix)(
 
 		it("the host on the api root", async () => {
 			await build();
-			await checkAll(
-				(key, kind, how) => fix(api, key, kind, how),
-				(key) => api[key],
-				(key) => key in api
-			);
+			// A fixed definition on the api root closes api structure: refused before the fixed-object check.
+			for (const kind of KINDS)
+				for (const how of ROUTES) {
+					const key = `m_${kind}_${how}`;
+					expect({ kind, how, answer: fix(api, key, kind, how) }).toEqual({
+						kind,
+						how,
+						answer: { threw: "API_STRUCTURE_CLOSE_REFUSED", typeError: false }
+					});
+					expect({ kind, how, has: key in api }).toEqual({ kind, how, has: false });
+				}
 		});
 
 		it("the host on a module's node", async () => {

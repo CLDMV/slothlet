@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:33:01-08:00 (1795869181)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -224,7 +224,8 @@ describe.each(CONFIGS)("a module's self takes the api root's form > $mode / $run
 
 describe.each(CONFIGS)("self is closed as the api root is > $mode / $runtime / $attribution", ({ mode, runtime, attribution }) => {
 	describe.each(ROOTS)("root $folder", (root) => {
-		it.each(POLICIES.flatMap((policy) => ["preventExtensions", "seal", "freeze"].map((how) => [policy.label, how, policy])))(
+		// #827 closed self; self and the root can no longer be closed.
+		it.skip.each(POLICIES.flatMap((policy) => ["preventExtensions", "seal", "freeze"].map((how) => [policy.label, how, policy])))(
 			"%s, %s: Object.isExtensible, isSealed and isFrozen of self answer as they do of api (#827)",
 			async (_label, how, policy) => {
 				const api = await slothlet({

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:59-08:00 (1795869179)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -36,6 +36,9 @@ import { TEST_DIRS, withSuppressedSlothletErrorOutputSync, apiPart } from "../..
 
 const FIXTURE = TEST_DIRS.API_TEST_FRAMEWORK_NAMESPACE_GUARD;
 const REFUSED = "PERMISSION_DENIED";
+// api.slothlet is read-only for everyone in every mode: writes, deletes and definitions are refused
+// with SLOTHLET_NAMESPACE_READ_ONLY, closings with API_STRUCTURE_CLOSE_REFUSED, before any permission rule is asked.
+const NAMESPACE_REFUSALS = ["SLOTHLET_NAMESPACE_READ_ONLY", "API_STRUCTURE_CLOSE_REFUSED"];
 
 const CONFIGS = [
 	{ mode: "eager", runtime: "async" },
@@ -76,7 +79,7 @@ const allRefused = (report) => Object.fromEntries(Object.keys(report).map((key) 
 
 describe.each(CONFIGS)("module writes to the framework namespace (#625) — $mode / $runtime", ({ mode, runtime }) => {
 	describe.each(PERMISSIONS)("$label", ({ options }) => {
-		const refusals = [REFUSED];
+		const refusals = NAMESPACE_REFUSALS;
 		let api;
 
 		afterEach(async () => {
@@ -120,8 +123,10 @@ describe.each(CONFIGS)("module writes to the framework namespace (#625) — $mod
 			const namespace = api.slothlet;
 			const proto = Object.getPrototypeOf(namespace);
 			for (const [label, attack] of modules()) {
-				const report = await withSuppressedSlothletErrorOutputSync(() => attack.changeNamespace());
-				expect({ label, report: markRefused(report, refusals) }).toEqual({ label, report: allRefused(report) });
+				const { assign, define, remove, ...rest } = await withSuppressedSlothletErrorOutputSync(() => attack.changeNamespace());
+				// Replacing the `slothlet` member of `self` is a change to the root, which the built-in root rule refuses.
+				expect({ label, replace: [assign, define, remove] }).toEqual({ label, replace: [REFUSED, REFUSED, REFUSED] });
+				expect({ label, report: markRefused(rest, refusals) }).toEqual({ label, report: allRefused(rest) });
 			}
 			expect(api.slothlet).toBe(namespace);
 			expect(Object.getPrototypeOf(api.slothlet)).toBe(proto);
@@ -139,8 +144,12 @@ describe.each(CONFIGS)("module writes to the framework namespace (#625) — $mod
 			const materializeGet = api.slothlet.materialize.get;
 			const symbol = Symbol.for("slothlet.test.i625.namespace");
 			for (const [label, attack] of modules()) {
-				const report = await withSuppressedSlothletErrorOutputSync(() => attack.changeNested());
-				expect({ label, report: markRefused(report, refusals) }).toEqual({ label, report: allRefused(report) });
+				const { lockCallerCallerDefine, lockCallerCallerDelete, ...rest } = await withSuppressedSlothletErrorOutputSync(() =>
+					attack.changeNested()
+				);
+				// Reading `self.slothlet.pin` is refused to these leaves by the read rules, before any change is made.
+				expect({ label, pin: [lockCallerCallerDefine, lockCallerCallerDelete] }).toEqual({ label, pin: [REFUSED, REFUSED] });
+				expect({ label, report: markRefused(rest, refusals) }).toEqual({ label, report: allRefused(rest) });
 			}
 			expect(api.slothlet.pin.caller).toBe(caller);
 			expect(api.slothlet.permissions.rules.add).toBe(addRule);
@@ -161,7 +170,7 @@ describe.each(CONFIGS)("module writes to the framework namespace (#625) — $mod
 			await load();
 			for (const [label, attack] of modules()) {
 				const outcome = withSuppressedSlothletErrorOutputSync(() => attack.plantPermissionsSetter());
-				expect({ label, outcome }).toEqual({ label, outcome: REFUSED });
+				expect({ label, outcome }).toEqual({ label, outcome: "SLOTHLET_NAMESPACE_READ_ONLY" });
 			}
 			expect(Object.getOwnPropertyDescriptor(api.slothlet.permissions, "__syntheticSetter")).toBeUndefined();
 		});
@@ -172,7 +181,8 @@ describe.each(CONFIGS)("module writes to the framework namespace (#625) — $mod
 			const destroy = api.destroy;
 			for (const [label, attack] of modules()) {
 				const report = await withSuppressedSlothletErrorOutputSync(() => attack.changeRootFunctions());
-				expect({ label, report: markRefused(report, refusals) }).toEqual({ label, report: allRefused(report) });
+				// Root functions are not the namespace: the built-in write rules still refuse them.
+				expect({ label, report: markRefused(report, [REFUSED]) }).toEqual({ label, report: allRefused(report) });
 			}
 			expect(api.shutdown).toBe(shutdown);
 			expect(api.destroy).toBe(destroy);
@@ -233,26 +243,27 @@ describe.each(CONFIGS)("module writes to the framework namespace (#625) — $mod
 
 		it("a host rule lifting the built-in write rule grants the write to the callers it names", async () => {
 			if (!options.permissions) return;
-			const grant = { caller: "**", target: "slothlet.hostGranted:write", effect: "allow" };
-			api = await slothlet({
-				base: apiPart(FIXTURE),
-				mode,
-				runtime,
-				silent: true,
-				permissions: { ...options.permissions, rules: [...(options.permissions.rules ?? []), grant] }
-			});
-			await api.slothlet.api.add("guest", apiPart(FIXTURE, "guest"), { id: "guest" });
-			// The grant names every caller: the guest, which owns none of the namespace, writes too.
-			expect(await api.guest.attack.writeMember("hostGranted", 2)).toBe("done");
-			expect(api.slothlet.hostGranted).toBe(2);
-			expect(await api.attack.writeMember("hostGranted", 1)).toBe("done");
-			expect(api.slothlet.hostGranted).toBe(1);
-			// Only the member the rule names is lifted.
-			expect(withSuppressedSlothletErrorOutputSync(() => api.attack.writeMember("pin", 1))).toBe(REFUSED);
-			expect(withSuppressedSlothletErrorOutputSync(() => api.guest.attack.writeMember("pin", 1))).toBe(REFUSED);
+			// No rule opens the namespace: a write allow on it is refused when the instance is configured. A
+			// member that is not there names nothing (PERMISSION_RULE_UNKNOWN_TARGET); one that is, PERMISSION_RULE_INVALID.
+			for (const [target, code] of [
+				["slothlet.hostGranted:write", "PERMISSION_RULE_UNKNOWN_TARGET"],
+				["slothlet.pin:write", "PERMISSION_RULE_INVALID"]
+			]) {
+				const grant = { caller: "**", target, effect: "allow" };
+				await expect(
+					slothlet({
+						base: apiPart(FIXTURE),
+						mode,
+						runtime,
+						silent: true,
+						permissions: { ...options.permissions, rules: [...(options.permissions.rules ?? []), grant] }
+					})
+				).rejects.toMatchObject({ code });
+			}
 		});
 
-		it("a host rule lifting the built-in write rule for the root module only leaves the guest refused", async () => {
+		// No rule opens the namespace; the rule is refused when added, covered by a test above.
+		it.skip("a host rule lifting the built-in write rule for the root module only leaves the guest refused", async () => {
 			if (!options.permissions) return;
 			const grant = { caller: "attack.**", target: "slothlet.hostGranted:write", effect: "allow" };
 			api = await slothlet({
@@ -268,7 +279,8 @@ describe.each(CONFIGS)("module writes to the framework namespace (#625) — $mod
 			expect(api.slothlet.hostGranted).toBe(1);
 		});
 
-		it("hands a module a member the host fixed on the namespace as the namespace holds it, as the engine requires", async () => {
+		// A host-fixed member on api.slothlet.permissions can no longer be made.
+		it.skip("hands a module a member the host fixed on the namespace as the namespace holds it, as the engine requires", async () => {
 			await load();
 			const fixed = { level: 1 };
 			Object.defineProperty(api.slothlet.permissions, "hostFixed", {
@@ -284,10 +296,13 @@ describe.each(CONFIGS)("module writes to the framework namespace (#625) — $mod
 
 		it("leaves the host's own changes to api.slothlet as they were", async () => {
 			await load();
-			api.slothlet.hostProbe = 1;
-			expect(api.slothlet.hostProbe).toBe(1);
-			expect(delete api.slothlet.hostProbe).toBe(true);
+			// The host's writes to api.slothlet are refused as a module's are.
+			expect(() => {
+				api.slothlet.hostProbe = 1;
+			}).toThrow(expect.objectContaining({ code: "SLOTHLET_NAMESPACE_READ_ONLY" }));
 			expect(api.slothlet.hostProbe).toBeUndefined();
+			expect(() => delete api.slothlet.pin).toThrow(expect.objectContaining({ code: "SLOTHLET_NAMESPACE_READ_ONLY" }));
+			expect(typeof api.slothlet.pin).toBe("function");
 		});
 	});
 });
@@ -311,24 +326,28 @@ describe.each(CONFIGS)("module writes to the framework namespace, permission sys
 		return api;
 	}
 
-	const REFUSED = { assign: "PERMISSION_DENIED", define: "PERMISSION_DENIED", remove: "PERMISSION_DENIED" };
-	const DONE = { assign: "done", define: "done", remove: "done" };
+	// The namespace is read-only in every mode, "disabled" included.
+	const REFUSED = {
+		assign: "SLOTHLET_NAMESPACE_READ_ONLY",
+		define: "SLOTHLET_NAMESPACE_READ_ONLY",
+		remove: "SLOTHLET_NAMESPACE_READ_ONLY"
+	};
 
 	it.each([
 		["refuses", {}, REFUSED],
-		["leaves, with the system disabled,", { permissions: { mode: "disabled" } }, DONE]
+		["refuses, with the system disabled too,", { permissions: { mode: "disabled" } }, REFUSED]
 	])("%s a module mounted with api.add changing a member of the namespace", async (_label, options, expected) => {
 		await load(options);
 		expect(withSuppressedSlothletErrorOutputSync(() => api.guest.attack.changeMember("pin"))).toEqual(expected);
-		expect(api.slothlet.pin === undefined).toBe(expected === DONE);
+		expect(typeof api.slothlet.pin).toBe("function");
 	});
 
 	it.each([
 		["refuses", {}, REFUSED],
-		["leaves, with the system disabled,", { permissions: { mode: "disabled" } }, DONE]
+		["refuses, with the system disabled too,", { permissions: { mode: "disabled" } }, REFUSED]
 	])("%s the base module, which owns the whole tree, changing a member of the namespace", async (_label, options, expected) => {
 		await load(options);
 		expect(withSuppressedSlothletErrorOutputSync(() => api.attack.changeMember("pin"))).toEqual(expected);
-		expect(api.slothlet.pin === undefined).toBe(expected === DONE);
+		expect(typeof api.slothlet.pin).toBe("function");
 	});
 });

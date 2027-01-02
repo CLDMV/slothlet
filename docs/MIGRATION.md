@@ -310,6 +310,17 @@ A rule target's suffix now names which of a call, a read and a write the rule de
 - v3: a target whose suffix named no level and no hook type (`secret.**:wirte`) was kept as a rule on the literal target and matched no api path.
 - v4: it throws `PERMISSION_RULE_INVALID` wherever a rule comes in: the config's `permissions.rules`, `rules.add`, a manifest, the `permissions` option of `api.add`, and rules module code registers. A `capability:` target takes no suffix check. Fix the spelling; an instance whose config carries such a rule does not start.
 - v4 also refuses, with `PERMISSION_RULE_INVALID` in the same places, a target whose path holds a `:` of its own (`vault.secret:read:write`) or names no path before its suffix (`:write`). Both were accepted before and matched nothing.
+- v4 also refuses, with `PERMISSION_RULE_INVALID`, an allow at level `:write` on `slothlet` or below (`slothlet.featureFlags:write`), and, with `PERMISSION_RULE_UNKNOWN_TARGET`, a rule at any level on a `slothlet.*` member that does not exist.
+
+### `api.slothlet` is read-only
+
+- v3: the host could write to `api.slothlet`, and so could a module a rule allowed, or any module under `mode: "disabled"`.
+- v4: assigning, defining or deleting anything on `api.slothlet` or below throws `SLOTHLET_NAMESPACE_READ_ONLY`, for the host and modules, in every mode. Keep your own values on your own api path.
+
+### The api's structure cannot be frozen, sealed or closed
+
+- v3: `Object.freeze(api)`, `Object.seal(api.math)` and non-configurable definitions on the root or a namespace were made, and a closed root made `reload()` and `restart()` throw `API_ROOT_CLOSED`.
+- v4: closing the root, `self`, a folder, a file with several exports or `api.slothlet`, or defining a non-configurable member on one, throws `API_STRUCTURE_CLOSE_REFUSED`. Data and functions a module exports still freeze as plain JavaScript freezes them. To keep modules from overwriting each other, use `:write` rules instead of freezing (see [PERMISSIONS.md](./PERMISSIONS.md#write-permissions)), and keep the api out of what a deep-freezing library (Immer, Redux Toolkit) owns.
 - An `api.add` `permissions` option given as an array or a string, or with an `allow` / `deny` that is not an array, was ignored; v4 refuses it with `INVALID_ARGUMENT` before anything mounts.
 
 ### `pin`, `pin.caller` and `bind` are the host's

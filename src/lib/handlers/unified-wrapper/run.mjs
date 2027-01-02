@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-11T19:30:54-08:00 (1797046254)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,6 +23,7 @@
  * @internal
  */
 
+import { refuseStructureClose, refuseNamespaceChange, isStructureWrapper } from "#helpers/structure-close";
 import { util } from "#helpers/platform";
 import { treeBorrow } from "#helpers/tree-borrow";
 import { handOn, markPromiseView, ownReaction, ownThen } from "#helpers/promise-context";
@@ -141,6 +142,7 @@ const { isCallerLocked } = callerPinningInternals("lib/handlers/unified-wrapper/
  * registered (see `WrapperBase.link`), before any wrapper exists.
  */
 let trustedRootOwn,
+	isDataMemberNode,
 	fileNodes,
 	outerCallerCeiling,
 	hasOwn,
@@ -5239,6 +5241,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return "value" in held ? held.writable === true : typeof held.set === "function";
 		};
 		/**
+		 * Whether what the view reads is api structure (the root, or a node slothlet composed) rather than data or a
+		 * function, whose closings and fixed definitions the run keeps.
+		 * @returns {boolean} Whether it is.
+		 */
+		const isStructure = () => {
+			if (atInstanceRoot) return true;
+			if (real === undefined) return false;
+			const wrapper = resolveWrapper(real);
+			return wrapper !== null && isStructureWrapper(wrapper, moduleObjectOf, isDataMemberNode);
+		};
+		/**
 		 * Make a change through the view: on the node, checked by it and kept by the run.
 		 * @param {"set"|"define"|"delete"} op - The change.
 		 * @param {string|symbol} prop - The member.
@@ -5342,7 +5355,22 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return true;
 				}
 			}
+			// A definition that fixes a member of api structure is refused, as on the node outside a run: once the node has let
+			// the writer through, before the run keeps anything. Whether a definition that leaves `configurable` out makes a
+			// new member (and so fixes it) is told by what the run reads, which may hold a member the instance does not.
+			let refusesFixed = false;
+			if (op === "define" && payload !== null && typeof payload === "object" && isStructure()) {
+				if (!("configurable" in payload)) {
+					const seen = Reflect.getOwnPropertyDescriptor(view, prop);
+					payload = { __proto__: null, ...payload, configurable: seen !== undefined && seen.configurable === true };
+				}
+				refusesFixed = payload.configurable === false;
+			}
 			let sink = delegatedRunSink ?? ((made) => keep(parts, prop, made));
+			if (refusesFixed) {
+				sink = () =>
+					refuseStructureClose("A non-configurable definition on a run's view of an api node", concatLists(parts, [String(prop)]));
+			}
 			// A change to an array is made on the run's own copy of it, once the node has let it through.
 			if (arrayView && delegatedRunSink === null) {
 				const copy = takeArrayCopy();
@@ -5466,6 +5494,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				}
 				return true;
 			};
+			if (op === "close" && isStructure()) {
+				const innerSink = sink;
+				sink = (made) => {
+					if (made.op === "close") refuseStructureClose("Closing a run's view of an api node", parts);
+					return innerSink(made);
+				};
+			}
 			// A node the run wrote is the run's own: the change is made on it.
 			if (local && real !== undefined) {
 				if (!keepHere) return sink({ op, prototype });
@@ -6113,6 +6148,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						// answers as (#1133).
 						preventExtensions() {
 							if (closed()) return true;
+							// The run's root is the api root's own structure, whatever tree it reads: it stays open as the root does.
+							if (forked() && parts.length === 0) refuseStructureClose("Closing a run's view of the api root", "");
 							if (forked()) {
 								const node = treeNode();
 								if (node !== null) {
@@ -6218,6 +6255,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 */
 	const makeFrameworkView = (parts, real, receivers, detached) => {
 		const key = (detached ? "\u0002" : "") + keyOf(parts);
+		// `api.slothlet` and everything under it is read-only and unfreezable for everyone, in every mode, in a run as
+		// outside one: the run's view of it keeps no change. `shutdown` and `destroy` keep the run's rules.
+		const inNamespace = parts[0] === "slothlet";
+		const namespacePath = (prop) => ArrayMethods.join(typeof prop === "string" ? concatLists(parts, [prop]) : parts, ".");
 		// An array's view has an array for its target, so `Array.isArray` answers for it as for the array (#1112).
 		const arrayShell = typeof real !== "function" && Arrays.isArray(real);
 		const shell = runViewShell(typeof real === "function" ? FunctionMethods.bind(function () {}) : arrayShell ? [] : {}, real);
@@ -6539,6 +6580,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return read(prop, receiver);
 				},
 				set(_t, prop, value, receiver) {
+					if (inNamespace && receiver === view) refuseNamespaceChange("assign", namespacePath(prop));
 					// What an object inheriting from the view assigns lands on it, closed or not, before or after the run has
 					// a tree of its own (#1278).
 					if (closed()) return Reflect.set(shell, prop, value, receiver === view ? shell : receiver);
@@ -6590,6 +6632,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return define(prop, { __proto__: null, value });
 				},
 				defineProperty(_t, prop, descriptor) {
+					if (inNamespace) {
+						if (descriptor.configurable === false || (!("configurable" in descriptor) && attributes(prop) === undefined))
+							refuseStructureClose("A non-configurable definition on the framework namespace", namespacePath(prop));
+						refuseNamespaceChange("define", namespacePath(prop));
+					}
 					if (closed()) return Reflect.defineProperty(shell, prop, descriptor);
 					if (forked()) {
 						const made = Reflect.defineProperty(current(), prop, descriptor);
@@ -6610,6 +6657,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return define(prop, descriptor);
 				},
 				deleteProperty(_t, prop) {
+					if (inNamespace) refuseNamespaceChange("delete", namespacePath(prop));
 					if (closed()) return Reflect.deleteProperty(shell, prop);
 					if (forked()) {
 						// A member the run holds non-configurably is not deleted, as on an ordinary object, whoever holds
@@ -6679,6 +6727,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					return Reflect.getPrototypeOf(forked() ? current() : content());
 				},
 				setPrototypeOf(_t, prototype) {
+					if (inNamespace) refuseNamespaceChange("setPrototypeOf", namespacePath(null));
 					if (closed()) return Reflect.setPrototypeOf(shell, prototype);
 					if (forked()) return Reflect.setPrototypeOf(current(), prototype);
 					if (!detached) return Reflect.getPrototypeOf(real) === prototype;
@@ -6694,6 +6743,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				},
 				// Closing the view fixes the members the run reads now on the view itself; the namespace stays as it is.
 				preventExtensions() {
+					if (inNamespace) refuseStructureClose("Closing the framework namespace", namespacePath(null));
 					if (closed()) return true;
 					guard(null);
 					if (forked()) Reflect.preventExtensions(current());
@@ -6927,6 +6977,7 @@ export function RunLayer(Base) {
 					makerInstanceID = methods.nodes.makerInstanceID;
 					makerOf = methods.nodes.makerOf;
 					moduleObjectOf = methods.module.objectOf;
+					isDataMemberNode = methods.is.dataMemberNode;
 					nodeOpen = methods.node.open;
 					nodeWrapperOf = methods.node.wrapperOf;
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;

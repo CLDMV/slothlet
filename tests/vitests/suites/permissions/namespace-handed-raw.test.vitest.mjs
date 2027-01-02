@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:17-08:00 (1795869137)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -73,7 +73,11 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.map((runtime) => ({ mode, runtime
 			it("refuses every change a module makes to the namespace the host handed it", async () => {
 				const api = await load(options);
 				const { version } = api.slothlet;
-				expect(await api.holder.changeHanded(api.slothlet)).toEqual(every("PERMISSION_DENIED"));
+				// api.slothlet is read-only for everyone; closing it is refused as a closing.
+				expect(await api.holder.changeHanded(api.slothlet)).toEqual({
+					...every("SLOTHLET_NAMESPACE_READ_ONLY"),
+					close: "API_STRUCTURE_CLOSE_REFUSED"
+				});
 				expect(api.slothlet.planted).toBeUndefined();
 				expect(Object.hasOwn(api.slothlet, "defined")).toBe(false);
 				expect(api.slothlet.version).toBe(version);
@@ -86,29 +90,49 @@ describe.each(MODES.flatMap((mode) => RUNTIMES.map((runtime) => ({ mode, runtime
 
 			it("refuses a change to the namespace held inside plain data the host handed it", async () => {
 				const api = await load(options);
-				expect(await api.holder.changeBoxed({ ns: api.slothlet })).toBe("PERMISSION_DENIED");
+				expect(await api.holder.changeBoxed({ ns: api.slothlet })).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
 				expect(api.slothlet.boxed).toBeUndefined();
 			});
 
-			it("lets the host change the namespace it holds", async () => {
+			// The host's writes are refused as a module's are.
+			it("refuses the host changing the namespace it holds", async () => {
 				const api = await load(options);
-				api.slothlet.hostOwn = 1;
-				expect(api.slothlet.hostOwn).toBe(1);
-				delete api.slothlet.hostOwn;
+				expect(() => {
+					api.slothlet.hostOwn = 1;
+				}).toThrow(expect.objectContaining({ code: "SLOTHLET_NAMESPACE_READ_ONLY" }));
 				expect(api.slothlet.hostOwn).toBeUndefined();
+				expect(() => delete api.slothlet.version).toThrow(expect.objectContaining({ code: "SLOTHLET_NAMESPACE_READ_ONLY" }));
+				expect(typeof api.slothlet.version).toBe("string");
 			});
 		});
 
-		it("lets a host rule lift the built-in rule for the module it names", async () => {
-			const api = await load({ permissions: { rules: [{ caller: "holder.**", target: "slothlet.planted:write", effect: "allow" }] } });
-			expect(await api.holder.changeHanded(api.slothlet)).toEqual({ ...every("PERMISSION_DENIED"), assign: "done" });
-			expect(api.slothlet.planted).toBe(1);
+		// No rule opens the namespace: the allow is refused when the instance is configured.
+		it("refuses a host rule that would lift the read-only namespace for a module", async () => {
+			await expect(
+				slothlet({
+					base: join(FIXTURE, "base"),
+					mode,
+					runtime,
+					silent: true,
+					permissions: { rules: [{ caller: "holder.**", target: "slothlet.planted:write", effect: "allow" }] }
+				})
+			).rejects.toMatchObject({ code: "PERMISSION_RULE_UNKNOWN_TARGET" });
+			await expect(
+				slothlet({
+					base: join(FIXTURE, "base"),
+					mode,
+					runtime,
+					silent: true,
+					permissions: { rules: [{ caller: "holder.**", target: "slothlet.**:write", effect: "allow" }] }
+				})
+			).rejects.toMatchObject({ code: "PERMISSION_RULE_INVALID" });
 		});
 
-		it("leaves the namespace to a module with the permission system disabled", async () => {
+		// "disabled" no longer opens the namespace.
+		it("refuses the namespace to a module with the permission system disabled too", async () => {
 			const api = await load({ permissions: { mode: "disabled" } });
-			expect(await api.holder.changeBoxed({ ns: api.slothlet })).toBe("done");
-			expect(api.slothlet.boxed).toBe(1);
+			expect(await api.holder.changeBoxed({ ns: api.slothlet })).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
+			expect(api.slothlet.boxed).toBeUndefined();
 		});
 	}
 );

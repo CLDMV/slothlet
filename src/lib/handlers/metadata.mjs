@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:38-08:00 (1795869038)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1118,7 +1118,7 @@ export class Metadata extends ComponentBase {
 	 * execution context.
 	 *
 	 * Called by the `api.slothlet.metadata.self()` closure injected in
-	 * `slothlet.injectRuntimeMetadataFunctions()`.
+	 * the namespace build (`createSlothletNamespace`).
 	 *
 	 * @returns {{path: string[], module: string|null, metadata: object, version: object|null}} The current leaf, as a caller object
 	 * @public
@@ -1150,7 +1150,7 @@ export class Metadata extends ComponentBase {
 	 * Returns `null` when there is no caller in context (e.g. the function was invoked directly from outside the API).
 	 *
 	 * Called by the `api.slothlet.metadata.caller()` closure injected in
-	 * `slothlet.injectRuntimeMetadataFunctions()`.
+	 * the namespace build (`createSlothletNamespace`).
 	 *
 	 * @returns {{path: string[], module: string|null, metadata: object, version: object|null}|null} The calling leaf, as a caller object, or null
 	 * @public

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:46-08:00 (1795869166)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -292,7 +292,9 @@ describe.each(CONFIGS)("writing is never easier than accessing — $mode / $runt
 		it("lets a write over a node through when it takes over no value a rule refuses", async () => {
 			const permissions = { rules: [{ caller: "p.intruder.**", target: "p.shared.count", effect: "deny" }] };
 			expect((await holderOnce(permissions, "data")).outcome).toBe("done");
-			for (const name of HOLDER_WRITES) expect([name, (await holderOnce({}, name)).outcome]).toEqual([name, "done"]);
+			// `p.shared` is a file of several exports, api structure: freezing it is refused once the rules pass.
+			for (const name of HOLDER_WRITES)
+				expect([name, (await holderOnce({}, name)).outcome]).toEqual([name, name === "freeze" ? "API_STRUCTURE_CLOSE_REFUSED" : "done"]);
 		});
 	});
 

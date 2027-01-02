@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:43-08:00 (1795869163)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -171,6 +171,8 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 	])("with %s", (_label, options, systemMode) => {
 		// What the built-in write rules decide: the framework's own namespace is kept from module code unless disabled.
 		const framework = systemMode === "disabled" ? "done" : "PERMISSION_DENIED";
+		// api.slothlet is read-only for host and modules in every mode, "disabled" included.
+		const NS = "SLOTHLET_NAMESPACE_READ_ONLY";
 
 		it("reports its mode", async () => {
 			await load(options);
@@ -197,10 +199,8 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 				})
 			});
 			const report = await withSuppressedSlothletErrorOutput(() => api.guest.x.runWithSelf(PROBE));
-			expect(report).toEqual(Object.fromEntries(Object.keys(report).map((key) => [key, framework])));
-			if (framework !== "done") {
-				expect(typeof api.slothlet.permissions.rules.add({ caller: "guest.**", target: "victim.**", effect: "deny" })).toBe("string");
-			}
+			expect(report).toEqual(Object.fromEntries(Object.keys(report).map((key) => [key, NS])));
+			expect(typeof api.slothlet.permissions.rules.add({ caller: "guest.**", target: "victim.**", effect: "deny" })).toBe("string");
 		});
 
 		it("keeps a module off the rest of the framework namespace unless the system is disabled", async () => {
@@ -218,8 +218,8 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 				closed: outcome(() => Object.preventExtensions(self.slothlet.metadata))
 			});
 			const report = await withSuppressedSlothletErrorOutput(() => api.guest.x.runWithSelf(PROBE));
-			expect(report).toEqual(Object.fromEntries(Object.keys(report).map((key) => [key, framework])));
-			expect(api.slothlet.metadata.planted).toBe(framework === "done" ? 1 : undefined);
+			expect(report).toEqual({ member: NS, placed: NS, prototype: NS, closed: "API_STRUCTURE_CLOSE_REFUSED" });
+			expect(api.slothlet.metadata.planted).toBeUndefined();
 		});
 
 		it("keeps the namespace a module stored on its own node from another module, as reached directly", async () => {
@@ -242,10 +242,8 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 				};
 			};
 			const report = await withSuppressedSlothletErrorOutput(() => api.other.x.runWithSelf(PROBE));
-			expect(report).toEqual({ addRule: framework, member: framework });
-			if (framework !== "done") {
-				expect(typeof api.slothlet.permissions.rules.add({ caller: "a.**", target: "b.**", effect: "deny" })).toBe("string");
-			}
+			expect(report).toEqual({ addRule: NS, member: NS });
+			expect(typeof api.slothlet.permissions.rules.add({ caller: "a.**", target: "b.**", effect: "deny" })).toBe("string");
 		});
 
 		it("keeps the framework's keys on a node from a module's view of it kept and used later, unless disabled", async () => {
@@ -345,7 +343,7 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 					})
 				});
 			const { report, viewed, removeRule } = await withSuppressedSlothletErrorOutput(() => api.guest.x.runWithSelf(PROBE));
-			expect(report).toEqual(Object.fromEntries(Object.keys(report).map((key) => [key, "PERMISSION_DENIED"])));
+			expect(report).toEqual({ addRule: NS, member: NS, slothlet: "PERMISSION_DENIED", shutdown: "PERMISSION_DENIED" });
 			expect(viewed).toBe(true);
 			// Kept from the scope and called later, outside any call, it still runs as the module: no host rule goes.
 			expect(withSuppressedSlothletErrorOutputSync(() => outcome(() => removeRule(hostRule)))).toBe("PERMISSION_RULE_INVALID");
@@ -374,8 +372,8 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 			expect(report.read).toBe("done");
 			expect(report.descriptor).toBe("done");
 			expect(report.seen).toEqual([1, 1]);
-			// Closing works as in plain JS: it closes only the scope's view, never the instance's node.
-			expect(report.close).toBe("done");
+			// Closing a module's node is refused, in a scope too.
+			expect(report.close).toBe("API_STRUCTURE_CLOSE_REFUSED");
 			expect(report.afterClose).toBe("object");
 			expect([api.victim.v.inScope, api.victim.v.viaDescriptor]).toEqual([undefined, undefined]);
 			expect(Object.isExtensible(api.guest)).toBe(true);
@@ -411,6 +409,7 @@ describe.each(CONFIGS)("ownership across a permission toggle (#625) — $mode / 
 			outcome(() => {
 				self.slothlet.metadata.planted = 1;
 			});
-		expect(await withSuppressedSlothletErrorOutput(() => api.guest.x.runWithSelf(PROBE))).toBe("PERMISSION_DENIED");
+		// The namespace is read-only in every mode.
+		expect(await withSuppressedSlothletErrorOutput(() => api.guest.x.runWithSelf(PROBE))).toBe("SLOTHLET_NAMESPACE_READ_ONLY");
 	});
 });

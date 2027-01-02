@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:31:34-08:00 (1795869094)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -345,9 +345,9 @@ describe.each([
 		["preventExtensions", {}]
 	])("Object.%s on a node closes it in the run as on an object, and leaves the instance open", async (how, closed) => {
 		await make(false);
-		const seen = await inRun(() => api.writer.close(how));
-		// As on an object: closed as asked, it takes no new member.
-		expect(seen).toMatchObject({ ...closed, extensible: false, write: "ERR:TypeError", added: undefined });
+		// Closing a namespace node is refused.
+		void closed;
+		await expect(inRun(() => api.writer.close(how))).rejects.toMatchObject({ code: "API_STRUCTURE_CLOSE_REFUSED" });
 		expect(Object.isExtensible(api.store)).toBe(true);
 		expect(Object.isFrozen(api.store)).toBe(false);
 	});

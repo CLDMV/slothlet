@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:15-08:00 (1795869135)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -54,7 +54,8 @@ describe.each(getMatrixConfigs({}))("frozen node permissions (#609) > Config: $n
 		api = null;
 	});
 
-	it("a denied caller cannot read a frozen namespace's members, and the host still can", async () => {
+	// Read gating on a frozen namespace; a namespace can no longer be frozen.
+	it.skip("a denied caller cannot read a frozen namespace's members, and the host still can", async () => {
 		api = await slothlet({ ...config, base: BASE, silent: true, permissions: PERMISSIONS });
 		await api.secrets;
 		expect(leaked(await api.rogue.readSecrets(), "SECRET")).toBe(false);

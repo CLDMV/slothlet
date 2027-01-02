@@ -308,6 +308,7 @@
 		"remove",
 		"removeApi",
 		"removeModule",
+		"write",
 		"reload",
 		"restart",
 		"shutdown",

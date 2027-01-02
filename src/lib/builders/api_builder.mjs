@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-09T20:43:47-08:00 (1796877827)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -30,13 +30,13 @@
 // Node-only AsyncResource resolved in the platform module so node:async_hooks stays out of the
 // browser graph (#123). AsyncResource.bind only captures ALS context under Node — in a browser
 // (live context) bind is identity. loadJson reads package.json for the version (Node only).
+import { refuseStructureClose, refuseNamespaceChange, isFixedDefinition } from "#helpers/structure-close";
 import { segmentsOf } from "#helpers/segments";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isNode, AsyncResource, loadJson, util } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { TYPE_STATES, isCallableValue, internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
 import { DELIVERY_REASONS } from "#handlers/event-manager";
-import { internals as framePlacementInternals } from "#handlers/frame-placement";
 import { internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { ceilingMembers, combineCeilings, identityCeilings, internals as trustedRootInternals } from "#handlers/trusted-root";
 import { getLanguage, t, translate, internals as translationsInternals } from "#i18n";
@@ -105,7 +105,6 @@ const {
 	nodeAtPath
 } = unifiedWrapperInternals("lib/builders/api_builder");
 const { markCallerLocked } = callerPinningInternals("lib/builders/api_builder");
-const { runtime_codeWritersOnStack } = framePlacementInternals("lib/builders/api_builder");
 const { markSlothletProxy } = frameworkInternalsInternals("lib/builders/api_builder");
 // A run's views of raw objects are slothlet's own, as its views of nodes are: handed on as they are wherever they go.
 setViewMarker(markSlothletProxy);
@@ -1054,6 +1053,8 @@ export class ApiBuilder extends ComponentBase {
 			// constructed without one, and an arrow otherwise.
 			// Decided on the function the route proxy is over: asking the route proxy would run its permission checks.
 			const underlying = WeakMapMethods.get(routeProxyTargets, value) ?? value;
+			// A function of the namespace refuses every change, before anything the shell holds answers.
+			const namespaceRoute = WeakMapMethods.has(routeProxyTargets, value);
 			const shell = runtime_captureShell(underlying);
 			// The shell inherits what the function does (an async function's `AsyncFunction.prototype`), so a Proxy over it
 			// reports the function's prototype even once the shell is fixed.
@@ -1189,6 +1190,7 @@ export class ApiBuilder extends ComponentBase {
 					return Reflect.set(value, prop, newValue);
 				},
 				deleteProperty(target, prop) {
+					if (namespaceRoute) return Reflect.deleteProperty(value, prop);
 					if (fixedOnShell(prop) && Reflect.getOwnPropertyDescriptor(target, prop).configurable === false) return false;
 					if (!Reflect.deleteProperty(value, prop)) return false;
 					return Reflect.deleteProperty(target, prop);
@@ -1197,50 +1199,6 @@ export class ApiBuilder extends ComponentBase {
 			WeakSetMethods.add(capturedRouteFunctionSet, markSlothletProxy(captured));
 			WeakMapMethods.set(byCeiling, readerCeiling ?? reader, captured);
 			return captured;
-		};
-
-		/**
-		 * Refuse module code a change to the namespace at `routePath`, however the module came to hold it: through
-		 * `self` (a view of its own, which checks the same), or the namespace the host holds, handed to it as an argument,
-		 * inside plain data, or stored on an object the module holds as itself. The built-in write rules keep the
-		 * framework's namespace from module code with the permission system on or off, and a host rule lifts one for the
-		 * callers it names; only `mode: "disabled"` leaves it open. The host's own changes go through. While a module's
-		 * call runs, the module it runs as decides; while none does, whose code makes the change decides (a function a
-		 * module left on an object of the host's, or on `globalThis`, is that module's whoever calls it later).
-		 *
-		 * @param {string} changedPath - The path changed (`slothlet.planted`, or `slothlet` for the namespace itself).
-		 * @returns {void}
-		 * @throws {SlothletError} `PERMISSION_DENIED` when module code changes what a built-in write rule protects, and
-		 *   `LOOSE_SET_UNATTRIBUTED` when the live runtime cannot tell which call is executing, or the code making it is
-		 *   the instance's but no module's.
-		 * @example
-		 * assertNamespaceChange("slothlet.planted"); // throws inside a module call
-		 */
-		const assertNamespaceChange = (changedPath) => {
-			const apiManager = slothlet.handlers.apiManager;
-			if (!apiManager.frameworkProtected()) return;
-			const parts = splitText(changedPath, ".");
-			const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
-			if (identity?.unresolved) {
-				throw new slothlet.SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(changedPath) });
-			}
-			if (identity?.currentWrapper) {
-				// Code a caller supplied to another module's call changes it only where every module it acts for may (#597).
-				for (
-					let ofIndex = 0, ofList = concatLists([identity.currentWrapper], identityCeilings(identity));
-					ofIndex < ofList.length;
-					ofIndex++
-				) {
-					const writer = ofList[ofIndex];
-					apiManager.assertOwnedWrite(parts, writer);
-				}
-				return;
-			}
-			// No call is running: whose code makes the change decides, so a function a module left where the host calls it
-			// later is still that module's.
-			const writers = runtime_codeWritersOnStack(slothlet);
-			if (writers === null) throw new slothlet.SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(changedPath) });
-			for (let i = 0; i < writers.length; i++) apiManager.assertOwnedWrite(parts, writers[i]);
 		};
 
 		/**
@@ -1316,6 +1274,18 @@ export class ApiBuilder extends ComponentBase {
 					const result = Reflect.get(target, prop, receiver);
 
 					if (isMetaProperty(prop)) {
+						// A member of slothlet's own that happens to carry such a name (`pin.caller`, `metadata.caller`, a
+						// function's writable `prototype`) is handed out through the namespace as every other member is, so it is
+						// read-only and unfreezable as they are. One the invariants pin (fixed and read-only) is not.
+						const metaOwn = Objects.getOwnPropertyDescriptor(target, prop);
+						if (
+							metaOwn &&
+							"value" in metaOwn &&
+							(metaOwn.configurable || metaOwn.writable) &&
+							result !== null &&
+							(typeof result === "object" || typeof result === "function")
+						)
+							return createInternalRouteProxy(result, childRoutePath, seen);
 						return result;
 					}
 
@@ -1354,6 +1324,14 @@ export class ApiBuilder extends ComponentBase {
 								throw error;
 							return { __proto__: null, ...descriptor, value: undefined };
 						}
+						// Handed out through the namespace, as the get trap hands it out.
+						if (
+							"value" in descriptor &&
+							(descriptor.configurable || descriptor.writable) &&
+							descriptor.value !== null &&
+							(typeof descriptor.value === "object" || typeof descriptor.value === "function")
+						)
+							return { __proto__: null, ...descriptor, value: createInternalRouteProxy(descriptor.value, childRoutePath, seen) };
 						return descriptor;
 					}
 
@@ -1438,51 +1416,37 @@ export class ApiBuilder extends ComponentBase {
 					return { __proto__: null, ...descriptor, value: createInternalRouteProxy(descriptorValue, childRoutePath, seen) };
 				},
 
-				// A change under a symbol meets the rules of the member it is made on; one under a string, those of its path.
+				// `api.slothlet` and everything under it is read-only and unfreezable, for the host and for module code, in
+				// every permission mode: a fixed rule of the namespace, not one of the permission system, so no
+				// rule is looked up and no mode lifts it. Closings (preventExtensions, seal, freeze, a fixed definition) are
+				// refused as closing api structure; any other change as a write to the namespace.
 				set(target, prop, newValue, receiver) {
-					if (typeof prop !== "string") {
-						assertNamespaceChange(routePath);
-						return Reflect.set(target, prop, newValue, receiver);
+					// What an object inheriting from the namespace assigns lands on that object, as in plain JS: nothing of the
+					// namespace changes. An accessor of the namespace's own would run here, so it is refused.
+					if (receiver !== proxy) {
+						const own = Reflect.getOwnPropertyDescriptor(target, prop);
+						if (own === undefined || "value" in own) return Reflect.set(target, prop, newValue, receiver);
 					}
-
-					const childRoutePath = `${routePath}.${prop}`;
-					enforceInternalPermission(childRoutePath);
-					assertNamespaceChange(childRoutePath);
-					return Reflect.set(target, prop, newValue, receiver);
+					refuseNamespaceChange("assign", typeof prop === "string" ? `${routePath}.${prop}` : routePath);
 				},
 
 				defineProperty(target, prop, descriptor) {
-					if (typeof prop !== "string") {
-						assertNamespaceChange(routePath);
-						return Reflect.defineProperty(target, prop, descriptor);
-					}
-
-					const childRoutePath = `${routePath}.${prop}`;
-					enforceInternalPermission(childRoutePath);
-					assertNamespaceChange(childRoutePath);
-					return Reflect.defineProperty(target, prop, descriptor);
+					const changedPath = typeof prop === "string" ? `${routePath}.${prop}` : routePath;
+					if (isFixedDefinition(target, prop, descriptor))
+						refuseStructureClose("A non-configurable definition on the framework namespace", changedPath);
+					refuseNamespaceChange("define", changedPath);
 				},
 
 				deleteProperty(target, prop) {
-					if (typeof prop !== "string") {
-						assertNamespaceChange(routePath);
-						return Reflect.deleteProperty(target, prop);
-					}
-
-					const childRoutePath = `${routePath}.${prop}`;
-					enforceInternalPermission(childRoutePath);
-					assertNamespaceChange(childRoutePath);
-					return Reflect.deleteProperty(target, prop);
+					refuseNamespaceChange("delete", typeof prop === "string" ? `${routePath}.${prop}` : routePath);
 				},
 
-				setPrototypeOf(target, prototype) {
-					assertNamespaceChange(routePath);
-					return Reflect.setPrototypeOf(target, prototype);
+				setPrototypeOf() {
+					refuseNamespaceChange("setPrototypeOf", routePath);
 				},
 
-				preventExtensions(target) {
-					assertNamespaceChange(routePath);
-					return Reflect.preventExtensions(target);
+				preventExtensions() {
+					refuseStructureClose("Closing the framework namespace", routePath);
 				},
 
 				// The members listed are the ones the reader is given, as `Object.keys` of a plain object lists what reading it
@@ -1544,7 +1508,7 @@ export class ApiBuilder extends ComponentBase {
 							raw: () => value,
 							gate: (_prop, access) => {
 								enforceInternalPermission(routePath);
-								if (access !== "read" && access !== "arg0-read") assertNamespaceChange(routePath);
+								if (access !== "read" && access !== "arg0-read") refuseNamespaceChange("change", routePath);
 							},
 							crossIn: (args) =>
 								mapList(args, (arg) =>
@@ -4861,6 +4825,17 @@ export class ApiBuilder extends ComponentBase {
 			writable: false,
 			configurable: true
 		});
+
+		// The runtime-aware metadata readers are members of the namespace as built: `api.slothlet` is read-only once it
+		// is handed out, for slothlet as for everyone else, so they are set on the raw namespace here.
+		if (namespace.metadata) {
+			namespace.metadata.self = function slothlet_metadata_self_runtime() {
+				return slothlet.handlers.metadata.self();
+			};
+			namespace.metadata.caller = function slothlet_metadata_caller_runtime() {
+				return slothlet.handlers.metadata.caller();
+			};
+		}
 
 		hookNamespace(namespace, "slothlet");
 		namespaceRoutes = createInternalRouteProxy(namespace, "slothlet");

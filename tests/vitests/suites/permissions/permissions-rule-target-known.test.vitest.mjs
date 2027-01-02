@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:40-08:00 (1795869160)
+ *	@Last modified time: 2026-12-11T21:07:37-08:00 (1797052057)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -52,7 +52,8 @@ describe("namesSlothletMember", () => {
 		["slothlet.*", true],
 		["slothlet.{pin,bind}", true],
 		["slothlet.**:write", true],
-		["slothlet.notThereYet:write", true],
+		// A :write level no longer lets a target name a member that is not there.
+		["slothlet.notThereYet:write", false],
 		["slothlet.nope.**:before", false],
 		["slothlet.warnings.get", true],
 		["slothlet.env.HOME", true],
