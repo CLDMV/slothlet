@@ -1047,5 +1047,41 @@ describe.each(getMatrixConfigs({}))(
 			expect(hostRuns()).toEqual(["7", "ran"]);
 			expect(rd("shop", "total")).toBe("9");
 		});
+
+		it("a getter a module copied onto another node answers that node's own number and boolean, not the node holding it", async () => {
+			await build();
+			await api.meter;
+			await api.dial;
+			expect(await api.other.call("copy", "meter", "v", "dial", "v")).toBe("ok");
+			expect(await api.other.call("copy", "meter", "lit", "dial", "lit")).toBe("ok");
+			expect(api.dial.v).toBe(100);
+			expect(api.dial.lit).toBe(false);
+			expect(await api.other.call("rd", "dial", "v")).toBe("100");
+			expect(await api.other.call("rd", "dial", "lit")).toBe("false");
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				fn: async () => {
+					expect(api.dial.v).toBe(100);
+					expect(api.dial.lit).toBe(false);
+				}
+			});
+		});
+
+		it("a getter the host copied onto another node refuses a reader the source member is denied to, in and outside a run", async () => {
+			await build([{ caller: "user.**", target: "meter.v", effect: "deny" }]);
+			await api.meter;
+			await api.dial;
+			Object.defineProperty(api.dial, "v", Object.getOwnPropertyDescriptor(api.meter, "v"));
+			const reads = async () => [rd("dial", "v"), await api.other.call("rd", "dial", "v"), await api.user.call("rd", "dial", "v")];
+			expect(await reads()).toEqual(["100", "100", "DENIED"]);
+			await api.slothlet.context.scope({
+				context: {},
+				isolation: "full",
+				fn: async () => {
+					expect(await reads()).toEqual(["100", "100", "DENIED"]);
+				}
+			});
+		});
 	}
 );

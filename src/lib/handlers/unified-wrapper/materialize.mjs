@@ -323,6 +323,22 @@ const CHECKED_ACCESSOR_SETS = new WeakMap();
 const CHECKED_HALF_RECORDS = new WeakMap();
 
 /**
+ * What a getter's answer reads as when it answered a node that holds a value (a primitive, or a file's null or
+ * undefined): the value itself, as a read of that member through its parent node answers. A getter copied onto
+ * another node reads that node's members off its wrapper, where such a member is still its node.
+ * @param {*} answer - What the getter answered.
+ * @returns {*} The held value, or the answer itself.
+ * @private
+ *
+ * @example
+ * answeredValue(Reflect.apply(adopted, receiver, []));
+ */
+function answeredValue(answer) {
+	const node = answer !== null && (typeof answer === "object" || typeof answer === "function") ? resolveWrapper(answer) : null;
+	return node !== null && node.___holdsValue() ? node.___heldValue() : answer;
+}
+
+/**
  * The half of a member accessor a node's description hands out, which decides at its call (#1470): the getter's
  * answer is the member read, held to the member's read rule for whoever ran the half, and the setter holds whoever
  * runs it to the member's write rule before it runs — the same decisions the read and the assignment through the node
@@ -385,7 +401,7 @@ function checkedAccessorHalf(wrapper, adopted, kind, prop, taker) {
 		? adopted
 		: kind === "get"
 			? function () {
-					const answer = Reflect.apply(adopted, this, arguments);
+					const answer = answeredValue(Reflect.apply(adopted, this, arguments));
 					return takerReads(answer);
 				}
 			: function (value) {
@@ -395,7 +411,7 @@ function checkedAccessorHalf(wrapper, adopted, kind, prop, taker) {
 	checked =
 		kind === "get"
 			? function () {
-					const answer = Reflect.apply(adopted, this, arguments);
+					const answer = answeredValue(Reflect.apply(adopted, this, arguments));
 					// What the getter answered is the member read, held to the member's read rule for whoever ran the
 					// half (#1470), as a read of the member through the node is - and to the module that took the
 					// description, and the calls its code ran inside when it took it: both must be allowed, so a half a

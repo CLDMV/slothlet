@@ -20,6 +20,10 @@
 
 export default {
 	x: 4,
+	on: true,
+	get lit() {
+		return this.on;
+	},
 	get v() {
 		return this.x;
 	},

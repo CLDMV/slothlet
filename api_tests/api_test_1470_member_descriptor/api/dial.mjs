@@ -18,4 +18,4 @@
  * to read and write.
  */
 
-export default { x: 100 };
+export default { x: 100, on: false };
