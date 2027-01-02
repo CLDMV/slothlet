@@ -2941,7 +2941,7 @@ export function MaterializeLayer(Base) {
 					// A node makes a member's node on the first read of it, and a rebuilt one has read none yet: the writes kept for
 					// the member are made on that node, so it is read here. Only a data member's object is read: no getter runs.
 					if (descriptor === undefined && holdsDataObject(this.____slothletInternal.impl, entry[0])) {
-						Reflect.get(this.___createProxy(), entry[0]);
+						this.___memberNode(entry[0]);
 						descriptor = Reflect.getOwnPropertyDescriptor(this, entry[0]);
 					}
 					const value = descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
@@ -3950,6 +3950,24 @@ export function MaterializeLayer(Base) {
 					if (wrapped !== null && wrapped !== undefined) stored = wrapped;
 				}
 				Objects.defineProperty(this, key, { __proto__: null, value: stored, writable: false, enumerable: true, configurable: true });
+			}
+
+			/**
+			 * The node for a data member of the value this node fronts, made before anything has read it and kept as reading
+			 * it keeps it. Made from the value's own member, not read through the node: a rule on the calling code does not
+			 * decide what is carried or put back.
+			 * @param {string|symbol} key - The member.
+			 * @returns {object|undefined} The node, or undefined for a member that is no object.
+			 * @private
+			 */
+			___memberNode(key) {
+				const { impl, deferChildAdopt } = this.____slothletInternal;
+				const member = Reflect.getOwnPropertyDescriptor(impl, key)?.value;
+				if (member === null || (typeof member !== "object" && typeof member !== "function")) return undefined;
+				const node = this.___createChildWrapper(key, member, null, deferChildAdopt) ?? undefined;
+				if (node !== undefined)
+					Reflect.defineProperty(this, key, { __proto__: null, value: node, writable: false, enumerable: true, configurable: true });
+				return node;
 			}
 
 			/**

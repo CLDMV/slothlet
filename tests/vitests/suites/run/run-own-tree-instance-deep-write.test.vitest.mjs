@@ -785,6 +785,134 @@ describe("a write on a file module's class instance, kept across a reload a run 
 	);
 });
 
+// The same section: a write made through a member kept from before is read back, as on a plain object.
+const KEPT = {
+	"an object read before a write above it": {
+		act: (s) => {
+			const d = s.o.d;
+			s.o.b = 4;
+			d.e = 5;
+			return [s.o.b, s.o.d.e, d.e, JSON.parse(JSON.stringify(s)).o];
+		},
+		plain: [4, 5, 5, { b: 4, d: { e: 5 } }]
+	},
+	"a second write through it": {
+		act: (s) => {
+			const d = s.o.d;
+			s.o.b = 4;
+			d.e = 5;
+			d.e = 6;
+			return [s.o.d.e, d.e, JSON.parse(JSON.stringify(s)).o];
+		},
+		plain: [6, 6, { b: 4, d: { e: 6 } }]
+	},
+	"two references": {
+		act: (s) => {
+			const a = s.o,
+				c = s.o;
+			a.b = 5;
+			c.d.e = 6;
+			return [s.o.b, s.o.d.e, JSON.parse(JSON.stringify(s)).o];
+		},
+		plain: [5, 6, { b: 5, d: { e: 6 } }]
+	},
+	"a delete through it": {
+		act: (s) => {
+			const a = s.o;
+			s.o.b = 4;
+			delete a.d;
+			return ["d" in s.o, JSON.parse(JSON.stringify(s)).o];
+		},
+		plain: [false, { b: 4 }]
+	},
+	"a definition through it": {
+		act: (s) => {
+			const a = s.o;
+			s.o.b = 4;
+			Object.defineProperty(a, "z", { value: 9, writable: true, enumerable: true, configurable: true });
+			return [s.o.z, s.o.b];
+		},
+		plain: [9, 4]
+	},
+	"a prototype set through it": {
+		act: (s) => {
+			const a = s.o;
+			s.o.b = 4;
+			Object.setPrototypeOf(a, { inh: 5 });
+			return [s.o.inh, s.o.b];
+		},
+		plain: [5, 4]
+	},
+	"extensions prevented through it": {
+		act: (s) => {
+			const a = s.o;
+			s.o.b = 4;
+			Object.preventExtensions(a);
+			return [Object.isExtensible(s.o), s.o.b];
+		},
+		plain: [false, 4]
+	},
+	"the member replaced since it was read": {
+		act: (s) => {
+			const d = s.o.d;
+			s.o.d = { e: 9 };
+			d.e = 5;
+			return [s.o.d.e, d.e];
+		},
+		plain: [9, 5]
+	}
+};
+
+/** Where the acting code runs: the run with the tree, a run in it, or one with a tree of its own too. */
+const IN = {
+	own: (view, place, act) => act(view.tree.first[place].s),
+	nested: (view, place, act) => api.slothlet.context.run.self({}, (inner) => act(inner.tree.first[place].s)),
+	"nested own": (view, place, act) =>
+		api.slothlet.context.run.self({}, async (inner) => {
+			await inner.slothlet.api.add("innerOwn", OTHER);
+			return act(inner.tree.first[place].s);
+		})
+};
+const KEPT_ROWS = [];
+for (const cfg of SITE_CONFIGS)
+	for (const name of Object.keys(KEPT))
+		for (const where of cfg.isolation === "full" ? Object.keys(IN) : ["own"]) KEPT_ROWS.push({ ...cfg, name, where });
+
+describe("a change through a member kept from before a write above it, in a run with a tree of its own", () => {
+	it.each(KEPT_ROWS)("$mode/$runtime/$isolation/$site, $where: $name", async ({ name, where, ...cfg }) => {
+		const { svc, place } = await mounted(cfg);
+		let seen;
+		await api.slothlet.context.run.self({}, async (view) => {
+			await view.slothlet.api.add("runOwn", OTHER);
+			seen = await IN[where](view, place, KEPT[name].act);
+		});
+		untouched(svc);
+		expect(seen).toEqual(KEPT[name].plain);
+	});
+});
+
+// RELOAD.md, "Runtime writes are kept in both modes": whoever asks for the reload.
+describe("a reload a denied module asks for in a run", () => {
+	it.each(["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime, isolation: "full" }))))(
+		"$mode/$runtime: the run's write below a member it is denied is kept",
+		async (cfg) => {
+			const rules = [
+				{ caller: "reader.**", target: "tree.first.fr.inst.o", effect: "deny" },
+				{ caller: "reader.**", target: "tree.first.fr.inst.o.**", effect: "deny" }
+			];
+			await mountedFile(cfg, { policy: "allow", rules });
+			let seen;
+			await api.slothlet.context.run.self({}, async (view) => {
+				(await fileInstance(view)).o.a = 9;
+				await view.reader.reload();
+				const inst = await fileInstance(view);
+				seen = [inst.o.a, JSON.parse(JSON.stringify(inst)).o.a];
+			});
+			expect(seen).toEqual([9, 9]);
+		}
+	);
+});
+
 /** How each member of a host-added service is written and read. */
 const HOST_ADDED = {
 	count: { read: (s) => s.count, write: (s) => (s.count = 9) },

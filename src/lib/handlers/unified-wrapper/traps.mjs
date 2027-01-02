@@ -1050,32 +1050,38 @@ function runTreeWriteRefused(wrapper, target, prop, recorded) {
  *
  * The module's objects are not changed. Nothing is marked above a member the run removed, on an emitter's members, or for
  * what a getter answered. A node outside a run's tree has no node recorded above it, and nothing happens.
+ *
+ * A node kept from before the member above it was held may not be the one held there: each read made a node of its own.
+ * The node standing for the changed one below the held node is answered, for the change to be made on it as well.
  * @param {UnifiedWrapper} wrapper - The node changed.
- * @returns {void}
+ * @returns {UnifiedWrapper|null} The node that stands for this one, or null when this one is the node the run reads.
  * @private
  */
 function holdInRunTree(wrapper) {
+	const below = [];
 	for (let child = wrapper; ;) {
 		const { sourceValue, proxy } = child.____slothletInternal;
 		const above = child.____slothlet._runParentOf?.(child);
-		if (above === undefined) return;
+		if (above === undefined) return null;
 		const { parent, key } = above;
 		const internal = parent.____slothletInternal;
 		const impl = internal.impl;
 		// An array keeps a node per element already, found by the element. A module's own Proxy is asked nothing.
-		if (
+		if (runTreeHolds(parent, key)) {
+			// Another node over the same value is held there: the one the run reads. A member the run replaced is another value.
+			const held = resolveWrapper(Reflect.getOwnPropertyDescriptor(parent, key)?.value);
+			if (held !== null && held !== child) return held.____slothletInternal.sourceValue === sourceValue ? nodeAlong(held, below) : null;
+		} else if (
 			impl !== null &&
 			(typeof impl === "object" || typeof impl === "function") &&
 			!Arrays.isArray(impl) &&
 			!util.types.isProxy(impl) &&
 			(internal.deferChildAdopt || isClassInstance(impl))
 		) {
-			// Held already: so is everything above it.
-			if (runTreeHolds(parent, key)) return;
 			// Removed in the run: a node kept from before no longer stands for a member.
-			if (runTreeHides(parent, key)) return;
+			if (runTreeHides(parent, key)) return null;
 			// What an emitter holds is the instance's too.
-			if (typeof impl === "object" && isSharedLive(impl)) return;
+			if (typeof impl === "object" && isSharedLive(impl)) return null;
 			// Only a data member: what a getter answers stands at the getter's path, never as a member of its own.
 			const described = Reflect.getOwnPropertyDescriptor(impl, key);
 			if (described !== undefined && "value" in described && described.value === sourceValue) {
@@ -1085,8 +1091,26 @@ function holdInRunTree(wrapper) {
 				child.____slothlet._noteRunHeld?.(parent, key, proxy);
 			}
 		}
+		listPush(below, { key, sourceValue });
 		child = parent;
 	}
+}
+
+/**
+ * The node below another that stands for a node kept from before (see {@link holdInRunTree}): the members leading down
+ * to it, each still over the value it was made over.
+ * @param {UnifiedWrapper} node - The node to start from.
+ * @param {Array<{key: string|symbol, sourceValue: *}>} below - The members, from the lowest up.
+ * @returns {UnifiedWrapper|null} The node, or null when a member on the way holds something else now.
+ * @private
+ */
+function nodeAlong(node, below) {
+	for (let index = below.length - 1; index >= 0; index--) {
+		const { key, sourceValue } = below[index];
+		node = resolveWrapper(Reflect.get(node.____slothletInternal.proxy, key));
+		if (node === null || node.____slothletInternal.sourceValue !== sourceValue) return null;
+	}
+	return node;
 }
 
 /**
@@ -6631,19 +6655,41 @@ export function TrapsLayer(Base) {
 					};
 					// A change made on a node of a run's tree is held above it too (see holdInRunTree), but not one a run opened in
 					// that run keeps in its own record, nor a write that lands on an object inheriting from the node.
-					const change = (make, foreign = false) => {
+					// Made through a node the run does not read the member by, it is made on the one it does as well.
+					const change = (make, again, foreign = false) => {
 						save();
 						if (foreign || !inRunTree(wrapper) || (runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper)) return make();
 						const made = make();
-						if (made) holdInRunTree(wrapper);
+						const standing = made ? holdInRunTree(wrapper) : null;
+						if (standing !== null) again(standing.____slothletInternal.proxy);
 						return made;
 					};
 					proxyHandler.set = (target, prop, value, receiver) =>
-						change(() => set(target, prop, value, receiver), receiverIsForeign(wrapper, receiver));
-					proxyHandler.defineProperty = (target, prop, descriptor) => change(() => defineProperty(target, prop, descriptor));
-					proxyHandler.deleteProperty = (target, prop) => change(() => deleteProperty(target, prop));
-					proxyHandler.setPrototypeOf = (target, prototype) => change(() => setPrototypeOf(target, prototype));
-					proxyHandler.preventExtensions = (target) => change(() => preventExtensions(target));
+						change(
+							() => set(target, prop, value, receiver),
+							(node) => Reflect.set(node, prop, value),
+							receiverIsForeign(wrapper, receiver)
+						);
+					proxyHandler.defineProperty = (target, prop, descriptor) =>
+						change(
+							() => defineProperty(target, prop, descriptor),
+							(node) => Reflect.defineProperty(node, prop, descriptor)
+						);
+					proxyHandler.deleteProperty = (target, prop) =>
+						change(
+							() => deleteProperty(target, prop),
+							(node) => Reflect.deleteProperty(node, prop)
+						);
+					proxyHandler.setPrototypeOf = (target, prototype) =>
+						change(
+							() => setPrototypeOf(target, prototype),
+							(node) => Reflect.setPrototypeOf(node, prototype)
+						);
+					proxyHandler.preventExtensions = (target) =>
+						change(
+							() => preventExtensions(target),
+							(node) => Reflect.preventExtensions(node)
+						);
 				}
 				// Once a restart() replaces this wrapper's tree, every trap forwards to the live tree (#504).
 				const proxyTraps = withRestartForwarding(proxyHandler, wrapper);
