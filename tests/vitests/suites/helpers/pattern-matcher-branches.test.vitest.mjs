@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/helpers/pattern-matcher-branches.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/helpers/pattern-matcher-branches.test.vitest.mjs
  *	@Date: 2026-04-15T00:00:00-07:00 (1776236400)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:05-07:00 (1791090905)
+ *	@Last modified time: 2027-01-01T09:44:45-08:00 (1798825485)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -32,7 +32,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { expandBraces } from "@cldmv/slothlet/helpers/pattern-matcher";
+import { expandBraces } from "#helpers/pattern-matcher";
 
 describe("pattern-matcher > expandBraces depth limit", () => {
 	it("calls onMaxDepth callback when depth equals maxDepth", () => {

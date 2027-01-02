@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/api-manager/api-manager-add-lazy-root-mount-sibling.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/api-manager/api-manager-add-lazy-root-mount-sibling.test.vitest.mjs
  *	@Date: 2026-06-23T05:47:00-07:00 (1782218820)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:14:57-07:00 (1791090897)
+ *	@Last modified time: 2027-01-01T09:43:18-08:00 (1798825398)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -26,9 +26,10 @@
  */
 
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdir, writeFile, rm } from "node:fs/promises";
-import { join, resolve, dirname } from "node:path";
+import { rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import slothlet from "@cldmv/slothlet";
+import { writeModule } from "../../setup/write-module.mjs";
 
 /**
  * Unique fixture root under the project tmp folder.
@@ -37,17 +38,6 @@ import slothlet from "@cldmv/slothlet";
  */
 function makeRoot(tag) {
 	return resolve("tmp", `slothlet-rootmount-sib-${tag}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-}
-
-/**
- * Write a fixture module, creating parent dirs.
- * @param {string} filePath - Absolute file path.
- * @param {string} code - Module source.
- * @returns {Promise<void>}
- */
-async function writeModule(filePath, code) {
-	await mkdir(dirname(filePath), { recursive: true });
-	await writeFile(filePath, code);
 }
 
 describe.each([{ mode: "eager" }, { mode: "lazy" }])("api.add nested sibling under a mounted sub-container ($mode)", ({ mode }) => {
@@ -80,8 +70,8 @@ describe.each([{ mode: "eager" }, { mode: "lazy" }])("api.add nested sibling und
 		const containerKey = mountPath === "" ? "shared" : "ns";
 		const api = await slothlet({ base, mode });
 		apis.push(api);
-		await api.slothlet.api.add(mountPath, mounted, { moduleID: "mounted" });
-		await api.slothlet.api.add(`${containerKey}.b`, sibling, { moduleID: "sibling" });
+		await api.slothlet.api.add(mountPath, mounted, { id: "mounted" });
+		await api.slothlet.api.add(`${containerKey}.b`, sibling, { id: "sibling" });
 		return { api, container: () => api[containerKey] };
 	}
 

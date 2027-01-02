@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/api-manager/api-manager-no-ownership.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/api-manager/api-manager-no-ownership.test.vitest.mjs
  *	@Date: 2026-03-02T00:00:00-08:00 (1772438400)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:14:57-07:00 (1791090897)
+ *	@Last modified time: 2027-01-01T09:43:20-08:00 (1798825400)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests for api-manager.mjs code paths that are only reachable when
  * `this.slothlet.handlers.ownership` is null.  Also covers `resolveFolderPath` and
@@ -37,23 +38,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { resolveWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { instanceOf as getSlInstance } from "../../setup/instance-of.mjs";
 
 const ____dirname = path.dirname(fileURLToPath(import.meta.url));
-
-/**
- * Extract the real Slothlet instance from an API proxy by resolving the wrapper on
- * any top-level property.
- * @param {object} api - Slothlet API proxy.
- * @param {string} [prop="math"] - A property that carries a wrapper.
- * @returns {object} Internal Slothlet instance.
- */
-function getSlInstance(api, prop = "math") {
-	const wrapper = resolveWrapper(api[prop]);
-	if (!wrapper) throw new Error(`resolveWrapper(api.${prop}) returned null`);
-	return wrapper.slothlet;
-}
 
 // ---------------------------------------------------------------------------
 // 1–3: removeApiComponent with null ownership
@@ -63,8 +51,7 @@ describe("removeApiComponent — no ownership — apiPath branch (lines 1757-177
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("returns true and deletes path when ownership=null and dotted path exists (covers lines 1758-1769)", async () => {
@@ -132,42 +119,41 @@ describe("resolveFolderPath — input validation and path checks (lines 257-283)
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
-	it("throws INVALID_CONFIG_DIR_INVALID when folderPath is null (line 259)", async () => {
+	it("throws FOLDER_INVALID when folderPath is null (line 259)", async () => {
 		api = await slothlet({ base: TEST_DIRS.API_TEST, mode: "eager", silent: true });
 		const sl = getSlInstance(api);
-		await expect(sl.handlers.apiManager.resolveFolderPath(null)).rejects.toMatchObject({ code: "INVALID_CONFIG_DIR_INVALID" });
+		await expect(sl.handlers.apiManager.resolveFolderPath(null)).rejects.toMatchObject({ code: "FOLDER_INVALID" });
 	});
 
-	it("throws INVALID_CONFIG_DIR_INVALID when folderPath is undefined (line 259)", async () => {
+	it("throws FOLDER_INVALID when folderPath is undefined (line 259)", async () => {
 		api = await slothlet({ base: TEST_DIRS.API_TEST, mode: "eager", silent: true });
 		const sl = getSlInstance(api);
-		await expect(sl.handlers.apiManager.resolveFolderPath(undefined)).rejects.toMatchObject({ code: "INVALID_CONFIG_DIR_INVALID" });
+		await expect(sl.handlers.apiManager.resolveFolderPath(undefined)).rejects.toMatchObject({ code: "FOLDER_INVALID" });
 	});
 
-	it("throws INVALID_CONFIG_DIR_INVALID when folderPath is a number (line 259)", async () => {
+	it("throws FOLDER_INVALID when folderPath is a number (line 259)", async () => {
 		api = await slothlet({ base: TEST_DIRS.API_TEST, mode: "eager", silent: true });
 		const sl = getSlInstance(api);
-		await expect(sl.handlers.apiManager.resolveFolderPath(42)).rejects.toMatchObject({ code: "INVALID_CONFIG_DIR_INVALID" });
+		await expect(sl.handlers.apiManager.resolveFolderPath(42)).rejects.toMatchObject({ code: "FOLDER_INVALID" });
 	});
 
-	it("throws INVALID_CONFIG_DIR_INVALID for a non-existent path (catch branch line 278)", async () => {
+	it("throws FOLDER_INVALID for a non-existent path (catch branch line 278)", async () => {
 		api = await slothlet({ base: TEST_DIRS.API_TEST, mode: "eager", silent: true });
 		const sl = getSlInstance(api);
 		await expect(sl.handlers.apiManager.resolveFolderPath("/srv/repos/slothlet/__does_not_exist_xyz__/")).rejects.toMatchObject({
-			code: "INVALID_CONFIG_DIR_INVALID"
+			code: "FOLDER_INVALID"
 		});
 	});
 
-	it("throws INVALID_CONFIG_DIR_INVALID when path points to a file, not a directory (line 266-269)", async () => {
+	it("throws FOLDER_INVALID when path points to a file, not a directory (line 266-269)", async () => {
 		api = await slothlet({ base: TEST_DIRS.API_TEST, mode: "eager", silent: true });
 		const sl = getSlInstance(api);
 		// package.json is a real file (not a directory)
 		await expect(sl.handlers.apiManager.resolveFolderPath(path.resolve(____dirname, "../../../../package.json"))).rejects.toMatchObject({
-			code: "INVALID_CONFIG_DIR_INVALID"
+			code: "FOLDER_INVALID"
 		});
 	});
 
@@ -188,8 +174,7 @@ describe("restoreApiPath — base/core moduleID branch (lines 979-1008)", () => 
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("hits the base/core rebuild branch when no history entry exists for moduleID 'base' (line 980)", async () => {

@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/hooks/hooks-async-error-paths.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/hooks/hooks-async-error-paths.test.vitest.mjs
  *	@Date: 2026-02-27T20:33:02-08:00 (1772253182)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:07-07:00 (1791090907)
+ *	@Last modified time: 2027-01-01T09:44:50-08:00 (1798825490)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests for async hooks error paths in the unified-wrapper apply trap.
  *
@@ -36,10 +37,7 @@ describe.each(configs)("Hooks Async Error Paths > Config: '$name'", ({ config })
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		slothlet = null;
 	});
 
@@ -50,7 +48,11 @@ describe.each(configs)("Hooks Async Error Paths > Config: '$name'", ({ config })
 			api = await slothlet({
 				...config,
 				base: TEST_DIRS.API_TEST,
-				collision: { initial: "replace", api: "replace" }
+				api: {
+					collision: {
+						mode: { initial: "replace", api: "replace" }
+					}
+				}
 			});
 		});
 
@@ -70,7 +72,7 @@ describe.each(configs)("Hooks Async Error Paths > Config: '$name'", ({ config })
 			// Register error hook to capture the error
 			api.slothlet.hook.on(
 				"task.autoIP:error",
-				({ source }) => {
+				({ origin: source }) => {
 					errorHookFired = true;
 					errorHookSource = source;
 				},
@@ -100,7 +102,7 @@ describe.each(configs)("Hooks Async Error Paths > Config: '$name'", ({ config })
 			// Register always hook to verify it fires even on error
 			api.slothlet.hook.on(
 				"task.autoIP:always",
-				({ hasError }) => {
+				({ errors, hasError = errors.length > 0 }) => {
 					alwaysHookFired = true;
 					alwaysHookHasError = hasError;
 				},
@@ -122,10 +124,14 @@ describe.each(configs)("Hooks Async Error Paths > Config: '$name'", ({ config })
 			api = await slothlet({
 				...config,
 				base: TEST_DIRS.API_TEST,
-				collision: { initial: "replace", api: "replace" },
+				api: {
+					collision: {
+						mode: { initial: "replace", api: "replace" }
+					}
+				},
 				hook: {
 					...config.hook,
-					suppressErrors: true
+					errors: true
 				}
 			});
 		});
@@ -154,7 +160,11 @@ describe.each(configs)("Hooks Async Error Paths > Config: '$name'", ({ config })
 			api = await slothlet({
 				...config,
 				base: TEST_DIRS.API_TEST,
-				collision: { initial: "replace", api: "replace" }
+				api: {
+					collision: {
+						mode: { initial: "replace", api: "replace" }
+					}
+				}
 			});
 		});
 
@@ -165,7 +175,7 @@ describe.each(configs)("Hooks Async Error Paths > Config: '$name'", ({ config })
 			// Register error hook to capture async rejection
 			api.slothlet.hook.on(
 				"task.asyncReject:error",
-				({ source }) => {
+				({ origin: source }) => {
 					errorHookFired = true;
 					errorHookSourceType = source?.type;
 				},
@@ -186,7 +196,7 @@ describe.each(configs)("Hooks Async Error Paths > Config: '$name'", ({ config })
 			// Register always hook to verify it fires even on rejection
 			api.slothlet.hook.on(
 				"task.asyncReject:always",
-				({ hasError }) => {
+				({ errors, hasError = errors.length > 0 }) => {
 					alwaysHookFired = true;
 					alwaysHookHasError = hasError;
 				},
@@ -213,10 +223,14 @@ describe.each(configs)("Hooks Async Error Paths > Config: '$name'", ({ config })
 			api = await slothlet({
 				...config,
 				base: TEST_DIRS.API_TEST,
-				collision: { initial: "replace", api: "replace" },
+				api: {
+					collision: {
+						mode: { initial: "replace", api: "replace" }
+					}
+				},
 				hook: {
 					...config.hook,
-					suppressErrors: true
+					errors: true
 				}
 			});
 		});
@@ -238,10 +252,7 @@ describe("Hooks Async Error Paths > Hooks disabled (no-hook branch)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("should propagate async rejection when hooks are globally disabled", async () => {
@@ -249,7 +260,11 @@ describe("Hooks Async Error Paths > Hooks disabled (no-hook branch)", () => {
 		const slothlet = slothletModule.default;
 		api = await slothlet({
 			base: TEST_DIRS.API_TEST,
-			collision: { initial: "replace", api: "replace" },
+			api: {
+				collision: {
+					mode: { initial: "replace", api: "replace" }
+				}
+			},
 			hook: { enabled: false }
 		});
 

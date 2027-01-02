@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/api-structures/default-shape-matrix.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/api-structures/default-shape-matrix.test.vitest.mjs
  *	@Date: 2026-10-12T21:22:05-07:00 (1791865325)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-12T21:31:20-07:00 (1791865880)
+ *	@Last modified time: 2027-01-01T09:43:28-08:00 (1798825408)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -147,7 +147,8 @@ const PATHS = {
 	},
 	addapi: { file: "x/addapi.mjs", extra: { "x/s.mjs": `export const s = () => "s";` }, node: (api) => api.x, siblings: ["s"] },
 	mount: { file: "__mount/addapi.mjs", mount: "__mount", node: (api) => api.m },
-	single: { file: "c/only.mjs", node: (api) => api.c.only }
+	// A single-file folder whose default export is a function is that function (F05, #773).
+	single: { file: "c/only.mjs", node: (api, shape) => (shape.callable ? api.c : api.c.only) }
 };
 
 /**

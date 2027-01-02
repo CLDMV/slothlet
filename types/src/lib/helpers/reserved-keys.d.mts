@@ -15,10 +15,55 @@
  * in lazy mode while eager served them.
  *
  * @example
- * isFrameworkReservedKey("__childFilePaths"); // true
+ * isFrameworkReservedKey("____childFilePaths"); // true
  * isFrameworkReservedKey("__priv"); // false — a module's own export
  */
 export function isFrameworkReservedKey(key: string | symbol): boolean;
+/**
+ * The keys of a node, or of the value a reload puts on one, that are members: every own key but the framework's, the
+ * non-enumerable and symbol-keyed ones among them. Every list a reload makes of a node's members is this one, so what it
+ * sets aside, carries and drops cannot differ by the shape of a key.
+ *
+ * @param {object|Function} node - The node or value.
+ * @returns {Array<string|symbol>} The member keys, in own-key order.
+ * @package
+ *
+ * @example
+ * memberKeys({ a: 1, [Symbol.for("b")]: 2 }); // ["a", Symbol(b)]
+ */
+export function memberKeys(node: object | Function): Array<string | symbol>;
+/**
+ * Whether a name a module supplies (an export, a file or folder, a member of an exported value, a mount-path segment)
+ * carries the framework's prefix, three or more leading underscores.
+ *
+ * @param {string|symbol} name - The name.
+ * @returns {boolean} True for a name only the framework's own members carry.
+ * @package
+ *
+ * @description
+ * An api node keeps its members as its own properties, beside the wrapper's own `___` / `____` members, so a module
+ * member under such a name would stand in for one of the framework's. {@link isFrameworkReservedKey} names the ones
+ * other code looks up and hides; this covers every name of the prefix, for the places a module's names enter the tree.
+ *
+ * @example
+ * isFrameworkName("___createChildWrapper"); // true
+ * isFrameworkName("__priv"); // false — a module's own name
+ */
+export function isFrameworkName(name: string | symbol): boolean;
+/**
+ * Whether a member a write would create on a node (a set, a definition through any trap, a member of a value adopted
+ * as the node's) carries the framework's prefix, so the node must not take it.
+ *
+ * @param {string|symbol} name - The member's name.
+ * @returns {boolean} True for every name with the prefix but the impl metadata (`____filePath` and the like), which the
+ *   framework itself carries on a module's value.
+ * @package
+ *
+ * @example
+ * isFrameworkMemberName("___createChildWrapper"); // true
+ * isFrameworkMemberName("____filePath"); // false — impl metadata
+ */
+export function isFrameworkMemberName(name: string | symbol): boolean;
 /**
  * The literal prefix of a write rule's path pattern: its segments before the first one holding a glob character.
  * @param {string} pattern - The path pattern (`victim.store.*`).
@@ -34,13 +79,13 @@ export function writeTargetLiteralPrefix(pattern: string): string[];
  * @returns {boolean} Whether it names the framework's own.
  * @example
  * isFrameworkWriteTarget("slothlet.**"); // true
- * isFrameworkWriteTarget("victim.**.__metadata"); // true
+ * isFrameworkWriteTarget("victim.**.____state"); // true
  */
 export function isFrameworkWriteTarget(pattern: string): boolean;
 /**
  * A member's value when the member holds data, read from its descriptor; `undefined` for an accessor.
  *
- * Walks over the api tree that look for wrappers still loading (draining loads on mount and on shutdown) read
+ * Walks over the api tree that look for wrappers still loading (draining loads on mount) read
  * members this way: a getter holds no load in flight, and it is the module's own code, which runs when something
  * reads it, as that reader — never as a side effect of the framework walking the tree (#597).
  *
@@ -54,42 +99,37 @@ export function isFrameworkWriteTarget(pattern: string): boolean;
  */
 export function dataMemberOf(owner: object | Function, key: string | symbol): any;
 /**
- *
- *	@Project: @cldmv/slothlet
- *	@Filename: /src/lib/helpers/reserved-keys.mjs
- *	@Date: 2026-10-03T11:18:03-07:00 (1791051483)
- *	@Author: Nate Corcoran <CLDMV>
- *	@Email: <Shinrai@users.noreply.github.com>
- *	-----
- *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-18T21:35:16-07:00 (1792384516)
- *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
- *
- */
-/**
- * @fileoverview Framework-reserved property names, as plain Sets in a module with no imports.
- * @module @cldmv/slothlet/helpers/reserved-keys
+ * Take a member off a node that is going away. A member defined non-configurable can't be deleted and stays where it is,
+ * so the removal or invalidation under way carries on.
+ * @param {object} owner - The node's wrapper.
+ * @param {string|symbol} key - The member's key.
+ * @returns {void}
  * @internal
- *
- * @description
- * `ComponentBase.INTERNAL_KEYS` (`#factories/component-base`) and `IMPL_METADATA_KEYS`
- * (`#handlers/unified-wrapper`) are these exact Set objects. They live here so
- * `helpers/defaults` can build `slothlet.defaults.reservedExports` without loading the wrapper
- * classes, whose import graph reaches `helpers/platform` and its top-level await. index.mjs imports
- * `helpers/defaults` statically and index.cjs loads index.mjs through Node's synchronous
- * require(esm), which rejects any module graph containing top-level await.
  */
+export function dropMember(owner: object, key: string | symbol): void;
+/**
+ * This file's internal bindings, for the files of slothlet's own that use them: each of those files takes them once, as
+ * it loads, and anyone else is refused (see `ownBindingsRefusal` in `helpers/instance-imports`).
+ * @param {string} consumer - The file asking: its path in slothlet's code folder, without its extension.
+ * @returns {object} The bindings.
+ * @internal
+ */
+export function internals(consumer: string): object;
+/** @type {typeof WRAPPER_INTERNAL_KEYS} */
+declare const guarded_WRAPPER_INTERNAL_KEYS: typeof WRAPPER_INTERNAL_KEYS;
+/** @type {typeof IMPL_METADATA_KEYS} */
+declare const guarded_IMPL_METADATA_KEYS: typeof IMPL_METADATA_KEYS;
 /**
  * Property names reserved by the slothlet wrapper machinery — served as
  * `ComponentBase.INTERNAL_KEYS`; see that static for what each group is used for.
  * @type {Set<string>}
  */
-export const WRAPPER_INTERNAL_KEYS: Set<string>;
+declare const WRAPPER_INTERNAL_KEYS: Set<string>;
 /**
  * Framework metadata that rides on a module implementation but is not an api member — served as
  * `IMPL_METADATA_KEYS` from `#handlers/unified-wrapper`. Matched by exact name, never by prefix.
  * @type {Set<string>}
  */
-export const IMPL_METADATA_KEYS: Set<string>;
+declare const IMPL_METADATA_KEYS: Set<string>;
+export { guarded_WRAPPER_INTERNAL_KEYS as WRAPPER_INTERNAL_KEYS, guarded_IMPL_METADATA_KEYS as IMPL_METADATA_KEYS };
 //# sourceMappingURL=reserved-keys.d.mts.map

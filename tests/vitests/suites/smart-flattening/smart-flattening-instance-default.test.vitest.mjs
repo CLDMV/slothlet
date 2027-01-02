@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/smart-flattening/smart-flattening-instance-default.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/smart-flattening/smart-flattening-instance-default.test.vitest.mjs
  *	@Date: 2026-10-09T00:00:00-07:00 (1791529200)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-09T23:22:53-07:00 (1791613373)
+ *	@Last modified time: 2027-01-01T09:47:33-08:00 (1798825653)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A class-instance default composes as a namespace whose prototype methods and getters
  * see the instance's own state, in eager and lazy mode, on every path that builds a module's content,
@@ -55,8 +56,7 @@ describe.each(getMatrixConfigs({}))("class-instance default > Config: $name", ({
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(["addapi", "store", "mounted", "tools.counter", "solo", "counter"])(
@@ -121,7 +121,7 @@ describe.each(getMatrixConfigs({}))("class-instance default > Config: $name", ({
 
 	it("stops a member scan at a prototype chain that loops back to itself", async () => {
 		api = await slothlet({ ...config, base: BASE });
-		const flatten = resolveWrapper(api.tools).slothlet.processors.flatten;
+		const flatten = resolveWrapper(api.tools).____slothlet.processors.flatten;
 		const looped = new Proxy({}, { getPrototypeOf: () => looped });
 		expect(flatten.defaultHasMember(looped, "x")).toBe(false);
 		const target = Object.create(looped);
@@ -131,7 +131,7 @@ describe.each(getMatrixConfigs({}))("class-instance default > Config: $name", ({
 
 	it("copies a default without changing its shape", async () => {
 		api = await slothlet({ ...config, base: BASE });
-		const flatten = resolveWrapper(api.tools).slothlet.processors.flatten;
+		const flatten = resolveWrapper(api.tools).____slothlet.processors.flatten;
 		const list = ["a", "b"];
 		list.extra = "x";
 		const listCopy = flatten.cloneDefault(list);

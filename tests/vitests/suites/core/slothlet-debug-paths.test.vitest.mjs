@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/core/slothlet-debug-paths.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/core/slothlet-debug-paths.test.vitest.mjs
  *	@Date: 2026-03-02T09:00:00-08:00 (1772470800)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:03-07:00 (1791090903)
+ *	@Last modified time: 2027-01-01T09:44:33-08:00 (1798825473)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage tests for rarely-exercised debug/error paths in slothlet.mjs.
  *
@@ -32,7 +33,7 @@
  *             `Object.assign(this.boundApi, this.reference)` - fires when `reference`
  *             config option is provided.
  *
- * - Line 677: `getAPI()` throws INVALID_CONFIG_NOT_LOADED when `!this.isLoaded`.
+ * - Line 677: `getAPI()` throws INSTANCE_NOT_LOADED when `!this.isLoaded`.
  *             Accessible via the internal slothlet instance diagnostics after shutdown.
  */
 
@@ -49,10 +50,7 @@ describe("slothlet > debug.initialization mode covers component init logging (li
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("slothlet loads successfully with debug.initialization enabled", async () => {
@@ -98,10 +96,7 @@ describe("slothlet > reload() preservedInstanceID cleanup path (lines 347-348)",
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("calling api.slothlet.reload() triggers preservedInstanceID cleanup path", async () => {
@@ -122,7 +117,7 @@ describe("slothlet > reload() preservedInstanceID cleanup path (lines 347-348)",
 			base: TEST_DIRS.API_TEST,
 			silent: true
 		});
-		await api.slothlet.api.add("extra", TEST_DIRS.API_TEST_MIXED, { moduleID: "extra-1" });
+		await api.slothlet.api.add("extra", TEST_DIRS.API_TEST_MIXED, { id: "extra-1" });
 		// Reload triggers preservedInstanceID logic
 		await api.slothlet.reload();
 		expect(api.math).toBeDefined();
@@ -135,10 +130,7 @@ describe("slothlet > reference config option assigns to boundApi (line 497)", ()
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("reference option merges into api (line 497: Object.assign(boundApi, reference))", async () => {
@@ -161,10 +153,7 @@ describe("slothlet > getDiagnostics and getOwnership (lines ~711)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("api.slothlet.diag is available when diagnostics:true", async () => {
@@ -181,7 +170,6 @@ describe("slothlet > getDiagnostics and getOwnership (lines ~711)", () => {
 		const { default: slothlet } = await import("@cldmv/slothlet");
 		api = await slothlet({
 			base: TEST_DIRS.API_TEST,
-			ownership: false,
 			silent: true
 		});
 		expect(api).toBeDefined();
@@ -194,10 +182,7 @@ describe("slothlet > CJS require cache clearing (line 592)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("reload of CJS modules exercises __clearRequireCache (line 590-592)", async () => {

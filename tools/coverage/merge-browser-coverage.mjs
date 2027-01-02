@@ -1,7 +1,16 @@
 /**
+ *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tools/coverage/merge-browser-coverage.mjs
+ *	@Filename: tools/coverage/merge-browser-coverage.mjs
+ *	@Date: 2026-06-02T00:00:00-07:00 (1780383600)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2026-12-14T17:34:28-08:00 (1797298468)
+ *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *
  */
 
 /**
@@ -31,7 +40,8 @@ import { createCoverageMap, createCoverageSummary } from "@vitest/istanbul-lib-c
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const NODE_FINAL = resolve(REPO, "coverage/coverage-final.json");
 const NODE_SUMMARY = resolve(REPO, "coverage/coverage-summary.json");
-const BROWSER_FINAL = resolve(REPO, "coverage-browser/coverage-final.json");
+// CI's browser coverage leg lands in coverage-browser-<browser>/, so the file can be passed as the first argument.
+const BROWSER_FINAL = resolve(REPO, process.argv[2] ?? "coverage-browser/coverage-final.json");
 
 function load(p) {
 	if (!existsSync(p)) throw new Error(`coverage file missing: ${p}`);
@@ -120,6 +130,11 @@ for (const [file, b] of Object.entries(browser)) {
 		if (arms) n.b[id].forEach((_, i) => (n.b[id][i] += arms[i] || 0));
 	}
 	filled++;
+}
+
+if (filled === 0) {
+	console.error(`No browser coverage file matched the node coverage (${BROWSER_FINAL} shares no source file with ${NODE_FINAL}).`);
+	process.exit(1);
 }
 
 writeFileSync(NODE_FINAL, JSON.stringify(node));

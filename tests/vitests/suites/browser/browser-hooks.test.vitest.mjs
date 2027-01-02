@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/browser/browser-hooks.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/browser/browser-hooks.test.vitest.mjs
  *	@Date: 2026-05-28T00:00:00-07:00 (1779951600)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:14:59-07:00 (1791090899)
+ *	@Last modified time: 2027-01-01T09:43:29-08:00 (1798825409)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Integration tests for the hook system in browser mode.
  *
@@ -48,10 +49,10 @@
 import { describe, it, expect, afterEach, beforeAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import {
+	makeBrowserConfig,
 	getBrowserMatrixConfigs,
 	TEST_DIRS,
 	getManifest,
-	makeBrowserConfig,
 	withSuppressedSlothletErrorOutput
 } from "../../setup/vitest-helper.mjs";
 
@@ -75,8 +76,7 @@ describe.each(getBrowserMatrixConfigs({ hook: { enabled: true } }))("Browser Mod
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("before: hook is invoked and can modify arguments", async () => {
@@ -178,8 +178,7 @@ describe.each(getBrowserMatrixConfigs({ hook: { enabled: true } }))(
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("throwing before: hook propagates the error to the caller", async () => {
@@ -239,7 +238,7 @@ describe.each(getBrowserMatrixConfigs({ hook: { enabled: true } }))(
 			});
 
 			expect(errorCtx).not.toBeNull();
-			expect(errorCtx.source?.type).toBe("before");
+			expect(errorCtx.origin?.type).toBe("before");
 			expect(errorCtx.error?.message).toBe("before threw");
 		});
 	}
@@ -251,12 +250,11 @@ describe.each(getBrowserMatrixConfigs({ hook: { enabled: true } }))("Browser Mod
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("throwing before: hook returns undefined — does not propagate", async () => {
-		api = await slothlet({ ...browserCfg(config), hook: { enabled: true, pattern: "**", suppressErrors: true } });
+		api = await slothlet({ ...browserCfg(config), hook: { enabled: true, pattern: "**", errors: true } });
 
 		api.slothlet.hook.on(
 			"math.add:before",
@@ -271,7 +269,7 @@ describe.each(getBrowserMatrixConfigs({ hook: { enabled: true } }))("Browser Mod
 	});
 
 	it("throwing after: hook does NOT suppress the real function return value", async () => {
-		api = await slothlet({ ...browserCfg(config), hook: { enabled: true, pattern: "**", suppressErrors: true } });
+		api = await slothlet({ ...browserCfg(config), hook: { enabled: true, pattern: "**", errors: true } });
 
 		api.slothlet.hook.on(
 			"math.add:after",
@@ -287,7 +285,7 @@ describe.each(getBrowserMatrixConfigs({ hook: { enabled: true } }))("Browser Mod
 	});
 
 	it("**:error hook fires with source type and message when before: hook throws under suppression", async () => {
-		api = await slothlet({ ...browserCfg(config), hook: { enabled: true, pattern: "**", suppressErrors: true } });
+		api = await slothlet({ ...browserCfg(config), hook: { enabled: true, pattern: "**", errors: true } });
 
 		let errorCtx = null;
 		api.slothlet.hook.on(
@@ -309,12 +307,12 @@ describe.each(getBrowserMatrixConfigs({ hook: { enabled: true } }))("Browser Mod
 		await api.math.add(2, 3);
 
 		expect(errorCtx).not.toBeNull();
-		expect(errorCtx.source?.type).toBe("before");
+		expect(errorCtx.origin?.type).toBe("before");
 		expect(errorCtx.error?.message).toBe("suppressed error msg");
 	});
 
 	it("**:error hook fires with source type 'after' when after: hook throws under suppression", async () => {
-		api = await slothlet({ ...browserCfg(config), hook: { enabled: true, pattern: "**", suppressErrors: true } });
+		api = await slothlet({ ...browserCfg(config), hook: { enabled: true, pattern: "**", errors: true } });
 
 		let errorCtx = null;
 		api.slothlet.hook.on(
@@ -336,7 +334,7 @@ describe.each(getBrowserMatrixConfigs({ hook: { enabled: true } }))("Browser Mod
 		await api.math.add(2, 3);
 
 		expect(errorCtx).not.toBeNull();
-		expect(errorCtx.source?.type).toBe("after");
+		expect(errorCtx.origin?.type).toBe("after");
 		expect(errorCtx.error?.message).toBe("after error msg");
 	});
 });
@@ -349,8 +347,7 @@ describe.each(getBrowserMatrixConfigs({ hook: { enabled: true } }))(
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("exact-path event selector fires only for that path", async () => {

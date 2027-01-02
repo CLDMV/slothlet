@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/smart-flattening/smart-flattening-default-member-conflict.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/smart-flattening/smart-flattening-default-member-conflict.test.vitest.mjs
  *	@Date: 2026-10-09T00:00:00-07:00 (1791529200)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-09T00:00:00-07:00 (1791529200)
+ *	@Last modified time: 2027-01-01T09:47:32-08:00 (1798825652)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A named export conflicts with its default's member by one rule on every composition path.
  *
@@ -48,8 +49,7 @@ describe.each(getMatrixConfigs({}))("default member vs named export > Config: $n
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(["nonenum", "folder"])("%s: an own non-enumerable member is the default's; Object.prototype's toString is not", async (key) => {
@@ -82,12 +82,11 @@ describe.each(getMatrixConfigs({}))("a named export winning over a read-only mem
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(["replace", "merge-replace", "warn"])("under %s, replaces the default's non-configurable read-only member", async (initial) => {
-		api = await slothlet({ ...config, base: BASE, collision: { initial } });
+		api = await slothlet({ ...config, base: BASE, api: { collision: { mode: { initial } } } });
 		for (const key of ["nonenum", "folder"]) {
 			expect(await api[key].secret()).toBe("named.secret");
 			expect(await api[key].visible()).toBe("default.visible");
@@ -100,7 +99,7 @@ describe.each(getMatrixConfigs({}))("a named export winning over a read-only mem
 		["merge-replace", "named"],
 		["warn", "named"]
 	])("under %s, the %s answers for an accessor member whose setter ignores writes", async (initial, winner) => {
-		api = await slothlet({ ...config, base: BASE, collision: { initial }, silent: true });
+		api = await slothlet({ ...config, base: BASE, api: { collision: { mode: { initial } } }, silent: true });
 		for (const key of ["accessor", "accfolder"]) {
 			expect(await api[key].mode).toBe(`${winner}.mode`);
 		}
@@ -112,8 +111,7 @@ describe.each(getMatrixConfigs({}))("an api-root function default's members vs i
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each([
@@ -123,7 +121,7 @@ describe.each(getMatrixConfigs({}))("an api-root function default's members vs i
 		["replace", "named"],
 		["merge-replace", "named"]
 	])("under %s, the %s member wins", async (initial, winner) => {
-		api = await slothlet({ ...config, base: ROOT_BASE, collision: { initial }, silent: true });
+		api = await slothlet({ ...config, base: ROOT_BASE, api: { collision: { mode: { initial } } }, silent: true });
 		expect(await api()).toBe("root");
 		expect(await api.tag()).toBe(`${winner}.tag`);
 		expect(await api.fixed()).toBe(`${winner}.fixed`);
@@ -131,7 +129,7 @@ describe.each(getMatrixConfigs({}))("an api-root function default's members vs i
 	});
 
 	it("under error, the conflict throws", async () => {
-		await expect(slothlet({ ...config, base: ROOT_BASE, collision: { initial: "error" } })).rejects.toThrow(
+		await expect(slothlet({ ...config, base: ROOT_BASE, api: { collision: { mode: { initial: "error" } } } })).rejects.toThrow(
 			/COLLISION_DEFAULT_EXPORT_ERROR/
 		);
 	});

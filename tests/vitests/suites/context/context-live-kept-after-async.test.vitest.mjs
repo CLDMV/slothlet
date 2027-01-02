@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/context/context-live-kept-after-async.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/context/context-live-kept-after-async.test.vitest.mjs
  *	@Date: 2026-10-24T21:58:58-07:00 (1792904338)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-25T10:31:49-07:00 (1792949509)
+ *	@Last modified time: 2027-01-01T09:43:56-08:00 (1798825436)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Live runtime: a module using what it kept, from a callback slothlet does not patch, after calling a
  * kept async function (#661).
@@ -25,24 +26,11 @@
  */
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
+import { waitOutcome } from "../../setup/flow.mjs";
 
 const BASE = new URL("../../../../api_tests/api_test_live_kept_after_async", import.meta.url).pathname;
 const LAZY_BASE = new URL("../../../../api_tests/api_test_live_kept_lazy_waiting", import.meta.url).pathname;
 const HAS_BASE = new URL("../../../../api_tests/api_test_live_kept_has", import.meta.url).pathname;
-
-/**
- * Poll the probe's outcome.
- * @param {object} api - The api.
- * @returns {Promise<object|null>} The outcome.
- */
-const waitOutcome = async (api) => {
-	for (let tries = 0; tries < 200; tries++) {
-		const outcome = await api.probe.result();
-		if (outcome) return outcome;
-		await new Promise((resolve) => setTimeout(resolve, 10));
-	}
-	return null;
-};
 
 describe.each([
 	{ mode: "eager", runtime: "live" },
@@ -53,13 +41,12 @@ describe.each([
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each([
-		["allows everything", { defaultPolicy: "allow" }],
-		["allows probe to read and call store", { defaultPolicy: "deny", rules: [{ caller: "probe.**", target: "store.**", effect: "allow" }] }]
+		["allows everything", { policy: "allow" }],
+		["allows probe to read and call store", { policy: "deny", rules: [{ caller: "probe.**", target: "store.**", effect: "allow" }] }]
 	])("still reads and calls them when the rules %s", async (_label, permissions) => {
 		api = await slothlet({ base: BASE, mode, runtime, silent: true, permissions });
 		await api.probe.keep();
@@ -74,7 +61,7 @@ describe.each([
 			mode,
 			runtime,
 			silent: true,
-			permissions: { defaultPolicy: "allow", rules: [{ caller: "rogue.**", target: "store.box.secret", effect: "deny" }] }
+			permissions: { policy: "allow", rules: [{ caller: "rogue.**", target: "store.box.secret", effect: "deny" }] }
 		});
 		await api.probe.keepBox();
 		await api.rogue.plant();
@@ -98,7 +85,7 @@ describe.each([
 				runtime,
 				silent: true,
 				permissions: {
-					defaultPolicy: "allow",
+					policy: "allow",
 					rules: [
 						{ caller: "rogue.**", target: "store.box.secret", effect: "deny" },
 						{ caller: "rogue.**", target: "store.secretFn", effect: "deny" }
@@ -127,7 +114,7 @@ describe.each([
 			mode,
 			runtime,
 			silent: true,
-			permissions: { defaultPolicy: "allow", rules: [{ caller: "probe.**", target: "store.**", effect: "deny" }] }
+			permissions: { policy: "allow", rules: [{ caller: "probe.**", target: "store.**", effect: "deny" }] }
 		});
 		await api.probe.keep();
 		await api.probe.useLater();
@@ -144,8 +131,7 @@ describe("a module's node kept before its module loads, read from a timer (#661)
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("code the node's getter runs does not read as the kept node's reader", async () => {
@@ -154,7 +140,7 @@ describe("a module's node kept before its module loads, read from a timer (#661)
 			mode: "lazy",
 			runtime: "live",
 			silent: true,
-			permissions: { defaultPolicy: "allow", rules: [{ caller: "sneak.**", target: "store.sub.secret", effect: "deny" }] }
+			permissions: { policy: "allow", rules: [{ caller: "sneak.**", target: "store.sub.secret", effect: "deny" }] }
 		});
 		await api.store.work();
 		expect(await api.probe.keep()).toBe("function");
@@ -177,8 +163,7 @@ describe.each([{ mode: "eager" }, { mode: "lazy" }])(
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("code the node runs to answer does not read as the kept node's reader", async () => {
@@ -187,7 +172,7 @@ describe.each([{ mode: "eager" }, { mode: "lazy" }])(
 				mode,
 				runtime: "live",
 				silent: true,
-				permissions: { defaultPolicy: "allow", rules: [{ caller: "rogue.**", target: "trapmod.tbox.secret", effect: "deny" }] }
+				permissions: { policy: "allow", rules: [{ caller: "rogue.**", target: "trapmod.tbox.secret", effect: "deny" }] }
 			});
 			await api.probe.keep();
 			await api.rogue.plant();

@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /api_tests/smart_flatten/api_smart_flatten_addapi_with_folders/utils/helpers.mjs
+ *	@Filename: api_tests/smart_flatten/api_smart_flatten_addapi_with_folders/utils/helpers.mjs
  *	@Date: 2026-01-04T16:31:08-08:00 (1767573068)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:14:49-07:00 (1791090889)
+ *	@Last modified time: 2027-01-01T09:41:54-08:00 (1798825314)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 

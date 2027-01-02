@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/addapi/addapi-reload-comount.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/addapi/addapi-reload-comount.test.vitest.mjs
  *	@Date: 2026-09-28T21:57:05-07:00 (1790657825)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:28:16-07:00 (1791091696)
+ *	@Last modified time: 2027-01-01T09:43:14-08:00 (1798825394)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { rmTree, shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Scoped reload of one module keeps a co-mounted module's leaves (#525).
  *
@@ -47,6 +48,8 @@ import path from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { atPlugins as at } from "../../setup/path-walk.mjs";
+import { writeLeaf } from "../../setup/write-module.mjs";
 
 // Instance creation plus two adds can exceed the default hook/test timeout on a loaded machine.
 vi.setConfig({ hookTimeout: 60000, testTimeout: 60000 });
@@ -80,21 +83,6 @@ const OTHER_LEAVES = {
 };
 
 /**
- * Resolve a dotted path under `api.plugins`.
- * @param {object} api - Slothlet API proxy.
- * @param {string} dotted - Path relative to `api.plugins`.
- * @returns {*} The value at that path, or undefined.
- */
-function at(api, dotted) {
-	let cur = api.plugins;
-	for (const part of dotted.split(".")) {
-		if (cur === undefined || cur === null) return undefined;
-		cur = cur[part];
-	}
-	return cur;
-}
-
-/**
  * Assert every listed leaf is callable under `api.plugins` and returns its expected value.
  * @param {object} api - Slothlet API proxy.
  * @param {Record<string, string>} leaves - Map of dotted path → expected return value.
@@ -111,12 +99,12 @@ async function expectLeaves(api, leaves) {
 /**
  * Create an instance with the api collision mode set and every mutation enabled.
  * @param {object} config - Matrix config.
- * @param {string} [collisionApi] - `api.collision.api` to use; the matrix config's when omitted.
+ * @param {string} [collisionApi] - `api.collision.mode.api` to use; the matrix config's when omitted.
  * @returns {Promise<object>} Slothlet API proxy.
  */
 async function createInstance(config, collisionApi) {
 	const apiConfig = { ...config.api, mutations: { add: true, remove: true, reload: true } };
-	if (collisionApi) apiConfig.collision = { ...(config.api?.collision ?? {}), api: collisionApi };
+	if (collisionApi) apiConfig.collision = { ...apiConfig.collision, mode: { ...(config.api?.collision?.mode ?? {}), api: collisionApi } };
 	return slothlet({ ...config, base: TEST_DIRS.API_TEST, api: apiConfig });
 }
 
@@ -127,13 +115,13 @@ async function createInstance(config, collisionApi) {
  * @param {string} extID - moduleID for that folder.
  * @param {object} [options] - Options.
  * @param {string} [options.otherDir] - Folder to mount as `other`.
- * @param {string} [options.collisionApi] - `api.collision.api` to use.
+ * @param {string} [options.collisionApi] - `api.collision.mode.api` to use.
  * @returns {Promise<object>} Slothlet API proxy.
  */
 async function createComounted(config, extDir = EXT_DIR, extID = "ext", { otherDir = OTHER_DIR, collisionApi } = {}) {
 	const api = await createInstance(config, collisionApi);
-	await api.slothlet.api.add("plugins", extDir, { moduleID: extID });
-	await api.slothlet.api.add("plugins", otherDir, { moduleID: "other" });
+	await api.slothlet.api.add("plugins", extDir, { id: extID });
+	await api.slothlet.api.add("plugins", otherDir, { id: "other" });
 	return api;
 }
 
@@ -151,26 +139,14 @@ function copyFixtures(scratchDir) {
 	return { extDir, otherDir };
 }
 
-/**
- * Write a single-function leaf module.
- * @param {string} file - File to write.
- * @param {string} name - Exported function name.
- * @param {string} value - Value the function returns.
- * @returns {void}
- */
-function writeLeaf(file, name, value) {
-	writeFileSync(file, `export function ${name}() {\n\treturn "${value}";\n}\n`);
-}
-
 for (const { config, name } of getMatrixConfigs()) {
 	describe(`scoped reload keeps co-mounted modules' leaves (#525) - ${name}`, () => {
 		let api;
 		let scratchDir = null;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
-			if (scratchDir) rmSync(scratchDir, { recursive: true, force: true });
+			api = await shutdownTestApi(api);
+			if (scratchDir) rmTree(scratchDir);
 			scratchDir = null;
 		});
 
@@ -250,7 +226,7 @@ for (const { config, name } of getMatrixConfigs()) {
 		it("keeps the co-mounted leaves when ownership tracking is unavailable", async () => {
 			api = await createComounted(config);
 			await expectLeaves(api, { ...EXT_LEAVES, ...OTHER_LEAVES });
-			const sl = resolveWrapper(api.plugins).slothlet;
+			const sl = resolveWrapper(api.plugins).____slothlet;
 			const ownership = sl.handlers.ownership;
 			sl.handlers.ownership = null;
 			try {
@@ -347,7 +323,7 @@ for (const { config, name } of getMatrixConfigs()) {
 				// The owner's leaf is live; it carries new code only when the owner is the module reloaded.
 				expect(await api.plugins.tools.net.ping()).toBe(owner === target ? `${owner}:ping:v2` : `${owner}:ping`);
 				await expectLeaves(api, { ...EXT_LEAVES, ...OTHER_LEAVES });
-				const ownership = resolveWrapper(api.plugins).slothlet.handlers.ownership;
+				const ownership = resolveWrapper(api.plugins).____slothlet.handlers.ownership;
 				expect(ownership.getCurrentOwner("plugins.tools.net.ping")?.moduleID).toBe(owner);
 			}
 		);
@@ -355,11 +331,11 @@ for (const { config, name } of getMatrixConfigs()) {
 		it.skipIf(config.mode !== "lazy")("does not materialize the other module's untouched lazy subtrees", async () => {
 			api = await createComounted(config);
 			const untouched = ["gear", "tools.kit"].map((p) => resolveWrapper(at(api, p)));
-			const spies = untouched.map((w) => vi.spyOn(w, "_materialize"));
+			const spies = untouched.map((w) => vi.spyOn(w, "___materialize"));
 
 			await api.slothlet.api.reload("ext");
 
-			spies.forEach((spy, i) => expect(spy, `${["gear", "tools.kit"][i]}._materialize`).not.toHaveBeenCalled());
+			spies.forEach((spy, i) => expect(spy, `${["gear", "tools.kit"][i]}.___materialize`).not.toHaveBeenCalled());
 			await expectLeaves(api, { ...EXT_LEAVES, ...OTHER_LEAVES });
 		});
 
@@ -370,8 +346,8 @@ for (const { config, name } of getMatrixConfigs()) {
 			["forceOverwrite", ["A"]]
 		])("with B overriding A's leaf (%s), reloading %j then removing B reverts the leaf to A's code", async (how, reloads) => {
 			api = await createInstance(config, how === "merge-replace" ? "merge-replace" : undefined);
-			await api.slothlet.api.add("leaf", REVERT_A_DIR, { moduleID: "A" });
-			await api.slothlet.api.add("leaf", REVERT_B_DIR, { moduleID: "B", ...(how === "forceOverwrite" ? { forceOverwrite: true } : {}) });
+			await api.slothlet.api.add("leaf", REVERT_A_DIR, { id: "A" });
+			await api.slothlet.api.add("leaf", REVERT_B_DIR, { id: "B", ...(how === "forceOverwrite" ? { collision: { force: true } } : {}) });
 			expect(await api.leaf.an()).toBe("B:an");
 
 			for (const id of reloads) await api.slothlet.api.reload(id);

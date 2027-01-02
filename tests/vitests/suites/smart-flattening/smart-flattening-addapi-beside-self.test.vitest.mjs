@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/smart-flattening/smart-flattening-addapi-beside-self.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/smart-flattening/smart-flattening-addapi-beside-self.test.vitest.mjs
  *	@Date: 2026-10-12T02:05:51-07:00 (1791795951)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-12T13:05:44-07:00 (1791835544)
+ *	@Last modified time: 2027-01-01T09:47:32-08:00 (1798825652)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An addapi file beside its folder's self-named file contributes what plain JavaScript
  * would, and an explicit `export default undefined` is a default (#585 review).
@@ -61,8 +62,7 @@ describe.each(getMatrixConfigs({}))("addapi beside a self-named file > Config: $
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("keeps an addapi object default's getter live on the merged node", async () => {

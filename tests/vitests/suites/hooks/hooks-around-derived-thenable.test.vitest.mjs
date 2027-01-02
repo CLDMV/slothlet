@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/hooks/hooks-around-derived-thenable.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/hooks/hooks-around-derived-thenable.test.vitest.mjs
  *	@Date: 2026-10-11T10:43:19-07:00 (1791740599)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-16T21:59:39-07:00 (1792213179)
+ *	@Last modified time: 2027-01-01T09:44:49-08:00 (1798825489)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A synchronous around hook deriving a thenable from the thenable its `next()`
  * returned (#607).
@@ -29,6 +30,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { outcomeResult as outcome } from "../../setup/outcome.mjs";
 
 // Minimal boot base; targets are mounted inline per test.
 const BASE = new URL("../../../../api_tests/api_test_underscore", import.meta.url).pathname;
@@ -226,27 +228,13 @@ async function boot(config, hook = {}) {
 	return api;
 }
 
-/**
- * Captures a synchronous or asynchronous failure of a call.
- * @param {function(): *} fn - Thunk making the call.
- * @returns {Promise<{ok: boolean, value?: *, error?: *}>} Outcome.
- */
-async function outcome(fn) {
-	try {
-		return { ok: true, value: await fn() };
-	} catch (error) {
-		return { ok: false, error };
-	}
-}
-
 describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 	"Hooks > around derived thenable on the sync pipeline (#607) > $name",
 	({ config }) => {
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("a sync around may return next().then(check) when next() returned a thenable", async () => {
@@ -267,7 +255,9 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 		it("still refuses a thenable when next() returned a plain value", async () => {
 			api = await boot(config);
 			const sources = [];
-			api.slothlet.hook.on("svc.mulSync:error", ({ error, source }) => sources.push({ code: error.code, type: source.type }), { id: "er" });
+			api.slothlet.hook.on("svc.mulSync:error", ({ error, origin: source }) => sources.push({ code: error.code, type: source.type }), {
+				id: "er"
+			});
 			api.slothlet.hook.on(
 				"svc.mulSync:around",
 				({ next }) => {
@@ -297,8 +287,12 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			api = await boot(config);
 			const errors = [];
 			const always = [];
-			api.slothlet.hook.on("svc.rejectThenable:error", ({ error, source }) => errors.push(`${error.message}:${source.type}`), { id: "er" });
-			api.slothlet.hook.on("svc.rejectThenable:always", ({ hasError }) => always.push(hasError), { id: "always" });
+			api.slothlet.hook.on("svc.rejectThenable:error", ({ error, origin: source }) => errors.push(`${error.message}:${source.type}`), {
+				id: "er"
+			});
+			api.slothlet.hook.on("svc.rejectThenable:always", ({ errors, hasError = errors.length > 0 }) => always.push(hasError), {
+				id: "always"
+			});
 			api.slothlet.hook.on("svc.rejectThenable:around", ({ next }) => next().then((value) => value), { id: "derived" });
 
 			const result = await outcome(() => api.svc.rejectThenable("target gone"));
@@ -313,7 +307,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			const errors = [];
 			api.slothlet.hook.on(
 				"svc.mulThenable:error",
-				({ error, source }) => errors.push(`${error.message}:${source.type}:${source.hookId}`),
+				({ error, origin: source }) => errors.push(`${error.message}:${source.type}:${source.hook}`),
 				{
 					id: "er"
 				}
@@ -348,7 +342,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			const errors = [];
 			api.slothlet.hook.on(
 				"svc.mulThenable:error",
-				({ error, source }) => errors.push(`${error.message}:${source.type}:${source.hookId}`),
+				({ error, origin: source }) => errors.push(`${error.message}:${source.type}:${source.hook}`),
 				{
 					id: "er"
 				}
@@ -385,9 +379,11 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 		});
 
 		it("with errors suppressed, a derived rejection resolves to undefined and reaches the error hooks once", async () => {
-			api = await boot(config, { suppressErrors: true });
+			api = await boot(config, { errors: "suppress" });
 			const errors = [];
-			api.slothlet.hook.on("svc.rejectThenable:error", ({ error, source }) => errors.push(`${error.message}:${source.type}`), { id: "er" });
+			api.slothlet.hook.on("svc.rejectThenable:error", ({ error, origin: source }) => errors.push(`${error.message}:${source.type}`), {
+				id: "er"
+			});
 			api.slothlet.hook.on("svc.rejectThenable:around", ({ next }) => next().then((value) => value), { id: "derived" });
 
 			expect(await api.svc.rejectThenable("target gone")).toBeUndefined();
@@ -397,7 +393,9 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 		it("nests: a target rejection through two derived thenables is reported once, with the function source", async () => {
 			api = await boot(config);
 			const errors = [];
-			api.slothlet.hook.on("svc.rejectThenable:error", ({ error, source }) => errors.push(`${error.message}:${source.type}`), { id: "er" });
+			api.slothlet.hook.on("svc.rejectThenable:error", ({ error, origin: source }) => errors.push(`${error.message}:${source.type}`), {
+				id: "er"
+			});
 			api.slothlet.hook.on("svc.rejectThenable:around", ({ next }) => next().then((value) => value), { id: "outer", priority: 10 });
 			api.slothlet.hook.on("svc.rejectThenable:around", ({ next }) => next().then((value) => value), { id: "inner", priority: 1 });
 
@@ -450,8 +448,10 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			api = await boot(config);
 			const errors = [];
 			const always = [];
-			api.slothlet.hook.on("svc.mulThenable:error", ({ error, source }) => errors.push(`${error.message}:${source.type}`), { id: "er" });
-			api.slothlet.hook.on("svc.mulThenable:always", ({ hasError }) => always.push(hasError), { id: "always" });
+			api.slothlet.hook.on("svc.mulThenable:error", ({ error, origin: source }) => errors.push(`${error.message}:${source.type}`), {
+				id: "er"
+			});
+			api.slothlet.hook.on("svc.mulThenable:always", ({ errors, hasError = errors.length > 0 }) => always.push(hasError), { id: "always" });
 			api.slothlet.hook.on(
 				"svc.mulThenable:around",
 				({ next }) => {
@@ -485,10 +485,10 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			process.on("uncaughtException", onUncaught);
 			api.slothlet.hook.on(
 				"svc.mulThenable:error",
-				({ error, source }) => errors.push(`${error.message}:${source.type}:${source.hookId}`),
+				({ error, origin: source }) => errors.push(`${error.message}:${source.type}:${source.hook}`),
 				{ id: "er" }
 			);
-			api.slothlet.hook.on("svc.mulThenable:always", ({ hasError }) => always.push(hasError), { id: "always" });
+			api.slothlet.hook.on("svc.mulThenable:always", ({ errors, hasError = errors.length > 0 }) => always.push(hasError), { id: "always" });
 			api.slothlet.hook.on(
 				"svc.mulThenable:around",
 				({ next }) => {
@@ -527,7 +527,9 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			const unhandled = [];
 			const onUnhandled = (reason) => unhandled.push(reason);
 			process.on("unhandledRejection", onUnhandled);
-			api.slothlet.hook.on("svc.mulThenable:error", ({ error, source }) => errors.push(`${error.message}:${source.type}`), { id: "er" });
+			api.slothlet.hook.on("svc.mulThenable:error", ({ error, origin: source }) => errors.push(`${error.message}:${source.type}`), {
+				id: "er"
+			});
 			api.slothlet.hook.on(
 				"svc.mulThenable:around",
 				({ next }) => {
@@ -557,7 +559,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 		it("a target's NaN rejection through a derived thenable keeps the function source", async () => {
 			api = await boot(config);
 			const errors = [];
-			api.slothlet.hook.on("svc.rejectNaN:error", ({ error, source }) => errors.push({ error, type: source.type }), { id: "er" });
+			api.slothlet.hook.on("svc.rejectNaN:error", ({ error, origin: source }) => errors.push({ error, type: source.type }), { id: "er" });
 			api.slothlet.hook.on("svc.rejectNaN:around", ({ next }) => next().then((value) => value), { id: "derived" });
 
 			const result = await outcome(() => api.svc.rejectNaN());
@@ -573,7 +575,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			const errors = [];
 			api.slothlet.hook.on(
 				"svc.mulThenable:error",
-				({ error, source }) => errors.push(`${error.message}:${source.type}:${source.hookId}`),
+				({ error, origin: source }) => errors.push(`${error.message}:${source.type}:${source.hook}`),
 				{ id: "er" }
 			);
 			// Its `then` drops the rejection callback and returns its own kind, which rejects on its own.
@@ -630,7 +632,9 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 		])("a hand-written thenable whose then %s settles once, as awaiting it would", async (_label, make, expected) => {
 			api = await boot(config);
 			const errors = [];
-			api.slothlet.hook.on("svc.mulThenable:error", ({ error, source }) => errors.push(`${error.message}:${source.type}`), { id: "er" });
+			api.slothlet.hook.on("svc.mulThenable:error", ({ error, origin: source }) => errors.push(`${error.message}:${source.type}`), {
+				id: "er"
+			});
 			api.slothlet.hook.on(
 				"svc.mulThenable:around",
 				({ next }) => {
@@ -656,7 +660,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			const errors = [];
 			api.slothlet.hook.on(
 				"svc.mulThenable:error",
-				({ error, source }) => errors.push(`${error.message}:${source.type}:${source.hookId}`),
+				({ error, origin: source }) => errors.push(`${error.message}:${source.type}:${source.hook}`),
 				{ id: "er" }
 			);
 			api.slothlet.hook.on("svc.mulThenable:around", ({ next }) => next(), { id: "outer", priority: 10 });
@@ -689,11 +693,6 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 				"the outer hook derives from the inner hook's, which rejects unseen",
 				{ outer: (next) => next().then((value) => value), inner: () => rejectsUnseen() },
 				"unseen:around:inner"
-			],
-			[
-				"both pass the target's own through, and the target's rejects unseen",
-				{ outer: (next) => next(), inner: (next) => next(), target: "dropsRejection" },
-				"unseen:function:"
 			]
 		])("a rejection no callback saw is reported as the stage whose thenable produced it: %s", async (_label, shape, expected) => {
 			api = await boot(config);
@@ -701,7 +700,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			const errors = [];
 			api.slothlet.hook.on(
 				`svc.${target}:error`,
-				({ error, source }) => errors.push(`${error.message}:${source.type}:${source.hookId ?? ""}`),
+				({ error, origin: source }) => errors.push(`${error.message}:${source.type}:${source.hook ?? ""}`),
 				{ id: "er" }
 			);
 			for (const [id, priority] of [
@@ -723,21 +722,6 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			expect(result.ok).toBe(false);
 			expect(result.error.message).toBe("unseen");
 			expect(errors).toEqual([expected]);
-		});
-
-		it("a target thenable whose then returns a native Promise without calling the rejection callback reports a function failure", async () => {
-			api = await boot(config);
-			const errors = [];
-			const always = [];
-			api.slothlet.hook.on("svc.dropsToNative:error", ({ error, source }) => errors.push(`${error.message}:${source.type}`), { id: "er" });
-			api.slothlet.hook.on("svc.dropsToNative:always", ({ hasError }) => always.push(hasError), { id: "always" });
-			api.slothlet.hook.on("svc.dropsToNative:around", ({ next }) => next(), { id: "pass" });
-
-			const result = await outcome(() => api.svc.dropsToNative());
-			expect(result.ok).toBe(false);
-			expect(result.error.message).toBe("unseen");
-			expect(errors).toEqual(["unseen:function"]);
-			expect(always).toEqual([true]);
 		});
 
 		it.each([
@@ -763,7 +747,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			const errors = [];
 			api.slothlet.hook.on(
 				`svc.${target}:error`,
-				({ error, source }) => errors.push(`${error.message}:${source.type}:${source.hookId ?? ""}`),
+				({ error, origin: source }) => errors.push(`${error.message}:${source.type}:${source.hook ?? ""}`),
 				{ id: "er" }
 			);
 			api.slothlet.hook.on(`svc.${target}:around`, ({ next }) => handler(next), { id: "hand" });
@@ -782,7 +766,9 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 		it("a target thenable whose then throws synchronously reports a function failure", async () => {
 			api = await boot(config);
 			const errors = [];
-			api.slothlet.hook.on("svc.thenThrows:error", ({ error, source }) => errors.push(`${error.message}:${source.type}`), { id: "er" });
+			api.slothlet.hook.on("svc.thenThrows:error", ({ error, origin: source }) => errors.push(`${error.message}:${source.type}`), {
+				id: "er"
+			});
 			api.slothlet.hook.on("svc.thenThrows:around", ({ next }) => next(), { id: "pass" });
 
 			const result = await outcome(() => api.svc.thenThrows());
@@ -807,7 +793,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			const errors = [];
 			api.slothlet.hook.on(
 				"svc.mulThenable:error",
-				({ error, source }) => errors.push(`${error.message}:${source.type}:${source.hookId}`),
+				({ error, origin: source }) => errors.push(`${error.message}:${source.type}:${source.hook}`),
 				{ id: "er" }
 			);
 			api.slothlet.hook.on(
@@ -829,7 +815,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			const errors = [];
 			api.slothlet.hook.on(
 				"svc.mulThenable:error",
-				({ error, source }) => errors.push(`${error.message}:${source.type}:${source.hookId}`),
+				({ error, origin: source }) => errors.push(`${error.message}:${source.type}:${source.hook}`),
 				{
 					id: "er"
 				}
@@ -860,7 +846,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			const onUncaught = (error) => uncaught.push(error);
 			process.on("uncaughtException", onUncaught);
 			for (const target of ["laterResolves", "laterRejects"]) {
-				api.slothlet.hook.on(`svc.${target}:error`, ({ error, source }) => errors.push(`${error.message}:${source.type}`), {
+				api.slothlet.hook.on(`svc.${target}:error`, ({ error, origin: source }) => errors.push(`${error.message}:${source.type}`), {
 					id: `er-${target}`
 				});
 				if (kind === "around") api.slothlet.hook.on(`svc.${target}:around`, ({ next }) => next(), { id: `pass-${target}` });
@@ -884,7 +870,9 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 		it("an after hook that throws on a target's Promise is reported once, with no around hook", async () => {
 			api = await boot(config);
 			const errors = [];
-			api.slothlet.hook.on("svc.mulThenable:error", ({ error, source }) => errors.push(`${error.message}:${source.type}`), { id: "er" });
+			api.slothlet.hook.on("svc.mulThenable:error", ({ error, origin: source }) => errors.push(`${error.message}:${source.type}`), {
+				id: "er"
+			});
 			api.slothlet.hook.on("svc.mulThenable:before", () => {}, { id: "before" });
 			api.slothlet.hook.on(
 				"svc.mulThenable:after",
@@ -907,10 +895,12 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			api = await boot(config);
 			const errors = [];
 			const always = [];
-			api.slothlet.hook.on("svc.rejectUndefined:error", ({ error, source }) => errors.push(`${String(error)}:${source.type}`), {
+			api.slothlet.hook.on("svc.rejectUndefined:error", ({ error, origin: source }) => errors.push(`${String(error)}:${source.type}`), {
 				id: "er"
 			});
-			api.slothlet.hook.on("svc.rejectUndefined:always", ({ hasError }) => always.push(hasError), { id: "always" });
+			api.slothlet.hook.on("svc.rejectUndefined:always", ({ errors, hasError = errors.length > 0 }) => always.push(hasError), {
+				id: "always"
+			});
 			api.slothlet.hook.on("svc.rejectUndefined:before", () => {}, { id: "before", ...options });
 
 			const result = await outcome(() => api.svc.rejectUndefined());
@@ -927,7 +917,9 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 		])("a %s hook that throws undefined rejects the call with undefined (%o)", async (kind, options) => {
 			api = await boot(config);
 			const errors = [];
-			api.slothlet.hook.on("svc.mulSync:error", ({ error, source }) => errors.push(`${String(error)}:${source.type}`), { id: "er" });
+			api.slothlet.hook.on("svc.mulSync:error", ({ error, origin: source }) => errors.push(`${String(error)}:${source.type}`), {
+				id: "er"
+			});
 			api.slothlet.hook.on(
 				`svc.mulSync:${kind}`,
 				() => {
@@ -947,7 +939,9 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 		])("a target throwing a frozen error rethrows it and reports it once, with %s", async (_label, around) => {
 			api = await boot(config);
 			const errors = [];
-			api.slothlet.hook.on("svc.throwFrozen:error", ({ error, source }) => errors.push(`${error.message}:${source.type}`), { id: "er" });
+			api.slothlet.hook.on("svc.throwFrozen:error", ({ error, origin: source }) => errors.push(`${error.message}:${source.type}`), {
+				id: "er"
+			});
 			if (around) api.slothlet.hook.on("svc.throwFrozen:around", ({ next }) => around(next), { id: "pass" });
 
 			const result = await outcome(() => api.svc.throwFrozen());

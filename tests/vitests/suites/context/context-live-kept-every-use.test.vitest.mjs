@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/context/context-live-kept-every-use.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/context/context-live-kept-every-use.test.vitest.mjs
  *	@Date: 2026-10-25T09:27:44-07:00 (1792945664)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-25T11:38:54-07:00 (1792953534)
+ *	@Last modified time: 2027-01-01T09:43:56-08:00 (1798825436)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Live runtime: every use of a module's kept node — reading, listing, describing, serializing,
  * spreading, calling — from a callback slothlet does not patch, after calling a kept async function (#661).
@@ -25,22 +26,9 @@
 import { describe, it, expect, afterEach } from "vitest";
 import path from "node:path";
 import slothlet from "@cldmv/slothlet";
+import { waitOutcome } from "../../setup/flow.mjs";
 
 const FIXTURE = new URL("../../../../api_tests/api_test_live_kept_gaps", import.meta.url).pathname;
-
-/**
- * Poll the probe's outcome.
- * @param {object} api - The api.
- * @returns {Promise<object|null>} The outcome.
- */
-const waitOutcome = async (api) => {
-	for (let tries = 0; tries < 200; tries++) {
-		const outcome = await api.probe.result();
-		if (outcome) return outcome;
-		await new Promise((resolve) => setTimeout(resolve, 10));
-	}
-	return null;
-};
 
 describe.each([{ mode: "eager" }, { mode: "lazy" }])(
 	"every use of a kept node after a kept async call from a timer (#661) — $mode",
@@ -48,8 +36,7 @@ describe.each([{ mode: "eager" }, { mode: "lazy" }])(
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**
@@ -59,11 +46,11 @@ describe.each([{ mode: "eager" }, { mode: "lazy" }])(
 		 * @returns {Promise<object>} What the uses gave.
 		 */
 		async function useKept(name, runtime) {
-			api = await slothlet({ base: path.join(FIXTURE, "base"), mode, runtime, silent: true, permissions: { defaultPolicy: "allow" } });
-			if (name === "ns") await api.slothlet.api.add("mounts.ns", path.join(FIXTURE, "ns_values"), { moduleID: "values" });
+			api = await slothlet({ base: path.join(FIXTURE, "base"), mode, runtime, silent: true, permissions: { policy: "allow" } });
+			if (name === "ns") await api.slothlet.api.add("mounts.ns", path.join(FIXTURE, "ns_values"), { id: "values" });
 			await api.probe.keep(name);
 			// Made callable after it was kept (#533).
-			if (name === "ns") await api.slothlet.api.add("mounts.ns", path.join(FIXTURE, "ns_callable"), { moduleID: "callable" });
+			if (name === "ns") await api.slothlet.api.add("mounts.ns", path.join(FIXTURE, "ns_callable"), { id: "callable" });
 			await api.probe.useLater();
 			const outcome = await waitOutcome(api);
 			await api.shutdown();

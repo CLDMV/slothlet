@@ -1,21 +1,22 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/permissions/permissions-read-gating-enumeration.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/permissions/permissions-read-gating-enumeration.test.vitest.mjs
  *	@Date: 2026-07-28T12:00:00-07:00 (1785265200)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:19-07:00 (1791090919)
+ *	@Last modified time: 2027-01-01T09:46:23-08:00 (1798825583)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const BASE = TEST_DIRS.API_TEST_PERMISSIONS;
 
@@ -39,8 +40,7 @@ describe.each(getMatrixConfigs())("Permissions > Read Gating > Enumeration > $na
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -70,7 +70,7 @@ describe.each(getMatrixConfigs())("Permissions > Read Gating > Enumeration > $na
 			...config,
 			base: BASE,
 			permissions: {
-				defaultPolicy: "allow",
+				policy: "allow",
 				rules: [{ caller: "callers.**", target: "db.secrets.**", effect: "deny" }],
 				...extra
 			}
@@ -115,7 +115,7 @@ describe.each(getMatrixConfigs())("Permissions > Read Gating > Enumeration > $na
 			...config,
 			base: BASE,
 			permissions: {
-				defaultPolicy: "allow",
+				policy: "allow",
 				rules: [
 					{ caller: "callers.**", target: "db.secrets.**", effect: "deny" },
 					{ caller: "callers.**", target: "db.secrets.config.publicName", effect: "allow" }
@@ -140,7 +140,7 @@ describe.each(getMatrixConfigs())("Permissions > Read Gating > Enumeration > $na
 		await api.callers.dataReader.keysOfConfig();
 
 		expect(denied.length).toBeGreaterThan(0);
-		expect(denied.some((d) => String(d.target).endsWith("db.secrets.config.apiKey"))).toBe(true);
+		expect(denied.some((d) => (d.target ?? []).join(".").endsWith("db.secrets.config.apiKey"))).toBe(true);
 		expect(denied[0]).toHaveProperty("caller");
 	});
 
@@ -151,7 +151,7 @@ describe.each(getMatrixConfigs())("Permissions > Read Gating > Enumeration > $na
 	});
 
 	it("readGating: false opts out — enumeration discloses everything as before", async () => {
-		api = await denyAll({ readGating: false });
+		api = await denyAll({ gating: { read: false } });
 		expect(await warm(() => api.callers.dataReader.keysOfConfig())).toEqual(["apiKey", "publicName"]);
 		expect(JSON.parse(await warm(() => api.callers.dataReader.stringifyConfig()))).toEqual({ apiKey: "abc123", publicName: "slothlet" });
 	});

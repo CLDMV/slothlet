@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/smart-flattening/smart-flattening-slot-default.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/smart-flattening/smart-flattening-slot-default.test.vitest.mjs
  *	@Date: 2026-10-09T00:00:00-07:00 (1791529200)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-09T00:00:00-07:00 (1791529200)
+ *	@Last modified time: 2027-01-01T09:47:34-08:00 (1798825654)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A built-in or private-field default composed with named exports keeps working.
  *
@@ -41,8 +42,7 @@ describe.each(getMatrixConfigs({}))("built-in and private-field defaults > Confi
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("a Map default answers get, has and size from its own entries", async () => {

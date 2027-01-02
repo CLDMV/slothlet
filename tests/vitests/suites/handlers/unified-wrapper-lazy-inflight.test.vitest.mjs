@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/handlers/unified-wrapper-lazy-inflight.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/handlers/unified-wrapper-lazy-inflight.test.vitest.mjs
  *	@Date: 2026-02-27T22:17:01-08:00 (1772259421)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:04-07:00 (1791090904)
+ *	@Last modified time: 2027-01-01T09:44:39-08:00 (1798825479)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for lazy materialization in-flight deduplication paths
  * in unified-wrapper.mjs.
@@ -34,39 +35,22 @@
 process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, afterEach } from "vitest";
-import slothlet from "@cldmv/slothlet";
-import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
-
-/**
- * Create a lazy-mode API.
- * @returns {Promise<object>} API proxy.
- */
-async function makeLazyApi() {
-	return slothlet({
-		mode: "lazy",
-		runtime: "async",
-		hook: { enabled: true },
-		base: TEST_DIRS.API_TEST
-	});
-}
+import { makeLazyApi } from "../../setup/api-instance.mjs";
 
 describe("lazy ___materialize – in-flight deduplication", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("returns same promise if materialization already in-flight (line 670)", async () => {
 		api = await makeLazyApi();
 
 		// api.math is the real math wrapper proxy (lazy, unmaterialized)
-		// Call _materialize() twice synchronously - second call should detect in-flight
-		const p1 = api.math._materialize();
-		const p2 = api.math._materialize(); // second call hits in-flight deduplication
+		// Call ___materialize() twice synchronously - second call should detect in-flight
+		const p1 = api.math.___materialize();
+		const p2 = api.math.___materialize(); // second call hits in-flight deduplication
 
 		// Both promises resolve to same value (deduplication means same work, same result)
 		await Promise.all([p1, p2]);
@@ -79,11 +63,11 @@ describe("lazy ___materialize – in-flight deduplication", () => {
 		api = await makeLazyApi();
 
 		// Materialize once
-		await api.math._materialize();
+		await api.math.___materialize();
 		expect(typeof api.math.add).toBe("function");
 
 		// Re-materialize – should return immediately (early return on materialized=true)
-		const result = api.math._materialize();
+		const result = api.math.___materialize();
 		await result; // resolves immediately
 		expect(typeof api.math.add).toBe("function");
 	});
@@ -130,10 +114,7 @@ describe("lazy ___materialize – invalid wrapper early-return", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("does not throw when a lazy wrapper's apiPath resolves to 'string' (debug path)", async () => {
@@ -141,7 +122,7 @@ describe("lazy ___materialize – invalid wrapper early-return", () => {
 		api = await makeLazyApi();
 
 		// Standard materialization with an active lazy API does not throw
-		await expect(api.math._materialize()).resolves.toBeUndefined();
+		await expect(api.math.___materialize()).resolves.toBeUndefined();
 	});
 });
 
@@ -149,17 +130,14 @@ describe("___resetLazy via reload (line 606)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("exercises ___resetLazy by reloading a lazy module via api.slothlet.reload()", async () => {
 		api = await makeLazyApi();
 
 		// Materialize math first
-		await api.math._materialize();
+		await api.math.___materialize();
 		const addResult = await api.math.add(1, 2);
 		expect(addResult).toBe(1003);
 
@@ -191,10 +169,7 @@ describe("lazy waiting proxy – `then` chain traversal", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("awaiting a lazy property reference (not calling it) triggers then-resolution (lines 1436-1451)", async () => {

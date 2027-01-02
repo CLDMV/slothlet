@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/events/event-delivery-strategy.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/events/event-delivery-strategy.test.vitest.mjs
  *	@Date: 2026-09-28T21:34:06-07:00 (1790656446)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:28:27-07:00 (1791091707)
+ *	@Last modified time: 2027-01-01T09:44:35-08:00 (1798825475)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #497 — host-controlled event delivery: `event.strategy(fn)` and `event.deliver(envelope, listenerId)`.
  *
@@ -53,8 +54,7 @@ describe.each(getMatrixConfigs())("Events > delivery strategy (#497) > $name", (
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -66,11 +66,11 @@ describe.each(getMatrixConfigs())("Events > delivery strategy (#497) > $name", (
 	 */
 	const compose = async (permissions) => {
 		const effective = permissions ?? {
-			defaultPolicy: "allow",
-			events: { default: "notify", rules: [{ caller: "plug.**", event: "**", effect: "allow" }] }
+			policy: "allow",
+			events: { policy: "notify", rules: [{ caller: "plug.**", event: "**", effect: "allow" }] }
 		};
 		const instance = await slothlet({ ...config, base: BASE, permissions: effective });
-		await instance.slothlet.api.add("plug", BASE, { moduleID: "plug" });
+		await instance.slothlet.api.add("plug", BASE, { id: "plug" });
 		return instance;
 	};
 
@@ -158,7 +158,7 @@ describe.each(getMatrixConfigs())("Events > delivery strategy (#497) > $name", (
 			return defaultDeliver();
 		});
 		await api.plug.emitter.fire("evt", { n: 1 });
-		expect(envelope.emitter).toEqual({ moduleID: "plug", apiPath: "plug.emitter.fire" });
+		expect(envelope.emitter).toEqual({ module: "plug", path: ["plug", "emitter", "fire"] });
 	});
 
 	// ── Strategy: deferred ──────────────────────────────────────────────────────
@@ -263,8 +263,8 @@ describe.each(getMatrixConfigs())("Events > delivery strategy (#497) > $name", (
 	// ── Delivery-time enforcement ───────────────────────────────────────────────
 	it("rules and levels are enforced at delivery time: a rule changed after emit applies to the delivery", async () => {
 		api = await compose({
-			defaultPolicy: "allow",
-			events: { default: "notify", rules: [{ caller: "plug.**", event: "evt.*", effect: "allow" }] }
+			policy: "allow",
+			events: { policy: "notify", rules: [{ caller: "plug.**", event: "evt.*", effect: "allow" }] }
 		});
 		const { strategy, queue } = makeQueueStrategy();
 		api.slothlet.event.strategy(strategy);
@@ -291,9 +291,9 @@ describe.each(getMatrixConfigs())("Events > delivery strategy (#497) > $name", (
 
 	it("delivery runs the listener and the rule condition inside the emit-time context", async () => {
 		api = await compose({
-			defaultPolicy: "allow",
+			policy: "allow",
 			events: {
-				default: "notify",
+				policy: "notify",
 				rules: [{ caller: "plug.**", event: "cond.*", effect: "allow", condition: { user: "alice" } }]
 			}
 		});
@@ -428,7 +428,7 @@ describe.each(getMatrixConfigs())("Events > delivery strategy (#497) > $name", (
 	it.each([["allow"], ["deny"]])(
 		"strategy and deliver are host-only: a module caller is refused under defaultPolicy %s",
 		async (defaultPolicy) => {
-			api = await compose({ defaultPolicy });
+			api = await compose({ policy: defaultPolicy });
 			expect(await api.strategist.attemptStrategy()).toEqual({ ok: false, code: "PERMISSION_DENIED" });
 			expect(await api.strategist.attemptDeliver()).toEqual({ ok: false, code: "PERMISSION_DENIED" });
 		}

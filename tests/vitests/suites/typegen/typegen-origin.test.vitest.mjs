@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/typegen/typegen-origin.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/typegen/typegen-origin.test.vitest.mjs
  *	@Date: 2026-09-28T00:19:50-07:00 (1790579990)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:28:46-07:00 (1791091726)
+ *	@Last modified time: 2027-01-01T09:47:36-08:00 (1798825656)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -27,12 +27,12 @@
 import { describe, it, expect, afterAll, vi } from "vitest";
 import { mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import path from "node:path";
-import ts from "typescript";
 import slothlet from "@cldmv/slothlet";
-import { generateTypes } from "@cldmv/slothlet/typegen";
-import { generateTypes as generateFromInstance } from "@cldmv/slothlet/processors/type-generator";
+import { generate } from "@cldmv/slothlet/typegen";
+import { generateTypes as generateFromInstance } from "#processors/type-generator";
 import { resolveWrapper } from "#handlers/unified-wrapper";
 import { makeTestTmpDir } from "../../setup/test-fixtures-tmp.mjs";
+import { compile } from "../../setup/ts-compile.mjs";
 
 // Each compile builds a full TypeScript program over slothlet's own declarations with lib checking on
 // (the generated file is itself a .d.mts, so skipLibCheck would skip exactly what is under test).
@@ -54,37 +54,6 @@ async function freshTempDir() {
 	const root = await makeTestTmpDir("typegen-origin");
 	tempRoots.push(root);
 	return root;
-}
-
-/**
- * Compile files and return every diagnostic outside `node_modules`, formatted.
- * @param {string[]} files - Root files of the program.
- * @param {"nodenext"|"bundler"} resolution - Module resolution strategy.
- * @returns {string[]} Formatted diagnostics (empty = the program type-checks).
- */
-function compile(files, resolution) {
-	const nodeNext = resolution === "nodenext";
-	const program = ts.createProgram(files, {
-		noEmit: true,
-		strict: true,
-		allowJs: true,
-		skipLibCheck: false,
-		target: ts.ScriptTarget.ES2022,
-		module: nodeNext ? ts.ModuleKind.NodeNext : ts.ModuleKind.ESNext,
-		moduleResolution: nodeNext ? ts.ModuleResolutionKind.NodeNext : ts.ModuleResolutionKind.Bundler,
-		// Resolve @cldmv/slothlet(/runtime) to this checkout's own declarations (types/src/…).
-		customConditions: ["slothlet-dev"],
-		types: ["node"]
-	});
-	return ts
-		.getPreEmitDiagnostics(program)
-		.filter((d) => !d.file || !d.file.fileName.includes(`${path.sep}node_modules${path.sep}`))
-		.map((d) => {
-			const text = ts.flattenDiagnosticMessageText(d.messageText, "\n");
-			if (!d.file || d.start === undefined) return text;
-			const { line } = d.file.getLineAndCharacterOfPosition(d.start);
-			return `${path.basename(d.file.fileName)}:${line + 1} ${text}`;
-		});
 }
 
 /** A TypeScript probe exercising every leaf shape of the mixed fixture through `self` and `slothlet()`. */
@@ -181,7 +150,7 @@ describe("typegen types the composed api from each node's module origin (#484)",
 	it("records each node's exportPath in the ownership records", async () => {
 		const api = await slothlet({ base: FIXTURE, mode: "eager", typescript: { mode: "fast" }, silent: true });
 		try {
-			const ownership = resolveWrapper(api.math).slothlet.handlers.ownership;
+			const ownership = resolveWrapper(api.math).____slothlet.handlers.ownership;
 			const origin = (apiPath) => {
 				const found = ownership.getOrigin(apiPath);
 				return found && { file: path.relative(FIXTURE, found.filePath).split(path.sep).join("/"), exportPath: found.exportPath };
@@ -230,7 +199,7 @@ describe("typegen types the composed api from each node's module origin (#484)",
 
 		const api = await slothlet({ base: path.join(root, "api"), mode: "eager", silent: true });
 		try {
-			const ownership = resolveWrapper(api.tuning).slothlet.handlers.ownership;
+			const ownership = resolveWrapper(api.tuning).____slothlet.handlers.ownership;
 			expect(api.tuning.TUNE_STEP).toBe(5);
 			expect(ownership.getOrigin("tuning.TUNE_STEP")?.exportPath).toEqual(["TUNE_STEP"]);
 
@@ -253,7 +222,7 @@ describe("typegen types the composed api from each node's module origin (#484)",
 	it("emits typeof-import references to the real exports, mapping extensions and CommonJS roots", async () => {
 		const tmp = await freshTempDir();
 		const output = path.join(tmp, "types", "api.d.mts");
-		const { content } = await generateTypes({ dir: FIXTURE, output, interfaceName: "MixedApi" });
+		const { content } = await generate({ base: FIXTURE, output, name: "MixedApi" });
 		const spec = (file) => JSON.stringify(path.relative(path.dirname(output), path.join(FIXTURE, file)).split(path.sep).join("/"));
 
 		expect(content).toContain(`add: typeof import(${spec("math.mjs")})["add"];`);
@@ -282,7 +251,7 @@ describe("typegen types the composed api from each node's module origin (#484)",
 		it(`types self and the slothlet() result under ${resolution} resolution`, async () => {
 			const tmp = await freshTempDir();
 			const output = path.join(tmp, "types", "api.d.mts");
-			await generateTypes({ dir: FIXTURE, output, interfaceName: "MixedApi" });
+			await generate({ base: FIXTURE, output, name: "MixedApi" });
 			const tsProbe = path.join(tmp, "probe.mts");
 			const jsProbe = path.join(tmp, "probe.mjs");
 			await writeFile(tsProbe, TS_PROBE, "utf8");
@@ -350,7 +319,7 @@ describe("typegen types the composed api from each node's module origin (#484)",
 	it("leaves SlothletAPI out when the runtime augmentation is off", async () => {
 		const tmp = await freshTempDir();
 		const output = path.join(tmp, "plain.d.mts");
-		await generateTypes({ dir: path.join(FIXTURE, "widgets"), output, interfaceName: "PlainApi", augmentRuntime: false });
+		await generate({ base: path.join(FIXTURE, "widgets"), output, name: "PlainApi", augment: false });
 		const content = await readFile(output, "utf8");
 		expect(content).toContain("export interface PlainApi {");
 		expect(content).not.toContain("SlothletAPI");

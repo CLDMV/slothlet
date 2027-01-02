@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /api_tests/api_test_helper_imports/lib/cjs-state.cjs
+ *	@Filename: api_tests/api_test_helper_imports/lib/cjs-state.cjs
  *	@Date: 2026-09-28T20:29:31-07:00 (1790652571)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:27:48-07:00 (1791091668)
+ *	@Last modified time: 2027-01-01T09:36:18-08:00 (1798824978)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 

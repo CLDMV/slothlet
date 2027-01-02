@@ -1,9 +1,5 @@
-/**
- * Lifecycle event manager for impl changes
- * @extends ComponentBase
- * @public
- */
 export class Lifecycle extends ComponentBase {
+    [x: number]: () => Lifecycle;
     /**
      * Where this component should be mounted on the Slothlet instance
      * @type {string}
@@ -13,11 +9,14 @@ export class Lifecycle extends ComponentBase {
      * @param {object} slothlet - Slothlet instance
      */
     constructor(slothlet: object);
-    subscribers: Map<any, any>;
-    internalSubscribers: Map<any, any>;
-    subscriberReaders: Map<any, any>;
+    /** @type {Map<string, Set<Function>>} */
+    subscribers: Map<string, Set<Function>>;
+    /** @type {Map<string, Set<Function>>} */
+    internalSubscribers: Map<string, Set<Function>>;
+    /** @type {Map<string, Map<Function, unknown>>} */
+    subscriberReaders: Map<string, Map<Function, unknown>>;
     eventLog: any[];
-    maxLogSize: number;
+    maxLogSize: any;
     /**
      * Subscribe to lifecycle event
      * @param {string} event - Event name (impl:created, impl:changed, impl:collision, impl:removed, materialized:complete)
@@ -70,7 +69,7 @@ export class Lifecycle extends ComponentBase {
      * lifecycle.on('impl:changed', handler);
      * lifecycle.off('impl:changed', handler);
      */
-    public off(event: string, handler: Function): void;
+    public off(event: string, handler: Function): any;
     /**
      * Alias for off() - standard EventEmitter pattern
      * @param {string} event - Event name
@@ -106,6 +105,19 @@ export class Lifecycle extends ComponentBase {
      * });
      */
     private emit;
+    /**
+     * Whether an event emitted now through {@link Lifecycle#emit} reaches anyone: a public subscriber, or the event log
+     * lifecycle debugging keeps (any truthy `debug.lifecycle`, as the log itself reads it). A caller with work to do only
+     * for the event (looking up who owns a member) skips it when nothing would hear it. `impl:removed` is always heard:
+     * the framework's own metadata and routine records subscribe to it publicly, so it saves no work for that event.
+     * @param {string} event - Event name.
+     * @returns {boolean} Whether the event is heard.
+     * @internal
+     *
+     * @example
+     * if (lifecycle.hears("impl:created")) void lifecycle.emit("impl:created", data);
+     */
+    hears(event: string): boolean;
     /**
      * Emit an INTERNAL lifecycle event (#398) — delivered ONLY to {@link Lifecycle#subscribeInternal}
      * subscribers (the framework's own metadata/routine/ownership systems), never to public

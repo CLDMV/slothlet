@@ -1,21 +1,22 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/permissions/permissions-self-rules.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/permissions/permissions-self-rules.test.vitest.mjs
  *	@Date: 2026-04-14T17:14:49-07:00 (1776212089)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:19-07:00 (1791090919)
+ *	@Last modified time: 2027-01-01T09:46:30-08:00 (1798825590)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const BASE = TEST_DIRS.API_TEST_PERMISSIONS;
 
@@ -23,8 +24,7 @@ describe.each(getMatrixConfigs())("Permissions > self.rules > $name", ({ config 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("self.rules returns rules matching the calling module path", async () => {
@@ -32,7 +32,7 @@ describe.each(getMatrixConfigs())("Permissions > self.rules > $name", ({ config 
 			...config,
 			base: `${BASE}/callers`,
 			permissions: {
-				defaultPolicy: "allow",
+				policy: "allow",
 				rules: [
 					{ caller: "callers.**", target: "admin.**", effect: "deny" },
 					{ caller: "payments.**", target: "db.**", effect: "deny" }

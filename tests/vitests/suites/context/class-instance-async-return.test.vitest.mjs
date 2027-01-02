@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/context/class-instance-async-return.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/context/class-instance-async-return.test.vitest.mjs
  *	@Date: 2026-09-04T12:00:00-07:00 (1788548400)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:01-07:00 (1791090901)
+ *	@Last modified time: 2027-01-01T09:43:53-08:00 (1798825433)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Class-instance context wrapping applies to an ASYNC leaf's resolved value (#328).
  *
@@ -21,7 +22,7 @@
  * checking the *synchronous* return of `fn.apply(...)`. For an `async function` leaf that return is
  * always a pending `Promise` — and `Promise` is excluded from class-instance detection — so the wrap
  * never fired: `await api.mod.asyncFactory()` resolved to an UNWRAPPED instance, and a later method
- * on it that touches `self` threw `RUNTIME_NO_ACTIVE_CONTEXT_SELF`. The identical body worked when the
+ * on it that touches `self` threw `CONTEXT_NOT_ACTIVE_SELF`. The identical body worked when the
  * factory was synchronous. This suite pins that an async factory returning a class instance gets the
  * same context-preserving method wrapping as the sync factory does.
  */
@@ -82,8 +83,7 @@ describe.each(getMatrixConfigs({ runtime: "async" }))("Context > async leaf clas
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("an ASYNC factory's returned class instance gets context-preserving methods", async () => {
@@ -92,7 +92,7 @@ describe.each(getMatrixConfigs({ runtime: "async" }))("Context > async leaf clas
 		await api.slothlet.api.add("widget", WIDGETS);
 
 		const w = await api.widget.create();
-		// Pre-#328-fix this rejected with RUNTIME_NO_ACTIVE_CONTEXT_SELF (unwrapped instance).
+		// Pre-#328-fix this rejected with CONTEXT_NOT_ACTIVE_SELF (unwrapped instance).
 		expect(await w.ping()).toBe("pong");
 	});
 

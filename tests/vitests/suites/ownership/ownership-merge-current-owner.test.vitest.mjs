@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/ownership/ownership-merge-current-owner.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/ownership/ownership-merge-current-owner.test.vitest.mjs
  *	@Date: 2026-09-10T05:55:16-07:00 (1789044916)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:28:37-07:00 (1791091717)
+ *	@Last modified time: 2027-01-01T09:45:25-08:00 (1798825525)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -28,20 +28,7 @@
 
 import { describe, it, expect } from "vitest";
 import { OwnershipManager } from "#handlers/ownership";
-import { SlothletError, SlothletWarning } from "@cldmv/slothlet/errors";
-
-/**
- * Minimal mock slothlet sufficient for OwnershipManager.
- * @returns {object} Mock slothlet object.
- */
-function makeMock() {
-	return {
-		config: {},
-		debug: () => {},
-		SlothletError,
-		SlothletWarning
-	};
-}
+import { makeMock } from "../../setup/mock-maker.mjs";
 
 describe("OwnershipManager — merge mode current-owner tracking (#365)", () => {
 	it("keeps the FIRST-registered (existing) module as current owner after a merge collision", () => {

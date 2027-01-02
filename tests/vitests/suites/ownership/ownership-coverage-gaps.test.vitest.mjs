@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/ownership/ownership-coverage-gaps.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/ownership/ownership-coverage-gaps.test.vitest.mjs
  *	@Date: 2026-03-03T16:00:00-08:00 (1772582400)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:13-07:00 (1791090913)
+ *	@Last modified time: 2027-01-01T09:45:25-08:00 (1798825525)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -30,24 +30,7 @@ process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect } from "vitest";
 import { OwnershipManager } from "#handlers/ownership";
-import { SlothletError, SlothletWarning } from "@cldmv/slothlet/errors";
-
-/**
- * Build a minimal mock slothlet for OwnershipManager construction.
- *
- * @returns {object} Minimal mock.
- *
- * @example
- * const o = new OwnershipManager(makeMock());
- */
-function makeMock() {
-	return {
-		config: {},
-		debug: () => {},
-		SlothletError,
-		SlothletWarning
-	};
-}
+import { makeMock } from "../../setup/mock-maker.mjs";
 
 // ─── getCurrentValue — owner is null (line 247 true branch) ──────────────────
 
@@ -109,8 +92,8 @@ describe("OwnershipManager.getPathHistory — returns [] for unregistered path (
 });
 // ─── register — collision "warn" with config.silent:true (line 78 false branch) ─
 
-describe("OwnershipManager.register — warn collision with silent:true suppresses warning (line 78 false)", () => {
-	it("returns null and emits no SlothletWarning when collision mode is warn and config.silent is true (line 78 false branch)", () => {
+describe("OwnershipManager.register — warn collision with silent:true", () => {
+	it("returns null when collision mode is warn and config.silent is true", () => {
 		const o = new OwnershipManager(makeMock());
 		const fn = () => {};
 

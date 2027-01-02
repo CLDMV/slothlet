@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/helpers/composition.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/helpers/composition.test.vitest.mjs
  *	@Date: 2026-10-09T21:45:39-07:00 (1791607539)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-12T15:33:28-07:00 (1791844408)
+ *	@Last modified time: 2027-01-01T09:44:41-08:00 (1798825481)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -33,8 +33,8 @@
 
 import { describe, it, expect } from "vitest";
 import util from "node:util";
-import { copyForComposition, relayer, holdMember } from "@cldmv/slothlet/helpers/composition";
-import { util as platformUtil } from "@cldmv/slothlet/helpers/platform";
+import { copyForComposition, relayer, holdMember } from "#helpers/composition";
+import { util as platformUtil } from "#helpers/platform";
 
 describe("copyForComposition", () => {
 	it("returns primitives as-is, and a plain function as-is when no members are added", () => {

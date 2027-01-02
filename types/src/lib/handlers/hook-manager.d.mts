@@ -4,19 +4,114 @@
  * @param {object} thenable - A thenable that is not a native Promise.
  * @param {function(*): *} onFulfilled - Maps its value; a throw rejects the result.
  * @param {function(*): *} onRejected - Handles its rejection; returning recovers, a throw rejects the result.
+ * @param {function(*): *} [then] - The thenable's `then`, read where the call's thenability was decided (#1341).
+ *   Handed in by the apply trap, so a `then` getter runs once per await, as plain JS runs it; when omitted, the
+ *   thenable's `then` is read here, as every caller without it always did.
  * @returns {object} What its `then` returned when that is a thenable (of its own kind, for one that returns its
  *   kind), otherwise a native Promise settled with the reactions' outcome.
  * @public
  *
  * @description
- * Its `then` is called once, with two functions, as `await` calls it. The first call of either settles it;
- * a later call, or a throw from `then` after it, is ignored. A throw from `then` before either is called is
- * handled as a rejection. Neither function throws back into its `then`: a hand-written `then` may call one
- * later from its own code, such as a timer, where a throw would surface as an uncaught exception. Each
- * returns the reaction's value, or the rejected result when the reaction threw, so a `then` that builds on
- * the return value still sees the outcome.
+ * Its `then` is called once, with two functions, as `await` calls it — with the thenable as `this`, handed in or
+ * read here. The first call of either settles it; a later call, or a throw from `then` after it, is ignored. A
+ * throw from `then` before either is called is handled as a rejection. Neither function throws back into its
+ * `then`: a hand-written `then` may call one later from its own code, such as a timer, where a throw would
+ * surface as an uncaught exception. Each returns the reaction's value, or the rejected result when the reaction
+ * threw, so a `then` that builds on the return value still sees the outcome.
  */
-export function settleThenable(thenable: object, onFulfilled: (arg0: any) => any, onRejected: (arg0: any) => any): object;
+export function settleThenable(thenable: object, onFulfilled: (arg0: any) => any, onRejected: (arg0: any) => any, then?: (arg0: any) => any): object;
+/**
+ * Whether an object is shaped like a thenable, without reading its `then`: a `then` that is a getter runs
+ * when it is read, and plain JS reads it at the `await`, so a leaf's result is classified without running
+ * it (#1369). An own or inherited data `then` decides exactly; an accessor `then` might be one — the
+ * deferred hand-out settles with the object itself when its `then` turns out not to be callable. A Proxy
+ * is classified by what its descriptors answer, so one whose `get` alone makes a `then` appear is handed
+ * back as it is, and the caller's `await` reads it there, as plain JS does.
+ * @param {*} value - Any value.
+ * @returns {boolean} True when the value may be a thenable.
+ * @public
+ */
+export function isThenableShape(value: any): boolean;
+/**
+ * What a synchronous call hands back for a hand-written thenable its target returned (#1369): a view of the
+ * thenable whose members are the thenable's own — its methods run on it, so private fields still resolve and
+ * a method that returns it chains on the view — and whose `then` is the thenable's own, called on it with the
+ * call's reactions put in front of the caller's callbacks. The view's `then` is built from the `then` each
+ * read answers with, so a member the object changes after the hand-out is read live, and the reactions fire
+ * once per hand-out: the first settlement runs them, and every later one settles with what the thenable's
+ * own `then` gives, as plain JS's second `await` does.
+ *
+ * The view is a Proxy, so a `then` that is a getter is read when it is asked for — as plain JS reads `then`
+ * at the `await`, and one job before it calls it. The view's `then` returns what the object's `then` returns,
+ * as plain JS's `obj.then(cb)` does — a reaction's throw goes to the caller's rejection callback, and a `then`
+ * that throws before it settles rejects the await, once. A `then` the object fixes after the hand-out (a
+ * freeze, a read-only member) is answered by the one function the view built from it; one that is fixed
+ * already cannot be deferred: `onUnviewable` is called and undefined returned, and the caller reacts to the
+ * thenable as it is.
+ *
+ * @param {object} thenable - A thenable that is not a Promise of any kind.
+ * @param {function(*): *} onFulfilled - The call's fulfilled reaction; its return settles the await, a throw
+ *   rejects it. Runs once, at the first settlement.
+ * @param {function(*): *} onRejected - The call's rejected reaction; its return recovers, a throw rejects.
+ *   Runs once, at the first settlement.
+ * @param {function(): void} onUnviewable - Called when the `then` is fixed already and no view is made.
+ * @returns {object|undefined} The view, or undefined when `onUnviewable` was called.
+ * @public
+ */
+export function deferThenableHandout(thenable: object, onFulfilled: (arg0: any) => any, onRejected: (arg0: any) => any, onUnviewable: () => void): object | undefined;
+/**
+ * Extract the original error from a SlothletError wrapper if present.
+ * @param {*} error - What was thrown.
+ * @returns {*} The SlothletError's cause, otherwise the value itself.
+ * @public
+ */
+export function unwrapThrown(error: any): any;
+/**
+ * @typedef {object} FailureRecord
+ * @property {function(): *} originalError - The unwrapped error.
+ * @property {function(): *} stack - The unwrapped error's stack.
+ * @property {function(*): string} typeOf - The class name of the error given (the thrown or the unwrapped one).
+ * @private
+ */
+/**
+ * A record of a failure that reads it only as the code that made it, and only when something asks (#599).
+ *
+ * Unwrapping an error reads its `name`, formatting its stack reads `name` and `message`, and the error hooks'
+ * `class` reads `constructor` and the class's `name`. Each can be an accessor or a Proxy trap of the module that
+ * threw it, so each is read through `runAs` — as that module — and at most once. Nothing is read until it is needed,
+ * so a failure no hook looks at runs no more of the error's code than plain JavaScript would.
+ *
+ * @param {*} error - What was thrown or rejected with.
+ * @param {function(Function, *): *} runAs - Runs a reader on a value as the code the failure belongs to.
+ * @returns {FailureRecord} The record.
+ * @public
+ */
+export function failureRecord(error: any, runAs: (arg0: Function, arg1: any) => any): FailureRecord;
+/**
+ * Remember whose code a failure is (see {@link failureRecord}). The first record kept for an error stands: the
+ * innermost code it was thrown from.
+ * @param {*} error - What was thrown or rejected with.
+ * @param {FailureRecord} record - Its record.
+ * @returns {FailureRecord} The record that stands for it.
+ * @public
+ */
+export function rememberFailure(error: any, record: FailureRecord): FailureRecord;
+/**
+ * The record kept for a failure (see {@link rememberFailure}).
+ * @param {*} error - The error, as thrown or unwrapped.
+ * @returns {FailureRecord|undefined} Its record, or undefined when none was kept.
+ * @public
+ */
+export function rememberedFailure(error: any): FailureRecord | undefined;
+/**
+ * Give an error hook's `source` a `stack` read from a failure's record on first access (#599), so the stack is formatted
+ * only when a hook reads it, and then as the code the failure belongs to.
+ * @param {object} fields - The source's other fields.
+ * @param {FailureRecord} record - The failure's record.
+ * @returns {object} The source.
+ * @public
+ */
+export function failureSource(fields: object, record: FailureRecord): object;
 /**
  * Whether error hooks have already run for an error.
  * @param {*} error - The error.
@@ -24,14 +119,8 @@ export function settleThenable(thenable: object, onFulfilled: (arg0: any) => any
  * @public
  */
 export function isHookProcessed(error: any): boolean;
-/**
- * Manages hooks for API function interception.
- * Supports before/after/always/error/around hooks with pattern matching and priority ordering.
- *
- * @class HookManager
- * @extends ComponentBase
- */
 export class HookManager extends ComponentBase {
+    [x: number]: () => HookManager;
     /**
      * Property name for auto-discovery
      * @type {string}
@@ -43,33 +132,42 @@ export class HookManager extends ComponentBase {
      * @param {object} slothlet - Parent slothlet instance
      */
     constructor(slothlet: object);
-    enabled: boolean;
-    defaultPattern: string;
-    suppressErrors: boolean;
-    pinEnforced: boolean;
-    enabledPatterns: Set<any>;
-    patternFilterActive: boolean;
-    hooks: Map<any, any>;
-    registrationOrder: number;
-    reportedErrors: WeakSet<object>;
+    enabled: boolean | undefined;
+    defaultPattern: string | undefined;
+    suppressErrors: boolean | undefined;
+    pinEnforced: boolean | undefined;
+    enabledPatterns: any;
+    patternFilterActive: boolean | undefined;
+    hooks: any;
+    registrationOrder: number | undefined;
+    reportedErrors: any;
     /**
      * Register a hook for API functions.
      *
      * @param {string} typePattern - Path pattern then hook type, `"pattern:type"` (e.g. `"math.*:before"`).
-     *   The legacy `"type:pattern"` form (e.g. `"before:math.*"`) is still accepted but deprecated.
      * @param {function} handler - Hook handler function
      * @param {object} [options={}] - Hook options
      * @param {string} [options.id] - Unique identifier (auto-generated if not provided)
+     * @param {string} [options.pattern] - Path pattern; overrides the pattern parsed from `typePattern` when supplied
      * @param {number} [options.priority=0] - Higher = earlier execution
      * @param {string} [options.subset=DEFAULT_HOOK_SUBSET] - Phase: "before", "primary", or "after" ({@link HOOK_SUBSETS})
-     * @param {boolean} [options.lockCaller=true] - Pin the registering module's caller
+     * @param {boolean} [options.pin=true] - Pin the registering module's caller
      *   identity onto the handler so its `self.*` calls and permission checks are
      *   attributed to the module that registered the hook, not the caller whose API
      *   call triggered it. On by default; pass `false` to opt out — the handler then
      *   runs un-pinned, with whatever async context is ambient when it fires (for a
      *   `before` hook, typically none, so a `self.*` call inside it has no context).
-     *   No effect when the hook is registered outside a module (no caller identity to
-     *   capture) or when `handler` is already a `lockCaller`-wrapped function.
+     *   The opt-out changes whose identity the handler's own calls carry, not what the
+     *   payload hands it: a module's handler gets its registering module's views of the
+     *   payload either way (#633). No effect when the hook is registered outside a
+     *   module (no caller identity to capture) or when `handler` is already a
+     *   `pin`-wrapped function.
+     * @param {boolean} [options.async] - Declare the handler asynchronous when its async-ness cannot be detected (a plain function returning a Promise)
+     * @param {object} [options.versioning] - Version dispatch for the hook's pattern.
+     * @param {boolean} [options.versioning.enabled=false] - Resolve `pattern` (written against the logical path) through the instance's configured
+     *   `versioning.dispatcher`, registering against the physical path of each selected version. The returned id is a group id that removes every version's hook.
+     * @param {function(object, object): (string|string[]|null|undefined)} [options.versioning.dispatcher] - Per-registration dispatcher, `(allVersions, caller) => tag | tag[] | null`,
+     *   overriding the instance's. Implies versioned registration. Returning nothing takes the default-version resolution a call would.
      * @returns {string} Hook ID
      * @public
      *
@@ -81,9 +179,15 @@ export class HookManager extends ComponentBase {
      */
     public on(typePattern: string, handler: Function, options?: {
         id?: string | undefined;
+        pattern?: string | undefined;
         priority?: number | undefined;
         subset?: string | undefined;
-        lockCaller?: boolean | undefined;
+        pin?: boolean | undefined;
+        async?: boolean | undefined;
+        versioning?: {
+            enabled?: boolean | undefined;
+            dispatcher?: ((arg0: object, arg1: object) => (string | string[] | null | undefined)) | undefined;
+        } | undefined;
     }): string;
     /**
      * Remove hooks matching filter criteria.
@@ -136,7 +240,7 @@ export class HookManager extends ComponentBase {
      * @public
      *
      * @example
-     * api.slothlet.hook.enablePattern("database.*"); // only intercept database.* paths
+     * api.slothlet.hook.pattern.enable("database.*"); // only intercept database.* paths
      */
     public enablePattern(pattern: string): number;
     /**
@@ -150,7 +254,7 @@ export class HookManager extends ComponentBase {
      * @public
      *
      * @example
-     * api.slothlet.hook.disablePattern("database.*"); // stop restricting to database.*
+     * api.slothlet.hook.pattern.disable("database.*"); // stop restricting to database.*
      */
     public disablePattern(pattern: string): number;
     /**
@@ -167,7 +271,7 @@ export class HookManager extends ComponentBase {
     /**
      * Set the pin-enforcement policy at runtime (backs `api.slothlet.hook.pin.enable`/`disable`).
      * When true (the default) module hooks are force-pinned to their owner; false permits a
-     * per-registration `lockCaller: false`. The public wrapper is host-only when permissions are
+     * per-registration `pin: false`. The public wrapper is host-only when permissions are
      * enabled — `slothlet.hook.pin.*` falls under the `slothlet.hook.**` deny baseline.
      *
      * @param {boolean} value - True to enforce pinning (force-pin module hooks), false to permit unpinned.
@@ -197,6 +301,19 @@ export class HookManager extends ComponentBase {
      * @public
      */
     public getHooksForPath(type: string, apiPath: string): Array<object>;
+    /**
+     * Whether a hook of any type may run for a call of a path: one is registered and enabled for it. A hook is told who the
+     * caller is, so a call it may fire for has to know. Answered from the registrations alone (not the fire-time permission
+     * filter), kept per path until the registry changes.
+     *
+     * @param {string} path - API path about to be called.
+     * @returns {boolean} True when a hook may run for the path.
+     * @internal
+     *
+     * @example
+     * hookManager.mayMatch("math.add"); // false with no hook registered
+     */
+    mayMatch(path: string): boolean;
     /**
      * Derive the dispatch strategy for a path from the current hook set.
      *
@@ -292,6 +409,9 @@ export class HookManager extends ComponentBase {
      * @param {function(*): *} onFulfilled - Maps its value; a throw rejects the result (it records its own failure).
      * @param {function(*): void} record - Records a rejection as this stage's.
      * @param {function(): void} onUnviewable - Called when the result's rejections cannot be recorded on their way out.
+     * @param {function(*): *} [then] - The thenable's `then`, read where the call's result was checked (#1341);
+     *   handed in by the hooked pipeline so the getter runs once. When omitted, the thenable's `then` is read here,
+     *   as every caller without it always did.
      * @returns {object} The result, as {@link settleThenable} gives it, with its rejections recorded.
      * @public
      *
@@ -301,7 +421,7 @@ export class HookManager extends ComponentBase {
      * its rejection recorded on the way out, and one of its own kind is handed on as a recording view (see
      * {@link HookManager#recordRejections}).
      */
-    public observeThenable(thenable: object, onFulfilled: (arg0: any) => any, record: (arg0: any) => void, onUnviewable: () => void): object;
+    public observeThenable(thenable: object, onFulfilled: (arg0: any) => any, record: (arg0: any) => void, onUnviewable: () => void, then?: (arg0: any) => any): object;
     /**
      * Present a non-native thenable a pipeline stage hands back so that a rejection reaching whoever settles on
      * it is recorded as that stage's first.
@@ -318,7 +438,8 @@ export class HookManager extends ComponentBase {
      * given, so the stage that called it cannot see that rejection. Whoever later settles on the thenable — an
      * outer hook, the wrapper, the caller's `await` — calls its `then` once, as it would without slothlet; the
      * view adds the record to that call. Its other members are the thenable's own, methods bound to it (once
-     * each, so a method read twice is the same function) so private fields still resolve.
+     * each, so a method read twice is the same function) so private fields still resolve. Built on
+     * {@link thenableView}, the view maker {@link deferThenableHandout} shares.
      *
      * A Proxy must answer a read of a non-writable, non-configurable own property (a frozen object's) with its
      * own value. Such a member is handed out as it is; when it is `then`, no view is made at all, the thenable is
@@ -380,11 +501,20 @@ export class HookManager extends ComponentBase {
      */
     public executeAlwaysHooks(path: string, args: any[], resultOrError: any, hasError: boolean | undefined, errors: Array<Error> | undefined, api: object, ctx: object): void;
     /**
+     * The record of a failure (#599): the one kept for it, or — for a failure no record was kept for, such as one a
+     * hook's own code threw — a new one that reads it outside every instance, so code the error carries runs as no
+     * module and never as whoever is calling.
+     * @param {*} error - What was thrown or rejected with.
+     * @returns {FailureRecord} Its record.
+     * @public
+     */
+    public failureOf(error: any): FailureRecord;
+    /**
      * Execute error hooks for an API path.
      *
      * @param {string} path - API path being called
      * @param {Error} error - The error that occurred
-     * @param {object} source - Error source info with type, hookTag, hookId, timestamp, stack
+     * @param {object} source - Error origin: `type`, `subset`, `hook` (the hook id), `at` (a clock time) and `stack`
      * @param {Array} args - Function arguments
      * @param {object} api - Bound API object
      * @param {object} ctx - User context object
@@ -423,6 +553,20 @@ export class HookManager extends ComponentBase {
     public shutdown(): Promise<void>;
     #private;
 }
+export type FailureRecord = {
+    /**
+     * - The unwrapped error.
+     */
+    originalError: () => any;
+    /**
+     * - The unwrapped error's stack.
+     */
+    stack: () => any;
+    /**
+     * - The class name of the error given (the thrown or the unwrapped one).
+     */
+    typeOf: (arg0: any) => string;
+};
 /**
  * Result returned by hook execution methods.
  */
@@ -464,9 +608,18 @@ export type AroundChainOptions = {
      */
     isAsync: boolean;
     /**
-     * - Calling module's metadata, or null for an entry call.
+     * - The calling leaf (its path segments, module id, user metadata and version record), or null for an entry call.
      */
-    caller: object | null;
+    caller: {
+        path: string[];
+        module: string | null;
+        metadata: object;
+        version: {
+            tag: string;
+            default: boolean;
+            metadata: object;
+        } | null;
+    } | null;
     /**
      * - True when the call has no module caller.
      */

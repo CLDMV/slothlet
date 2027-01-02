@@ -32,6 +32,14 @@ export function markLayer(marker: Function, layer: {
  */
 export function isActiveLayer(marker: any): boolean;
 /**
+ * Whether a function is one of this copy's own layers that is still active: read from this copy's own records only, so
+ * nothing written to the shared registry can make a function pass for one.
+ * @param {*} marker - A function that may identify a layer.
+ * @returns {boolean} True for an active layer of this copy's.
+ * @internal
+ */
+export function isOwnActiveLayer(marker: any): boolean;
+/**
  * Retire a layer: from now on its wrapper passes through. Returns what to put back if the caller's
  * wrapper is still the one installed.
  *
@@ -55,4 +63,14 @@ export function closeLayer(layer: {
  * @internal
  */
 export function holdsValue(host: object, key: PropertyKey, value: any): boolean;
+/**
+ * Give a wrapper the `name` and `length` of the function it stands in for, so code that reads them (a library that
+ * checks `setTimeout.length`, a log that prints `fn.name`) sees what it sees without the patch. Defined as a function's
+ * own are: read-only, not enumerable, configurable.
+ * @param {Function} wrapper - The wrapper.
+ * @param {Function} original - The function it replaces.
+ * @returns {void}
+ * @internal
+ */
+export function matchShape(wrapper: Function, original: Function): void;
 //# sourceMappingURL=boundary-patch-layers.d.mts.map

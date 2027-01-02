@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/unified-wrapper/wrapper-answered-member-names.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/unified-wrapper/wrapper-answered-member-names.test.vitest.mjs
  *	@Date: 2026-10-07T00:00:00-07:00 (1791356400)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-11T17:02:27-07:00 (1791763347)
+ *	@Last modified time: 2027-01-01T09:47:51-08:00 (1798825671)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { rmTree, shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A namespace member named like a function property (`name`, `length`) is reachable (#571).
  *
@@ -48,15 +49,14 @@ describe.each(getMatrixConfigs())("wrapper-answered names as namespace members (
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
 	 * Compose the fixture with the matrix config.
 	 * @returns {Promise<object>} The composed api.
 	 */
-	const compose = () => slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
+	const compose = () => slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
 
 	it("composes a folder named `name` under a namespace and reaches it without loading the parent first", async () => {
 		api = await compose();
@@ -64,7 +64,7 @@ describe.each(getMatrixConfigs())("wrapper-answered names as namespace members (
 	});
 
 	it("reaches a same-named folder nested in a folder named `name` without loading that folder first", async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_NESTED });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_NESTED });
 		// Load `x` only: `x.name` is then a real folder node that has not loaded, and must answer its
 		// `name` child rather than its own name.
 		await api.x;
@@ -105,20 +105,17 @@ describe.each(getMatrixConfigs())("wrapper-answered names as namespace members (
 	});
 
 	it("mounts below a `name` segment that follows an unloaded nested folder", async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_DEEP });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_DEEP });
 		await api.slothlet.api.add("outer.inner.name.deep", TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_MOUNT);
 		expect(await api.outer.inner.name.deep.set()).toBe("mounted.set");
 		expect(await api.outer.inner.leaf()).toBe("outer.inner.leaf");
 	});
 
 	it("mounts a version dispatcher below a `name` segment that follows an unloaded nested folder before the add resolves", async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_DEEP });
-		await api.slothlet.api.add(
-			"outer.inner.name.deep",
-			TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_MOUNT,
-			{},
-			{ version: "v1", default: true }
-		);
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_DEEP });
+		await api.slothlet.api.add("outer.inner.name.deep", TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_MOUNT, {
+			version: { tag: "v1", default: true }
+		});
 		// Read with no await in between: the add has resolved, so the dispatcher is already mounted.
 		const dispatcher = api.outer.inner.name.deep;
 		expect(typeof dispatcher === "object" || typeof dispatcher === "function").toBe(true);
@@ -130,7 +127,7 @@ describe.each(getMatrixConfigs())("wrapper-answered names as namespace members (
 		api = await compose();
 		expect(api.label.name).toBe("label-name");
 		await expect(api.slothlet.api.add("label.name.deep", TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_MOUNT)).rejects.toThrow(
-			"INVALID_CONFIG_API_PATH_INVALID"
+			"API_PATH_INVALID"
 		);
 		expect(api.label.name).toBe("label-name");
 	});
@@ -178,12 +175,11 @@ describe("readApiMember / loadApiMember (#571)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("reads a member, and nothing for a name the node only answers itself", async () => {
-		api = await slothlet({ mode: "eager", base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
+		api = await slothlet({ api: { mutations: { freeze: true } }, mode: "eager", base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
 		expect(readApiMember(api.profile, "name")).toBeUndefined();
 		expect(readApiMember(api.profile, "length")).toBeUndefined();
 		expect(readApiMember(api.label, "name")).toBe("label-name");
@@ -192,7 +188,7 @@ describe("readApiMember / loadApiMember (#571)", () => {
 	});
 
 	it("returns an unloaded lazy node's own answer, and loads it only through loadApiMember", async () => {
-		api = await slothlet({ mode: "lazy", base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
+		api = await slothlet({ api: { mutations: { freeze: true } }, mode: "lazy", base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
 		// Its exports are unknown until it loads, so the node's own answer is returned as-is.
 		expect(readApiMember(api.profile, "name")).toBe("profile");
 		expect((await loadApiMember(api.profile, "name")).value).toBeUndefined();
@@ -200,13 +196,13 @@ describe("readApiMember / loadApiMember (#571)", () => {
 	});
 
 	it("reads nothing below a chain that names no member", async () => {
-		api = await slothlet({ mode: "lazy", base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
+		api = await slothlet({ api: { mutations: { freeze: true } }, mode: "lazy", base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
 		const { value: missing } = await loadApiMember(api.profile, "missing");
 		expect((await loadApiMember(missing, "name")).value).toBeUndefined();
 	});
 
 	it("reads any other key without loading the node it reaches", async () => {
-		api = await slothlet({ mode: "lazy", base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
+		api = await slothlet({ api: { mutations: { freeze: true } }, mode: "lazy", base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
 		const { value: bio } = await loadApiMember(api.profile, "bio");
 		expect(resolveWrapper(bio)).not.toBeNull();
 		expect(resolveWrapper(api.profile).____slothletInternal.state.materialized).toBe(false);
@@ -217,8 +213,7 @@ describe.each(getMatrixConfigs())("names that cannot be api members are refused 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -227,7 +222,7 @@ describe.each(getMatrixConfigs())("names that cannot be api members are refused 
 	 * @returns {Promise<void>}
 	 */
 	const composeAndTouch = async (base) => {
-		api = await slothlet({ ...config, base });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base });
 		await api.session;
 	};
 
@@ -240,15 +235,15 @@ describe.each(getMatrixConfigs())("names that cannot be api members are refused 
 	});
 
 	it("refuses a folder named for a framework-reserved key", async () => {
-		await expect(composeAndTouch(TEST_DIRS.API_TEST_REJECT_RESERVED_FOLDER)).rejects.toThrow(/MODULE_RESERVED_DIRNAME/);
+		await expect(composeAndTouch(TEST_DIRS.API_TEST_REJECT_RESERVED_FOLDER)).rejects.toThrow(/MODULE_RESERVED_FOLDER/);
 	});
 
 	it("refuses a folder whose name sanitizes to a framework-reserved key", async () => {
-		await expect(composeAndTouch(TEST_DIRS.API_TEST_REJECT_RESERVED_FOLDER_SANITIZED)).rejects.toThrow(/MODULE_RESERVED_DIRNAME/);
+		await expect(composeAndTouch(TEST_DIRS.API_TEST_REJECT_RESERVED_FOLDER_SANITIZED)).rejects.toThrow(/MODULE_RESERVED_FOLDER/);
 	});
 
 	it("refuses a file whose name sanitizes to a framework-reserved key", async () => {
-		await expect(composeAndTouch(TEST_DIRS.API_TEST_REJECT_RESERVED_FILE_SANITIZED)).rejects.toThrow(/MODULE_RESERVED_FILENAME/);
+		await expect(composeAndTouch(TEST_DIRS.API_TEST_REJECT_RESERVED_FILE_SANITIZED)).rejects.toThrow(/MODULE_RESERVED_FILE/);
 	});
 
 	it("refuses a CommonJS module exporting `then` instead of hanging the load", async () => {
@@ -279,8 +274,8 @@ describe.each(getMatrixConfigs())("names that cannot be api members are refused 
 	});
 
 	it("refuses a `then` export reaching export extraction", async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
-		const loader = resolveWrapper(api.profile).slothlet.processors.loader;
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
+		const loader = resolveWrapper(api.profile).____slothlet.processors.loader;
 		expect(() => loader.extractExports({ then() {}, other() {} })).toThrow(/MODULE_THENABLE_EXPORT/);
 	});
 
@@ -346,7 +341,7 @@ describe.each(getMatrixConfigs())("names that cannot be api members are refused 
 	});
 
 	it("refuses assigning or defining `then` on an api node, and still accepts other members", async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
 		expect(() => {
 			api.profile.then = () => "unreachable";
 		}).toThrow(expect.objectContaining({ code: "API_MEMBER_THEN_RESERVED" }));
@@ -404,7 +399,7 @@ describe.each(getMatrixConfigs())("names that cannot be api members are refused 
 	});
 
 	it("accepts a setter-only `then`, which an await reads as undefined, as an export and as a definition", async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
 		const exports = { get: () => "svc.get" };
 		Object.defineProperty(exports, "then", { set() {}, enumerable: true, configurable: true });
 		await api.slothlet.api.add("svc", { exports });
@@ -420,7 +415,7 @@ describe.each(getMatrixConfigs())("names that cannot be api members are refused 
 	});
 
 	it("refuses a `then` member on every synthetic export shape", async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
 		const then = () => "unreachable";
 		const get = () => "svc.get";
 		// A named export, a default object's own member, and a member of a nested object export.
@@ -436,7 +431,7 @@ describe.each(getMatrixConfigs())("names that cannot be api members are refused 
 	});
 
 	it("loads a `then` that holds data, which reads back as itself, and an await of the node still resolves the node", async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_THEN_DATA });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_THEN_DATA });
 		expect(await api.store.get()).toBe("store.get");
 		expect(await api.named.other()).toBe("named.other");
 		expect(await api.inherited.ping()).toBe("pong");
@@ -454,7 +449,7 @@ describe.each(getMatrixConfigs())("names that cannot be api members are refused 
 	});
 
 	it("removes and reloads a mounted module whose members hold a data `then`", async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
 		await api.slothlet.api.add("sch", TEST_DIRS.API_TEST_THEN_DATA);
 		const schema = await api.sch.user.schema;
 		expect(JSON.parse(JSON.stringify(schema.then))).toEqual({ required: ["b"] });
@@ -466,7 +461,7 @@ describe.each(getMatrixConfigs())("names that cannot be api members are refused 
 	});
 
 	it("loads an RPC-style Proxy default that answers every name, where nothing awaits it", async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_THEN_DATA });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_THEN_DATA });
 		expect(await api.rpc.ping()).toBe("rpc:ping");
 	});
 
@@ -490,7 +485,7 @@ describe.each(getMatrixConfigs())("names that cannot be api members are refused 
 	});
 
 	it("refuses an assigned value with a callable `then` where it becomes an api node, at the top or nested", async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
 		let called = false;
 		const then = (resolve) => {
 			called = true;
@@ -509,7 +504,7 @@ describe.each(getMatrixConfigs())("names that cannot be api members are refused 
 	});
 
 	it("accepts assigning a `then` that holds data, which reads back, and an await of the node still resolves the node", async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
 		// A lazy node answers `then` as its loader until it loads, as every lazy node does.
 		await api.profile;
 		api.profile.then = "assigned";
@@ -521,10 +516,10 @@ describe.each(getMatrixConfigs())("names that cannot be api members are refused 
 	});
 
 	it("refuses an api.add path with a `then` segment, as a string or an array", async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
 		await expect(api.slothlet.api.add("profile.then", TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_MOUNT)).rejects.toThrow(/then/);
 		await expect(api.slothlet.api.add(["profile", "then", "deep"], TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_MOUNT)).rejects.toThrow(
-			/INVALID_CONFIG_API_PATH_INVALID/
+			/API_PATH_INVALID/
 		);
 		expect(await api.profile.bio()).toBe("profile.bio");
 	});
@@ -536,32 +531,33 @@ describe("browser manifests refuse the same folder and file names (#571)", () =>
 	 * @param {object} manifest - Manifest with the entry under test.
 	 * @returns {Promise<object>} The composed api.
 	 */
-	const composeManifest = (manifest) => slothlet({ base: TEST_DIRS.API_TEST_BROWSER, mode: "eager", manifest });
-	const math = { path: "math.mjs", name: "math", fullName: "math.mjs" };
+	const composeManifest = (manifest) =>
+		slothlet({ api: { mutations: { freeze: true } }, base: TEST_DIRS.API_TEST_BROWSER, mode: "eager", loader: { files: manifest } });
+	const math = { path: "math.mjs", name: "math", full: "math.mjs" };
 	const folder = (name) => ({
 		path: name,
 		name,
-		files: [{ path: `${name}/format.mjs`, name: "format", fullName: "format.mjs" }],
+		files: [{ path: `${name}/format.mjs`, name: "format", full: "format.mjs" }],
 		directories: []
 	});
 
 	it("refuses a `then` file", async () => {
-		await expect(
-			composeManifest({ files: [math, { path: "then.mjs", name: "then", fullName: "then.mjs" }], directories: [] })
-		).rejects.toThrow(/MODULE_THENABLE_NAME/);
+		await expect(composeManifest({ files: [math, { path: "then.mjs", name: "then", full: "then.mjs" }], directories: [] })).rejects.toThrow(
+			/MODULE_THENABLE_NAME/
+		);
 	});
 
 	it("refuses folder and file names that sanitize to `then` or a framework-reserved key", async () => {
 		await expect(composeManifest({ files: [math], directories: [folder("Then")] })).rejects.toThrow(/MODULE_THENABLE_NAME/);
-		await expect(composeManifest({ files: [math], directories: [folder("_materialize-")] })).rejects.toThrow(/MODULE_RESERVED_DIRNAME/);
+		await expect(composeManifest({ files: [math], directories: [folder("-___materialize-")] })).rejects.toThrow(/MODULE_RESERVED_FOLDER/);
 		await expect(
-			composeManifest({ files: [math, { path: "-_impl.mjs", name: "-_impl", fullName: "-_impl.mjs" }], directories: [] })
-		).rejects.toThrow(/MODULE_RESERVED_FILENAME/);
+			composeManifest({ files: [math, { path: "-____impl.mjs", name: "-____impl", full: "-____impl.mjs" }], directories: [] })
+		).rejects.toThrow(/MODULE_RESERVED_FILE/);
 	});
 
 	it("refuses a `then` folder and a framework-reserved folder", async () => {
 		await expect(composeManifest({ files: [math], directories: [folder("then")] })).rejects.toThrow(/MODULE_THENABLE_NAME/);
-		await expect(composeManifest({ files: [math], directories: [folder("_materialize")] })).rejects.toThrow(/MODULE_RESERVED_DIRNAME/);
+		await expect(composeManifest({ files: [math], directories: [folder("-___materialize")] })).rejects.toThrow(/MODULE_RESERVED_FOLDER/);
 	});
 });
 
@@ -569,12 +565,11 @@ describe("UnifiedWrapper.___resetLazy carries the fresh folder's member names (#
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("replaces the member names along with the materializer", async () => {
-		api = await slothlet({ mode: "lazy", base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
+		api = await slothlet({ api: { mutations: { freeze: true } }, mode: "lazy", base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
 		const session = resolveWrapper(api.session);
 		expect(api.session.name).not.toBe("session");
 		session.___resetLazy(async () => ({ info: () => "reset" }), []);
@@ -590,9 +585,8 @@ describe.each(getMatrixConfigs())("a reload that adds a `name` / `length` member
 	let scratchDir;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
-		if (scratchDir) rmSync(scratchDir, { recursive: true, force: true });
+		api = await shutdownTestApi(api);
+		if (scratchDir) rmTree(scratchDir);
 		scratchDir = null;
 	});
 
@@ -607,7 +601,7 @@ describe.each(getMatrixConfigs())("a reload that adds a `name` / `length` member
 			rmSync(path.join(scratchDir, "session", "name"), { recursive: true, force: true });
 			rmSync(path.join(scratchDir, "session", "length"), { recursive: true, force: true });
 
-			api = await slothlet({ ...config, base: scratchDir });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: scratchDir });
 			expect(api.session.name).toBe("session");
 
 			cpSync(path.join(held, "name"), path.join(scratchDir, "session", "name"), { recursive: true });
@@ -626,13 +620,12 @@ describe.each(getMatrixConfigs())("a callable folder's `name` / `length` / `prot
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(["tool", "multi"])("%s: reaches each member and keeps the folder callable, loaded first or not", async (folder) => {
 		for (const loadFirst of [true, false]) {
-			api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_CALLABLE });
+			api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_CALLABLE });
 			if (loadFirst) expect(await api[folder]()).toBe(folder);
 			expect(await api[folder].prototype.get()).toBe(`${folder}.prototype.get`);
 			expect(await api[folder].name.set()).toBe(`${folder}.name.set`);
@@ -645,7 +638,7 @@ describe.each(getMatrixConfigs())("a callable folder's `name` / `length` / `prot
 
 	it.each(["tool", "multi"])("%s: a materializer whose wrapper was invalidated in flight puts no members on it", async (folder) => {
 		if (config.mode !== "lazy") return;
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_CALLABLE });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_CALLABLE });
 		const { materializeFunc } = resolveWrapper(api[folder]).____slothletInternal;
 		// An invalidated wrapper's setter applies nothing and reports so.
 		const owner = {};
@@ -654,7 +647,7 @@ describe.each(getMatrixConfigs())("a callable folder's `name` / `length` / `prot
 	});
 
 	it.each(["tool", "multi"])("%s: reflection lists the `name` / `length` / `prototype` members as the reads do", async (folder) => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_CALLABLE });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_CALLABLE });
 		expect(await api[folder]()).toBe(folder);
 		const node = api[folder];
 		expect(Object.keys(node)).toEqual(expect.arrayContaining(["name", "length", "prototype"]));
@@ -669,7 +662,7 @@ describe.each(getMatrixConfigs())("a callable folder's `name` / `length` / `prot
 		["preventExtensions", (node) => Object.preventExtensions(node)],
 		["freeze", (node) => Object.freeze(node)]
 	])("%s on a callable folder keeps it reflectable, callable, and its members reachable", async (_label, seal) => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_CALLABLE });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_CALLABLE });
 		expect(await api.tool()).toBe("tool");
 		const node = api.tool;
 		const keysBefore = Object.keys(node);
@@ -685,7 +678,7 @@ describe.each(getMatrixConfigs())("a callable folder's `name` / `length` / `prot
 	});
 
 	it.each(["tool", "multi"])("%s: a property defined on a callable folder reads back as defined", async (folder) => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_CALLABLE });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_CALLABLE });
 		// Defined before the folder has loaded, then after.
 		Object.defineProperty(api[folder], "early", { value: "E", writable: true, enumerable: true, configurable: true });
 		expect(await api[folder]()).toBe(folder);
@@ -708,7 +701,7 @@ describe.each(getMatrixConfigs())("a callable folder's `name` / `length` / `prot
 	});
 
 	it("a property defined on a sealed callable folder is refused, as on a sealed function", async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_CALLABLE });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_CALLABLE });
 		expect(await api.tool()).toBe("tool");
 		const node = api.tool;
 		Object.preventExtensions(node);
@@ -722,7 +715,7 @@ describe.each(getMatrixConfigs())("a callable folder's `name` / `length` / `prot
 	});
 
 	it("a property defined on a callable folder with its attributes left out is non-configurable, as on a function", async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_CALLABLE });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_CALLABLE });
 		expect(await api.tool()).toBe("tool");
 		const node = api.tool;
 		Object.defineProperty(node, "fixed", { value: 1 });
@@ -734,14 +727,14 @@ describe.each(getMatrixConfigs())("a callable folder's `name` / `length` / `prot
 	});
 
 	it("multi: a callable folder keeps its other members beside the built-in-named ones, in either mode", async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_CALLABLE });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS_CALLABLE });
 		expect(await api.multi()).toBe("multi");
 		expect(typeof api.multi.other).toBe("function");
 		expect(Object.keys(api.multi)).toEqual(expect.arrayContaining(["other", "name", "length", "prototype"]));
 	});
 
 	it("answers a class's own `prototype`, so `instanceof` against the api node holds", async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
 		class Widget {
 			constructor(size) {
 				this.size = size;
@@ -756,7 +749,7 @@ describe.each(getMatrixConfigs())("a callable folder's `name` / `length` / `prot
 	});
 
 	it("does not treat a callable's own prototype as a member", async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
+		api = await slothlet({ api: { mutations: { freeze: true } }, ...config, base: TEST_DIRS.API_TEST_WRAPPER_PROP_MEMBERS });
 		await api.slothlet.api.add("fnx", { exports: { default: () => "fnx" } });
 		expect(await api.fnx()).toBe("fnx");
 		expect(readApiMember(api.fnx, "prototype")).toBeUndefined();

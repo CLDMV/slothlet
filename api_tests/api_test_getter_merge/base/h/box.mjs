@@ -1,0 +1,38 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: api_tests/api_test_getter_merge/base/h/box.mjs
+ *	@Date: 2026-12-20T23:56:19-08:00 (1797839779)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2027-01-01T09:36:01-08:00 (1798824961)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview A default-export object whose getters count their runs, for the rows that check a merge runs none.
+ */
+
+const COUNTS = Symbol.for("slothlet.test.i1846.counts");
+const bump = (name) => {
+	const counts = (globalThis[COUNTS] ??= {});
+	counts[name] = (counts[name] ?? 0) + 1;
+};
+
+export default {
+	get live() {
+		bump("base.live");
+		return "b";
+	},
+	nested: {
+		get deep() {
+			bump("base.deep");
+			return "bd";
+		}
+	},
+	plain: 1
+};

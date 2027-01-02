@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/builders/lifecycle-hooks-collect.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/builders/lifecycle-hooks-collect.test.vitest.mjs
  *	@Date: 2026-07-09T18:03:53-07:00 (1783645433)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:28:23-07:00 (1791091703)
+ *	@Last modified time: 2027-01-01T09:43:33-08:00 (1798825413)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -37,17 +37,22 @@
 
 import { describe, it, expect, beforeEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { resolveWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { getSlothlet } from "../../setup/instance-of.mjs";
 
 /**
- * Retrieve the raw slothlet instance from any wrapper in the API.
- * @param {object} api - Slothlet API proxy.
- * @returns {object} Internal slothlet instance.
+ * The routines v3's `collectLifecycleHooks: true` expanded into: startup routines kept, and root-anchored, deepest-first
+ * `shutdown` / `destroy` routines that reach every nested leaf of that name, with `routines.auto` on.
+ * @type {object}
  */
-function getSlothlet(api) {
-	return resolveWrapper(api.math).slothlet;
-}
+const COLLECT_ROUTINES = {
+	auto: true,
+	entries: [
+		{ name: "initialize", mode: "startup" },
+		{ name: "^**.shutdown", mode: "shutdown", order: "depth" },
+		{ name: "^**.destroy", mode: "destroy", order: "depth" }
+	]
+};
 
 describe.each(["eager", "lazy"])("mode: %s", (mode) => {
 	beforeEach(() => {
@@ -88,7 +93,7 @@ describe.each(["eager", "lazy"])("mode: %s", (mode) => {
 
 	describe("collectLifecycleHooks: true — nested hooks fire before the root hook", () => {
 		it("api.shutdown() invokes nested shutdown hooks before the root shutdown hook", async () => {
-			const api = await slothlet({ base: TEST_DIRS.API_TEST_LIFECYCLE_HOOKS, silent: true, mode, collectLifecycleHooks: true });
+			const api = await slothlet({ base: TEST_DIRS.API_TEST_LIFECYCLE_HOOKS, silent: true, mode, routines: COLLECT_ROUTINES });
 			getSlothlet(api).userHooks.shutdown = () => globalThis.__slothletHookLog.push("root:shutdown");
 
 			await api.shutdown();
@@ -102,7 +107,7 @@ describe.each(["eager", "lazy"])("mode: %s", (mode) => {
 		});
 
 		it("api.destroy() invokes nested destroy hooks, then the root destroy hook, then nested shutdown hooks (via internal api.shutdown()) — each exactly once", async () => {
-			const api = await slothlet({ base: TEST_DIRS.API_TEST_LIFECYCLE_HOOKS, silent: true, mode, collectLifecycleHooks: true });
+			const api = await slothlet({ base: TEST_DIRS.API_TEST_LIFECYCLE_HOOKS, silent: true, mode, routines: COLLECT_ROUTINES });
 			getSlothlet(api).userHooks.destroy = () => globalThis.__slothletHookLog.push("root:destroy");
 
 			const destroyFn = api.destroy;
@@ -122,7 +127,7 @@ describe.each(["eager", "lazy"])("mode: %s", (mode) => {
 		});
 
 		it("auto-invoked nested shutdown hooks preserve the owning-node receiver (method using `this`)", async () => {
-			const api = await slothlet({ base: TEST_DIRS.API_TEST_LIFECYCLE_HOOKS, silent: true, mode, collectLifecycleHooks: true });
+			const api = await slothlet({ base: TEST_DIRS.API_TEST_LIFECYCLE_HOOKS, silent: true, mode, routines: COLLECT_ROUTINES });
 
 			await api.shutdown();
 
@@ -135,7 +140,7 @@ describe.each(["eager", "lazy"])("mode: %s", (mode) => {
 		});
 
 		it("auto-invoked nested destroy hooks preserve the owning-node receiver (method using `this`)", async () => {
-			const api = await slothlet({ base: TEST_DIRS.API_TEST_LIFECYCLE_HOOKS, silent: true, mode, collectLifecycleHooks: true });
+			const api = await slothlet({ base: TEST_DIRS.API_TEST_LIFECYCLE_HOOKS, silent: true, mode, routines: COLLECT_ROUTINES });
 
 			const destroyFn = api.destroy;
 			await destroyFn();
@@ -146,7 +151,7 @@ describe.each(["eager", "lazy"])("mode: %s", (mode) => {
 		});
 
 		it("a second api.destroy() call after the first does not throw and does not re-push nested log entries", async () => {
-			const api = await slothlet({ base: TEST_DIRS.API_TEST_LIFECYCLE_HOOKS, silent: true, mode, collectLifecycleHooks: true });
+			const api = await slothlet({ base: TEST_DIRS.API_TEST_LIFECYCLE_HOOKS, silent: true, mode, routines: COLLECT_ROUTINES });
 
 			const destroyFn = api.destroy;
 			await destroyFn();
@@ -208,7 +213,7 @@ describe("collectLifecycleHooks: true — lazy materialize-failure guard (F1)", 
 			base: TEST_DIRS.API_TEST_LIFECYCLE_HOOKS_FAIL,
 			silent: true,
 			mode: "lazy",
-			collectLifecycleHooks: true
+			routines: COLLECT_ROUTINES
 		});
 
 		// api.shutdown() invokes only the genuine hook, never a waiting proxy from the broken
@@ -257,14 +262,14 @@ describe.each(["eager", "lazy"])("collectLifecycleHooks — routine system walk 
 			base: TEST_DIRS.API_TEST_LIFECYCLE_HOOKS_WALK,
 			silent: true,
 			mode,
-			collectLifecycleHooks: true,
+			routines: COLLECT_ROUTINES,
 			reference
 		});
 		// The reference data is merged onto the root and deeply reachable as plain data.
 		expect(api.refdata.nested.inner.deep).toBe("x");
-		// The `____`-prefixed export is an own enumerable key on the leaf's wrapper; the sibling
+		// The `__`-prefixed export is an own enumerable key on the leaf's wrapper; the sibling
 		// `ping` leaf stays callable regardless.
-		expect(api.funky.thing.____weird).toBeDefined();
+		expect(api.funky.thing.__weird).toBeDefined();
 		// Eager returns synchronously; lazy returns a Promise (call may materialize first) —
 		// await works uniformly for both.
 		expect(await api.funky.thing.ping()).toBe("pong");
@@ -282,13 +287,13 @@ describe.each(["eager", "lazy"])("collectLifecycleHooks — routine system walk 
 			base: TEST_DIRS.API_TEST_LIFECYCLE_HOOKS_WALK,
 			silent: true,
 			mode,
-			collectLifecycleHooks: true
+			routines: COLLECT_ROUTINES
 		});
-		await api.slothlet.api.add("auth", `${TEST_DIRS.API_TEST_VERSIONED}/v1`, {}, { version: "v1", default: true });
-		await api.slothlet.api.add("auth", `${TEST_DIRS.API_TEST_VERSIONED}/v2`, {}, { version: "v2" });
+		await api.slothlet.api.add("auth", `${TEST_DIRS.API_TEST_VERSIONED}/v1`, { version: { tag: "v1", default: true } });
+		await api.slothlet.api.add("auth", `${TEST_DIRS.API_TEST_VERSIONED}/v2`, { version: { tag: "v2" } });
 
 		// The logical path now resolves to a version-dispatcher proxy.
-		expect(api.auth.__isVersionDispatcher).toBe(true);
+		expect(api.auth.____isVersionDispatcher).toBe(true);
 
 		// The dispatcher and the versioned auth namespaces (login/logout/createUser only) own no
 		// shutdown hooks — api.shutdown() must resolve cleanly with no phantom invocation or crash.

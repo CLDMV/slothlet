@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /api_tests/api_test_self_member_cycle/reader/r.mjs
+ *	@Filename: api_tests/api_test_self_member_cycle/reader/r.mjs
  *	@Date: 2026-11-01T17:13:39-08:00 (1793582019)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-01T18:26:39-08:00 (1793586399)
+ *	@Last modified time: 2027-01-01T09:40:09-08:00 (1798825209)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -66,6 +66,23 @@ export function cycle() {
 }
 
 /**
+ * Read the cyclic node twice through `self` and compare each lap to the node itself (#2009): after the folder add,
+ * the module's own reads hand back the same view the lap went through, with the node's identity intact.
+ * @returns {Record<string, boolean>} Each identity comparison.
+ * @example
+ * identity(); // { selfIsSelf: true, loopBackIsSelf: true, twoReadsSameView: true }
+ */
+export function identity() {
+	const conn = self.things.x.conn;
+	const again = self.things.x.conn;
+	return {
+		selfIsSelf: conn.self === conn,
+		loopBackIsSelf: conn.loop.back === conn,
+		twoReadsSameView: conn === again
+	};
+}
+
+/**
  * Write a member of the cyclic value after following the cycle round.
  * @returns {string} `"done"`, or the error code the write was refused with.
  * @example
@@ -84,7 +101,7 @@ export function writeLap() {
  * @param {string} key - The global to leave it under.
  * @returns {void}
  * @example
- * stashLap("lap"); // globalThis.lap.later = 1 from host code: RUNTIME_NO_ACTIVE_CONTEXT_SELF without a grant
+ * stashLap("lap"); // globalThis.lap.later = 1 from host code: CONTEXT_NOT_ACTIVE_SELF without a grant
  */
 export function stashLap(key) {
 	globalThis[key] = self.things.x.conn.self.self;

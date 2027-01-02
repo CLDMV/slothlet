@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/hooks/hook-manager-validation.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/hooks/hook-manager-validation.test.vitest.mjs
  *	@Date: 2026-02-26T19:02:54-08:00 (1772161374)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:06-07:00 (1791090906)
+ *	@Last modified time: 2027-01-01T09:44:48-08:00 (1798825488)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Vitest tests for HookManager validation, error paths, and utility methods.
  * @module tests/vitests/suites/hooks/hook-manager-validation.test.vitest
@@ -56,52 +57,51 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("HookManager > on()
 
 	beforeEach(async () => {
 		const { default: slothlet } = await import("@cldmv/slothlet");
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST, collision: { initial: "replace", api: "replace" } });
+		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST, api: { collision: { mode: { initial: "replace", api: "replace" } } } });
 	});
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
-	test("on() with non-string typePattern throws INVALID_TYPE_PATTERN (line 626)", async () => {
+	test("on() with non-string typePattern throws HOOK_PATTERN_INVALID (line 626)", async () => {
 		await withSuppressedSlothletErrorOutput(async () => {
 			expect(() => api.slothlet.hook.on(123, noop)).toThrow();
 		});
 	});
 
-	test("on() with no colon in typePattern throws INVALID_TYPE_PATTERN (line 634)", async () => {
+	test("on() with no colon in typePattern throws HOOK_PATTERN_INVALID (line 634)", async () => {
 		await withSuppressedSlothletErrorOutput(async () => {
 			expect(() => api.slothlet.hook.on("noColonHere", noop)).toThrow();
 		});
 	});
 
-	test("on() with empty type throws INVALID_TYPE_PATTERN (line 644)", async () => {
+	test("on() with empty type throws HOOK_PATTERN_INVALID (line 644)", async () => {
 		await withSuppressedSlothletErrorOutput(async () => {
 			expect(() => api.slothlet.hook.on(":some.path", noop)).toThrow();
 		});
 	});
 
-	test("on() with empty pattern throws INVALID_TYPE_PATTERN (line 644)", async () => {
+	test("on() with empty pattern throws HOOK_PATTERN_INVALID (line 644)", async () => {
 		await withSuppressedSlothletErrorOutput(async () => {
-			expect(() => api.slothlet.hook.on("before:", noop)).toThrow();
+			expect(() => api.slothlet.hook.on(":before", noop)).toThrow();
 		});
 	});
 
-	test("on() with an unrecognized type throws (INVALID_TYPE_PATTERN)", async () => {
+	test("on() with an unrecognized type throws (HOOK_PATTERN_INVALID)", async () => {
 		await withSuppressedSlothletErrorOutput(async () => {
 			// Neither end of "invalid:math.add" is a known hook type, so #parseTypePattern rejects it.
 			expect(() => api.slothlet.hook.on("invalid:math.add", noop)).toThrow();
 		});
 	});
 
-	test("on() with non-function handler throws INVALID_HOOK_HANDLER (line 140)", async () => {
+	test("on() with non-function handler throws HOOK_HANDLER_INVALID (line 140)", async () => {
 		await withSuppressedSlothletErrorOutput(async () => {
 			expect(() => api.slothlet.hook.on("math.add:before", "notAFunction")).toThrow();
 		});
 	});
 
-	test("on() with duplicate ID throws DUPLICATE_HOOK_ID (line 151)", async () => {
+	test("on() with duplicate ID throws HOOK_ID_IN_USE (line 151)", async () => {
 		await withSuppressedSlothletErrorOutput(async () => {
 			api.slothlet.hook.on("math.add:before", noop, { id: "my-unique-id" });
 			expect(() => api.slothlet.hook.on("math.add:after", noop, { id: "my-unique-id" })).toThrow();
@@ -126,12 +126,11 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("HookManager > off(
 
 	beforeEach(async () => {
 		const { default: slothlet } = await import("@cldmv/slothlet");
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST, collision: { initial: "replace", api: "replace" } });
+		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST, api: { collision: { mode: { initial: "replace", api: "replace" } } } });
 	});
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	test("off({ pattern }) removes hooks matching that pattern (lines 227-231)", () => {
@@ -154,12 +153,11 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("HookManager > disa
 
 	beforeEach(async () => {
 		const { default: slothlet } = await import("@cldmv/slothlet");
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST, collision: { initial: "replace", api: "replace" } });
+		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST, api: { collision: { mode: { initial: "replace", api: "replace" } } } });
 	});
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	test("disable(string) normalises to { pattern: string } (line 283)", () => {
@@ -187,12 +185,11 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("HookManager > list
 
 	beforeEach(async () => {
 		const { default: slothlet } = await import("@cldmv/slothlet");
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST, collision: { initial: "replace", api: "replace" } });
+		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST, api: { collision: { mode: { initial: "replace", api: "replace" } } } });
 	});
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	test("list(string) that is not a valid type is treated as pattern (lines 312-313)", () => {
@@ -270,12 +267,11 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 
 		beforeEach(async () => {
 			const { default: slothlet } = await import("@cldmv/slothlet");
-			api = await slothlet({ ...config, base: TEST_DIRS.API_TEST, collision: { initial: "replace", api: "replace" } });
+			api = await slothlet({ ...config, base: TEST_DIRS.API_TEST, api: { collision: { mode: { initial: "replace", api: "replace" } } } });
 		});
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		test("disable({ id }) disables a specific hook by ID (lines 852-857)", () => {
@@ -318,14 +314,12 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 			api = await slothlet({
 				...config,
 				base: TEST_DIRS.API_TEST,
-				collision: { initial: "replace", api: "replace" },
-				api: { mutations: { reload: true } }
+				api: { mutations: { reload: true }, collision: { mode: { initial: "replace", api: "replace" } } }
 			});
 		});
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		test("reload() exports hooks then re-imports them after fresh load (lines 944-951)", async () => {
@@ -351,12 +345,11 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 
 		beforeEach(async () => {
 			const { default: slothlet } = await import("@cldmv/slothlet");
-			api = await slothlet({ ...config, base: TEST_DIRS.API_TEST, collision: { initial: "replace", api: "replace" } });
+			api = await slothlet({ ...config, base: TEST_DIRS.API_TEST, api: { collision: { mode: { initial: "replace", api: "replace" } } } });
 		});
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		test("hooks execute correctly, confirming getHooksForPath is reachable (lines 374+)", async () => {
@@ -383,12 +376,11 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 
 		beforeEach(async () => {
 			const { default: slothlet } = await import("@cldmv/slothlet");
-			api = await slothlet({ ...config, base: TEST_DIRS.API_TEST, collision: { initial: "replace", api: "replace" } });
+			api = await slothlet({ ...config, base: TEST_DIRS.API_TEST, api: { collision: { mode: { initial: "replace", api: "replace" } } } });
 		});
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		test("before hook that returns a Promise throws HOOK_BEFORE_RETURNED_PROMISE (line 445)", async () => {
@@ -412,14 +404,17 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("HookManager > erro
 		api = await slothlet({
 			...config,
 			base: TEST_DIRS.API_TEST,
-			// suppressErrors intentionally left false so errors propagate for assertion
-			collision: { initial: "replace", api: "replace" }
+			api: {
+				// suppressErrors intentionally left false so errors propagate for assertion
+				collision: {
+					mode: { initial: "replace", api: "replace" }
+				}
+			}
 		});
 	});
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	test("an error hook that throws internally logs but does not propagate (line 611)", async () => {
@@ -449,12 +444,11 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))(
 
 		beforeEach(async () => {
 			const { default: slothlet } = await import("@cldmv/slothlet");
-			api = await slothlet({ ...config, base: TEST_DIRS.API_TEST, collision: { initial: "replace", api: "replace" } });
+			api = await slothlet({ ...config, base: TEST_DIRS.API_TEST, api: { collision: { mode: { initial: "replace", api: "replace" } } } });
 		});
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		test("pattern with unmatched { is treated as literal (line 733)", () => {

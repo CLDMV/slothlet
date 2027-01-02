@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/addapi/addapi-remove-namespace-creator.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/addapi/addapi-remove-namespace-creator.test.vitest.mjs
  *	@Date: 2026-10-02T00:00:00-07:00 (1790924400)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:28:17-07:00 (1791091697)
+ *	@Last modified time: 2027-01-01T09:43:15-08:00 (1798825395)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Removing the module that created a shared namespace keeps the children other modules
  * merged into it (#555).
@@ -37,6 +38,7 @@ import path from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { at } from "../../setup/path-walk.mjs";
 
 // Instance creation plus two adds and a remove can exceed the default hook/test timeout on a loaded machine.
 vi.setConfig({ hookTimeout: 60000, testTimeout: 60000 });
@@ -82,21 +84,6 @@ const MODULES = {
 };
 
 /**
- * Resolve a dotted path below a node.
- * @param {*} node - Starting node.
- * @param {string} dotted - Dotted path relative to `node`.
- * @returns {*} The value at that path, or undefined.
- */
-function at(node, dotted) {
-	let cur = node;
-	for (const part of dotted.split(".")) {
-		if (cur === undefined || cur === null) return undefined;
-		cur = cur[part];
-	}
-	return cur;
-}
-
-/**
  * Run a call that may throw synchronously or reject, as a promise either way.
  * @param {Function} fn - The call.
  * @returns {Promise<unknown>} Its settled result.
@@ -111,8 +98,7 @@ for (const { config, name } of getMatrixConfigs()) {
 			let api;
 
 			afterEach(async () => {
-				if (api?.shutdown) await api.shutdown();
-				api = null;
+				api = await shutdownTestApi(api);
 			});
 
 			/**
@@ -126,7 +112,7 @@ for (const { config, name } of getMatrixConfigs()) {
 					silent: true,
 					api: {
 						...config.api,
-						collision: { ...(config.api?.collision ?? {}), api: collisionApi },
+						collision: { mode: { initial: "merge", api: collisionApi } },
 						mutations: { add: true, remove: true, reload: true }
 					}
 				});
@@ -140,13 +126,13 @@ for (const { config, name } of getMatrixConfigs()) {
 			])("%s created by the first of %j", async (_label, [creator, survivor]) => {
 				// The key order the survivor's namespace has on its own.
 				const alone = await createInstance();
-				await alone.slothlet.api.add("plugins", MODULES[survivor].dir, { moduleID: survivor });
+				await alone.slothlet.api.add("plugins", MODULES[survivor].dir, { id: survivor });
 				const survivorOrder = Object.keys(alone.plugins);
 				await alone.shutdown();
 
 				api = await createInstance();
-				await api.slothlet.api.add("plugins", MODULES[creator].dir, { moduleID: creator });
-				await api.slothlet.api.add("plugins", MODULES[survivor].dir, { moduleID: survivor });
+				await api.slothlet.api.add("plugins", MODULES[creator].dir, { id: creator });
+				await api.slothlet.api.add("plugins", MODULES[survivor].dir, { id: survivor });
 
 				// Call every surviving leaf once (materializing it under lazy mode), then hold its reference.
 				const survivorLeaves = MODULES[survivor].leaves;
@@ -195,8 +181,7 @@ describe("invalidateSpeculativeWrappers with a live-kept list (#555)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("invalidates detached wrappers and plain values' wrappers, but keeps and reports live ones", async () => {
@@ -206,13 +191,13 @@ describe("invalidateSpeculativeWrappers with a live-kept list (#555)", () => {
 			silent: true,
 			api: { mutations: { add: true, remove: true } }
 		});
-		await api.slothlet.api.add("plugins", MODULES.other.dir, { moduleID: "other" });
-		const slothletInstance = resolveWrapper(api.plugins).slothlet;
+		await api.slothlet.api.add("plugins", MODULES.other.dir, { id: "other" });
+		const slothletInstance = resolveWrapper(api.plugins).____slothlet;
 		const UnifiedWrapper = resolveWrapper(api.plugins).constructor;
 		const gamma = api.plugins.gamma;
 		// A wrapper that was never placed in the tree, at a path nothing occupies.
 		const detached = new UnifiedWrapper(slothletInstance, { mode: "eager", apiPath: "nowhere.thing", initialImpl: () => "detached" });
-		const detachedProxy = detached.createProxy();
+		const detachedProxy = detached.___createProxy();
 		expect(await detachedProxy()).toBe("detached");
 
 		const kept = [];

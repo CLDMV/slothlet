@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/hooks/hooks-around-async.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/hooks/hooks-around-async.test.vitest.mjs
  *	@Date: 2026-09-28T12:00:00-07:00 (1790622000)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-11T10:43:19-07:00 (1791740599)
+ *	@Last modified time: 2027-01-01T09:44:49-08:00 (1798825489)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Sync/async dispatch of `around` hooks (#496), and the async-context use case the
  * hook exists for.
@@ -31,8 +32,9 @@
 
 import { describe, it, expect, afterEach } from "vitest";
 import { AsyncLocalStorage } from "node:async_hooks";
-import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { outcomeResult as outcome } from "../../setup/outcome.mjs";
+import { makeBooter } from "../../setup/api-instance.mjs";
 
 // Minimal boot base; targets are mounted inline per test.
 const BASE = new URL("../../../../api_tests/api_test_underscore", import.meta.url).pathname;
@@ -107,36 +109,13 @@ const TARGETS = {
 	}
 };
 
-/**
- * Boots an api with hooks enabled over the shared base and mounts the targets.
- * @param {object} config - Matrix configuration for this run.
- * @returns {Promise<object>} The bound api.
- */
-async function boot(config) {
-	const api = await slothlet({ ...config, base: BASE, hook: { enabled: true } });
-	await api.slothlet.api.add("svc", TARGETS);
-	return api;
-}
-
-/**
- * Captures a synchronous or asynchronous failure of a call.
- * @param {function(): *} fn - Thunk making the call.
- * @returns {Promise<{ok: boolean, value?: *, error?: *}>} Outcome.
- */
-async function outcome(fn) {
-	try {
-		return { ok: true, value: await fn() };
-	} catch (error) {
-		return { ok: false, error };
-	}
-}
+const boot = makeBooter(BASE, TARGETS);
 
 describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hooks > around sync/async dispatch (#496) > $name", ({ config }) => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("a sync around keeps a sync target synchronous: next() and the call return plain values", async () => {
@@ -229,7 +208,9 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hooks > around syn
 	it("an undeclared thenable from a sync around fails loudly with HOOK_AROUND_RETURNED_PROMISE", async () => {
 		api = await boot(config);
 		const sources = [];
-		api.slothlet.hook.on("svc.mulSync:error", ({ error, source }) => sources.push({ code: error.code, type: source.type }), { id: "er" });
+		api.slothlet.hook.on("svc.mulSync:error", ({ error, origin: source }) => sources.push({ code: error.code, type: source.type }), {
+			id: "er"
+		});
 		// A plain function returning a Promise reads as synchronous — the brand check cannot see it.
 		api.slothlet.hook.on("svc.mulSync:around", ({ next }) => Promise.resolve(next()), { id: "undeclared" });
 
@@ -251,7 +232,9 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hooks > around syn
 	it("async pipeline error flow: a swallowed rejection is hidden from error hooks, a rethrown one is not", async () => {
 		api = await boot(config);
 		const errors = [];
-		api.slothlet.hook.on("svc.failAsync:error", ({ error, source }) => errors.push(`${error.message}:${source.type}`), { id: "er" });
+		api.slothlet.hook.on("svc.failAsync:error", ({ error, origin: source }) => errors.push(`${error.message}:${source.type}`), {
+			id: "er"
+		});
 		const swallowId = api.slothlet.hook.on(
 			"svc.failAsync:around",
 			async ({ next }) => {
@@ -328,7 +311,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hooks > around syn
 		api = await boot(config);
 		const sources = [];
 		const caught = [];
-		api.slothlet.hook.on("svc.mulSync:error", ({ source }) => sources.push(source.type), { id: "er" });
+		api.slothlet.hook.on("svc.mulSync:error", ({ origin: source }) => sources.push(source.type), { id: "er" });
 		api.slothlet.hook.on(
 			"svc.mulSync:around",
 			async ({ next }) => {
@@ -368,8 +351,10 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hooks > around syn
 		api = await boot(config);
 		const errors = [];
 		const always = [];
-		api.slothlet.hook.on("svc.rejectThenable:error", ({ error, source }) => errors.push(`${error.message}:${source.type}`), { id: "er" });
-		api.slothlet.hook.on("svc.rejectThenable:always", ({ hasError }) => always.push(hasError), { id: "al" });
+		api.slothlet.hook.on("svc.rejectThenable:error", ({ error, origin: source }) => errors.push(`${error.message}:${source.type}`), {
+			id: "er"
+		});
+		api.slothlet.hook.on("svc.rejectThenable:always", ({ errors, hasError = errors.length > 0 }) => always.push(hasError), { id: "al" });
 		api.slothlet.hook.on("svc.rejectThenable:around", ({ next }) => next(), { id: "pass-through" });
 
 		const result = await outcome(() => api.svc.rejectThenable("late"));
@@ -393,14 +378,13 @@ describe("Hooks > around dispatch strategy (#496)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("reports around hooks in the cached per-path strategy and invalidates on change", async () => {
 		const { resolveWrapper } = await import("#handlers/unified-wrapper");
 		api = await boot({ mode: "eager" });
-		const hookManager = resolveWrapper(api.svc).slothlet.handlers.hookManager;
+		const hookManager = resolveWrapper(api.svc).____slothlet.handlers.hookManager;
 
 		expect(hookManager.getDispatchStrategy("svc.mulSync")).toMatchObject({ hasAround: false, asyncAround: false });
 

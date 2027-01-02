@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /api_tests/api_test_restart/probe.mjs
+ *	@Filename: api_tests/api_test_restart/probe.mjs
  *	@Date: 2026-09-21T01:27:16+00:00 (1789954036)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:14:44-07:00 (1791090884)
+ *	@Last modified time: 2027-01-01T09:39:20-08:00 (1798825160)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -22,10 +22,10 @@ import { self } from "@cldmv/slothlet/runtime";
 
 /**
  * The instance ID `self` resolves to.
- * @returns {string} `self.slothlet.instanceID`.
+ * @returns {string} `self.slothlet.instance.id`.
  */
 export function instanceID() {
-	return self.slothlet.instanceID;
+	return self.slothlet.instance.id;
 }
 
 /**

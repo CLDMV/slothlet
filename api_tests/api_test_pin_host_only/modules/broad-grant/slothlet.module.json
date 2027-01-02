@@ -1,0 +1,7 @@
+{
+	"schemaVersion": 1,
+	"mountPath": ["plugins", "broad-grant"],
+	"apiDir": "./api",
+	"kind": "extension",
+	"permissions": [{ "caller": "plugins.broad-grant.**", "target": "slothlet.**", "effect": "allow" }]
+}

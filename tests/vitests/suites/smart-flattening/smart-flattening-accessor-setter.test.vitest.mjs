@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/smart-flattening/smart-flattening-accessor-setter.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/smart-flattening/smart-flattening-accessor-setter.test.vitest.mjs
  *	@Date: 2026-10-12T06:34:19-07:00 (1791812059)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-12T08:32:47-07:00 (1791819167)
+ *	@Last modified time: 2027-01-01T09:47:31-08:00 (1798825651)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A setter on an object default runs on a write through the api, as it would on the
  * object itself, and keeps running when a file/folder collision moves the member (#585 review).
@@ -42,8 +43,7 @@ describe.each(getMatrixConfigs({}))("setters on an object default > Config: $nam
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("runs a getter and setter pair on a write through the api", async () => {
@@ -63,7 +63,7 @@ describe.each(getMatrixConfigs({}))("setters on an object default > Config: $nam
 	});
 
 	it.each(["merge", "merge-replace"])("keeps a file's setter running through its collision with a folder under %s", async (mode) => {
-		api = await slothlet({ ...config, base: BASE, collision: { initial: mode, api: mode } });
+		api = await slothlet({ ...config, base: BASE, api: { collision: { mode: { initial: mode, api: mode } } } });
 		await api.pane;
 		expect(api.pane.folderOnly).toBe(1);
 		// The file's `_w` is its own member, kept through the collision, so the getter reads it before any write.

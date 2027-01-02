@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/api-manager/api-prototype-named-paths.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/api-manager/api-prototype-named-paths.test.vitest.mjs
  *	@Date: 2026-10-11T12:53:56-07:00 (1791748436)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-11T17:01:55-07:00 (1791763315)
+ *	@Last modified time: 2027-01-01T09:43:23-08:00 (1798825403)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A root folder or mount named like an `Object.prototype` member stays on the api (#580 review).
  *
@@ -52,8 +53,7 @@ describe.each(getMatrixConfigs({}))("A path named like an Object.prototype membe
 	});
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 		for (const name of NAMES) {
 			delete Object.prototype[name].zip;
 			delete Object.prototype[name].zap;

@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/context/context-live-host-callbacks.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/context/context-live-host-callbacks.test.vitest.mjs
  *	@Date: 2026-10-09T21:00:00-07:00 (1791604800)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-09T21:00:00-07:00 (1791604800)
+ *	@Last modified time: 2027-01-01T09:43:56-08:00 (1798825436)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -36,7 +36,8 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, afterEach, beforeAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { getMatrixConfigs, getBrowserMatrixConfigs, getManifest, makeBrowserConfig } from "../../setup/vitest-helper.mjs";
+import { getMatrixConfigs, getManifest, makeBrowserConfig, getBrowserMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { gatePair } from "../../setup/gate.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../../../../api_tests/api_test_live_caller_identity");
@@ -54,16 +55,6 @@ beforeAll(async () => {
 	MANIFEST = await getManifest(ROOT);
 	SECOND_MANIFEST = await getManifest(SECOND);
 });
-
-/**
- * A promise and the function that releases it.
- * @returns {[Promise<void>, Function]} Gate and release.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => (release = resolve));
-	return [promise, release];
-}
 
 /**
  * Let every pending microtask and one timer turn run.
@@ -93,7 +84,11 @@ describe.each(PLATFORMS)("Live runtime > a host-registered callback runs as the 
 	 */
 	async function create(dir, manifest) {
 		const base = browser ? makeBrowserConfig(config, dir, manifest) : { ...config, base: dir };
-		const api = await slothlet({ ...base, silent: true });
+		const api = await slothlet({
+			...base,
+			silent: true,
+			permissions: { mode: "off", rules: [{ caller: "c.pinCaller", target: "slothlet.pin.caller", effect: "allow" }] }
+		});
 		instances.push(api);
 		return api;
 	}
@@ -104,8 +99,8 @@ describe.each(PLATFORMS)("Live runtime > a host-registered callback runs as the 
 	 * @returns {Promise<Function>} Releases the suspended call and waits for it.
 	 */
 	async function suspendPane(api) {
-		const [held, release] = gate();
-		const [entered, markEntered] = gate();
+		const [held, release] = gatePair();
+		const [entered, markEntered] = gatePair();
 		const pending = api.pane.hold(held, markEntered);
 		await entered;
 		await turn();
@@ -121,7 +116,7 @@ describe.each(PLATFORMS)("Live runtime > a host-registered callback runs as the 
 	 * @returns {Promise<Function>} Releases the suspended call and waits for it.
 	 */
 	async function suspendG(api) {
-		const [held, release] = gate();
+		const [held, release] = gatePair();
 		const pending = api.g.hold(held);
 		await turn();
 		return async () => {
@@ -200,7 +195,7 @@ describe.each(PLATFORMS)("Live runtime > a host-registered callback runs as the 
 		const api = await create(ROOT, MANIFEST);
 		const second = await create(SECOND, SECOND_MANIFEST);
 		const settle = await suspendPane(api);
-		const pinnedOnSecond = second.slothlet.lockCaller.caller(body(api));
+		const pinnedOnSecond = second.slothlet.pin.caller(body(api));
 		expect(await pinnedOnSecond()).toBe(null);
 		await settle();
 	});
@@ -242,7 +237,7 @@ describe.each(PLATFORMS)("Live runtime > a host-registered callback runs as the 
 
 	it("control: the suspended call itself still resolves as its own caller after a host callback has run", async () => {
 		const api = await create(ROOT, MANIFEST);
-		const [gateB, releaseB] = gate();
+		const [gateB, releaseB] = gatePair();
 		const pending = api.b.render(gateB);
 		await turn();
 		const hostTimer = fromHostTimer(async () => {

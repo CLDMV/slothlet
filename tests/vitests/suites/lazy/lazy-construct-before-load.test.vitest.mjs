@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/lazy/lazy-construct-before-load.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/lazy/lazy-construct-before-load.test.vitest.mjs
  *	@Date: 2026-11-01T09:38:12-08:00 (1793554692)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-01T10:57:17-08:00 (1793559437)
+ *	@Last modified time: 2027-01-01T09:44:56-08:00 (1798825496)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `new` on a class reached through a lazy folder that has not loaded yet (#685).
  *
@@ -35,8 +36,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("new before a lazy fo
 	let api = null;
 
 	afterEach(async () => {
-		await api?.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("resolves to an instance the constructor built", async () => {
@@ -77,7 +77,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("new before a lazy fo
 
 	it("refuses another new.target while a lazy node that is the class is loading", async () => {
 		api = await slothlet({ base: BASE, mode: "lazy", runtime, silent: true });
-		expect(api.widget.__materialized).toBe(false);
+		expect(api.slothlet.node(api.widget).materialized).toBe(false);
 		/** A constructor other than the node. */
 		function Other() {}
 		expect(() => Reflect.construct(api.widget, [5], Other)).toThrow(expect.objectContaining({ code: "LAZY_SUBCLASS_BEFORE_LOAD" }));

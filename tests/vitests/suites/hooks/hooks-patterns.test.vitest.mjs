@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/hooks/hooks-patterns.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/hooks/hooks-patterns.test.vitest.mjs
  *	@Date: 2026-01-12T23:44:38-08:00 (1768290278)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:07-07:00 (1791090907)
+ *	@Last modified time: 2027-01-01T09:44:50-08:00 (1798825490)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests for hook system pattern matching functionality.
  * Original test: tests/test-hooks-patterns.mjs
@@ -61,7 +62,6 @@ import slothlet from "@cldmv/slothlet";
  */
 function toHookPath(pathValue) {
 	if (typeof pathValue === "string") return pathValue;
-	if (pathValue && typeof pathValue.__slothletPath === "string") return pathValue.__slothletPath;
 	try {
 		return String(pathValue);
 	} catch {
@@ -73,14 +73,11 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hook Pattern Match
 	let api;
 
 	beforeEach(async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST, collision: { initial: "replace", api: "replace" } });
+		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST, api: { collision: { mode: { initial: "replace", api: "replace" } } } });
 	});
 
 	afterEach(async () => {
-		if (api?.shutdown) {
-			await api.shutdown();
-		}
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("Single-level wildcard (*) matches one level", async () => {
@@ -348,7 +345,7 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hook Pattern Match
 		// In v3, pattern is part of the first argument typePattern string
 		withSuppressedSlothletErrorOutputSync(() => {
 			expect(() => {
-				api.slothlet.hook.on(`before:${pattern}`, () => {
+				api.slothlet.hook.on(`${pattern}:before`, () => {
 					// Hook registered but may not be called
 				});
 			}).toThrow("HOOK_BRACE_EXPANSION_MAX_DEPTH");
@@ -435,18 +432,16 @@ describe("Hook Pattern Edge Cases", () => {
 	beforeEach(async () => {
 		api = await slothlet({
 			base: TEST_DIRS.API_TEST,
-			lazy: false,
-			apiDepth: 1,
-			hook: { enabled: true }, // Enable hooks for pattern matching
-			api: { collision: { initial: "replace", api: "replace" } } // Use folder version, ignore file collisions
+			depth: 1,
+			hook: { enabled: true },
+			// Enable hooks for pattern matching
+			api: { collision: { mode: { initial: "replace", api: "replace" } } }
+			// Use folder version, ignore file collisions
 		});
 	});
 
 	afterEach(async () => {
-		if (api?.shutdown) {
-			await api.shutdown();
-		}
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("Pattern matching with limited API depth", async () => {

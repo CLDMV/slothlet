@@ -1,0 +1,25 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: api_tests/api_test_2379_lazy_takeover_targets/ext/ext.mjs
+ *	@Date: 2026-12-27T10:11:40-08:00 (1798395100)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2027-01-01T09:34:19-08:00 (1798824859)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/**
+ * @fileoverview The mounted module that deletes its own unloaded folder.
+ * @module api_tests/api_test_2379_lazy_takeover_targets/ext/ext
+ */
+
+import { self } from "@cldmv/slothlet/runtime";
+
+export const delOwnBox = () => {
+	delete self.ext.box;
+};

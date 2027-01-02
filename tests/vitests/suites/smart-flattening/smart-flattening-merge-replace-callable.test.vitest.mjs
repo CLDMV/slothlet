@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/smart-flattening/smart-flattening-merge-replace-callable.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/smart-flattening/smart-flattening-merge-replace-callable.test.vitest.mjs
  *	@Date: 2026-10-08T00:00:00-07:00 (1791442800)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-08T00:00:00-07:00 (1791442800)
+ *	@Last modified time: 2027-01-01T09:47:33-08:00 (1798825653)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A root file and a same-named folder that both export a default function resolve the
  * callable slot by collision mode (#584).
@@ -52,12 +53,11 @@ describe.each(getMatrixConfigs())("root file vs same-named folder callable colli
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(Object.entries(EXPECTED))("collision.initial %s", async (initial, { call, shared, keys }) => {
-		api = await slothlet({ ...config, base: BASE, collision: { initial } });
+		api = await slothlet({ ...config, base: BASE, api: { collision: { mode: { initial } } } });
 		await api.services;
 		expect(await api.services()).toBe(call);
 		expect(await api.services.shared()).toBe(shared);
@@ -82,15 +82,18 @@ describe.each(getMatrixConfigs())("root callable file vs same-named plain folder
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each(Object.entries(PLAIN_FOLDER_EXPECTED))("collision.initial %s", async (initial, { call, keys }) => {
 		api = await slothlet({
 			...config,
 			base: path.join(TEST_DIRS.SMART_FLATTEN, "api_smart_flatten_callable_file_plain_folder"),
-			collision: { initial }
+			api: {
+				collision: {
+					mode: { initial }
+				}
+			}
 		});
 		await api.services;
 		if (call === null) {

@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/context/class-instance-chain-blowup.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/context/class-instance-chain-blowup.test.vitest.mjs
  *	@Date: 2026-05-31T08:04:06-07:00 (1780239846)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:01-07:00 (1791090901)
+ *	@Last modified time: 2027-01-01T09:43:53-08:00 (1798825433)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Regression test for #124 — async runtime double-wraps chainable class instances.
  *
@@ -47,10 +48,7 @@ describe("Async chainable class-instance wrapping (#124)", () => {
 		});
 
 		afterEach(async () => {
-			if (api?.shutdown) {
-				await api.shutdown();
-			}
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("chained builder calls return the correct accumulated result", async () => {

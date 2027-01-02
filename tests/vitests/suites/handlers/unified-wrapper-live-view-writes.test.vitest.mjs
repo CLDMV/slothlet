@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/handlers/unified-wrapper-live-view-writes.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/handlers/unified-wrapper-live-view-writes.test.vitest.mjs
  *	@Date: 2026-09-28T06:11:59-07:00 (1790601119)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:04-07:00 (1791090904)
+ *	@Last modified time: 2027-01-01T09:44:39-08:00 (1798825479)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Regression coverage for #495 — object- and function-valued writes through a live
  * view (a wrap-on-set graft, including one hung off an `api.slothlet.api.add()`-mounted leaf) must
@@ -52,7 +53,7 @@ const ROUTES = {
 	},
 	"api.add()-mounted leaf": {
 		async setup(api) {
-			await api.slothlet.api.add("devices.d1", DEVICE_DIR, { moduleID: "device-d1" });
+			await api.slothlet.api.add("devices.d1", DEVICE_DIR, { id: "device-d1" });
 			const raw = await api.devices.d1.session.open();
 			return {
 				raw,
@@ -69,15 +70,14 @@ describe.each(["eager", "lazy"])("UnifiedWrapper > live view object/function wri
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	describe.each(Object.keys(ROUTES))("%s", (routeName) => {
 		const route = ROUTES[routeName];
 
 		const boot = async (extra = {}) => {
-			api = await slothlet({ base: BASE, mode, permissions: { defaultPolicy: "allow" }, ...extra });
+			api = await slothlet({ base: BASE, mode, permissions: { policy: "allow" }, ...extra });
 			return route.setup(api);
 		};
 
@@ -238,8 +238,7 @@ describe("UnifiedWrapper > live view object/function writes (#495) — permissio
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("read gating still applies to a value that was written through the view", async () => {
@@ -247,8 +246,10 @@ describe("UnifiedWrapper > live view object/function writes (#495) — permissio
 			base: BASE,
 			mode: "eager",
 			permissions: {
-				defaultPolicy: "allow",
-				readGating: true,
+				policy: "allow",
+				gating: {
+					read: true
+				},
 				rules: [{ caller: "untrusted.**", target: "store.**", effect: "deny" }]
 			}
 		});
@@ -265,7 +266,7 @@ describe("UnifiedWrapper > live view object/function writes (#495) — permissio
 	});
 
 	it("an object write against a frozen underlying object throws instead of silently reporting success", async () => {
-		api = await slothlet({ base: BASE, mode: "eager", permissions: { defaultPolicy: "allow" } });
+		api = await slothlet({ base: BASE, mode: "eager", permissions: { policy: "allow" } });
 		const raw = await api.store.assign();
 		const before = raw.deviceFeatures;
 		Object.freeze(raw);
@@ -279,16 +280,17 @@ describe("UnifiedWrapper > live view object/function writes (#495) — permissio
 	});
 
 	it("a write through a stale view of a removed module does not reach the old underlying object", async () => {
-		api = await slothlet({ base: BASE, mode: "eager", permissions: { defaultPolicy: "allow" } });
-		await api.slothlet.api.add("devices.d1", DEVICE_DIR, { moduleID: "device-d1" });
+		api = await slothlet({ base: BASE, mode: "eager", permissions: { policy: "allow" } });
+		await api.slothlet.api.add("devices.d1", DEVICE_DIR, { id: "device-d1" });
 		const conn = await api.devices.d1.session.open();
 		const staleView = api.devices.d1.connection;
 
 		await api.slothlet.api.remove("device-d1");
 
-		// Removal invalidates the view and drops its live impl; a write through a retained stale
-		// reference must not silently mutate the object the removed module used to publish.
-		expect(resolveWrapper(staleView).____slothletInternal.impl).toBeNull();
+		// Removal invalidates the view; the ruling of 2026-12-28 keeps what it held for a kept read,
+		// and a write through a retained stale reference must not silently mutate the object the
+		// removed module used to publish.
+		expect(resolveWrapper(staleView).____slothletInternal.invalid).toBe(true);
 		expect(() => {
 			staleView.deviceFeatures = ["late"];
 		}).not.toThrow();
@@ -297,7 +299,7 @@ describe("UnifiedWrapper > live view object/function writes (#495) — permissio
 	});
 
 	it("a child adopted onto the view by an internal eager re-adopt is still served after adoption moved it off impl", async () => {
-		api = await slothlet({ base: BASE, mode: "eager", permissions: { defaultPolicy: "allow" } });
+		api = await slothlet({ base: BASE, mode: "eager", permissions: { policy: "allow" } });
 		await api.store.assign();
 		const xWrapper = resolveWrapper(api.store.x);
 
@@ -311,7 +313,7 @@ describe("UnifiedWrapper > live view object/function writes (#495) — permissio
 	});
 
 	it("an object write onto an ORDINARY (non-live) namespace still stores a userAssigned wrapper on the namespace", async () => {
-		api = await slothlet({ base: BASE, mode: "eager", permissions: { defaultPolicy: "allow" } });
+		api = await slothlet({ base: BASE, mode: "eager", permissions: { policy: "allow" } });
 
 		const extra = { a: 1 };
 		api.store.extra = extra;
@@ -324,8 +326,8 @@ describe("UnifiedWrapper > live view object/function writes (#495) — permissio
 	});
 
 	it("the view assigned on an api.add()-mounted leaf keeps its writes, and stays two-way, across a reload of that module", async () => {
-		api = await slothlet({ base: BASE, mode: "eager", permissions: { defaultPolicy: "allow" } });
-		await api.slothlet.api.add("devices.d1", DEVICE_DIR, { moduleID: "device-d1" });
+		api = await slothlet({ base: BASE, mode: "eager", permissions: { policy: "allow" } });
+		await api.slothlet.api.add("devices.d1", DEVICE_DIR, { id: "device-d1" });
 		const conn = await api.devices.d1.session.open();
 
 		api.devices.d1.connection.deviceFeatures = ["cmd"];
@@ -348,7 +350,7 @@ describe("UnifiedWrapper > live view object/function writes (#495) — permissio
 	});
 
 	it("the wrap-on-set view keeps its writes across a selective reload of its owning module", async () => {
-		api = await slothlet({ base: BASE, mode: "eager", permissions: { defaultPolicy: "allow" } });
+		api = await slothlet({ base: BASE, mode: "eager", permissions: { policy: "allow" } });
 		const raw = await api.store.assign();
 
 		api.store.x.deviceFeatures = ["cmd"];

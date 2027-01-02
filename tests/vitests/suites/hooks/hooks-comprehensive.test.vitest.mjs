@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/hooks/hooks-comprehensive.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/hooks/hooks-comprehensive.test.vitest.mjs
  *	@Date: 2026-01-12T23:44:38-08:00 (1768290278)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:07-07:00 (1791090907)
+ *	@Last modified time: 2027-01-01T09:44:50-08:00 (1798825490)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Vitest tests for comprehensive hook system scenarios.
  * @module tests/vitests/processed/hooks/hooks-comprehensive.test.vitest
@@ -47,15 +48,17 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hooks Comprehensiv
 		api = await slothlet({
 			...config,
 			base: TEST_DIRS.API_TEST,
-			collision: { initial: "replace", api: "replace" } // Use folder version, ignore file collisions
+			api: {
+				collision: {
+					mode: { initial: "replace", api: "replace" }
+				}
+			}
+			// Use folder version, ignore file collisions
 		});
 	});
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		slothlet = null;
 	});
 
@@ -377,9 +380,14 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hooks Comprehensiv
 			base: TEST_DIRS.API_TEST,
 			hook: {
 				enabled: true,
-				suppressErrors: true
+				errors: true
 			},
-			collision: { initial: "replace", api: "replace" } // Use folder version, ignore file collisions
+			api: {
+				collision: {
+					mode: { initial: "replace", api: "replace" }
+				}
+			}
+			// Use folder version, ignore file collisions
 		});
 
 		// Error-throwing before hook
@@ -417,9 +425,14 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hooks Comprehensiv
 			base: TEST_DIRS.API_TEST,
 			hook: {
 				enabled: true,
-				suppressErrors: true
+				errors: true
 			},
-			collision: { initial: "replace", api: "replace" } // Use folder version, ignore file collisions
+			api: {
+				collision: {
+					mode: { initial: "replace", api: "replace" }
+				}
+			}
+			// Use folder version, ignore file collisions
 		});
 
 		// Error-throwing before hook
@@ -497,7 +510,12 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hooks Comprehensiv
 			hook: {
 				enabled: false
 			},
-			collision: { initial: "replace", api: "replace" } // Use folder version, ignore file collisions
+			api: {
+				collision: {
+					mode: { initial: "replace", api: "replace" }
+				}
+			}
+			// Use folder version, ignore file collisions
 		});
 
 		let hookExecuted = false;
@@ -525,7 +543,12 @@ describe.each(getMatrixConfigs({ hook: { enabled: true } }))("Hooks Comprehensiv
 			hook: {
 				enabled: false
 			},
-			collision: { initial: "replace", api: "replace" } // Use folder version, ignore file collisions
+			api: {
+				collision: {
+					mode: { initial: "replace", api: "replace" }
+				}
+			}
+			// Use folder version, ignore file collisions
 		});
 
 		let hookExecuted = false;

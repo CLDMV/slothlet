@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/runtime/self-member-cycle.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/runtime/self-member-cycle.test.vitest.mjs
  *	@Date: 2026-11-01T17:14:13-08:00 (1793582053)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-01T18:28:04-08:00 (1793586484)
+ *	@Last modified time: 2027-01-01T09:47:27-08:00 (1798825647)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -33,6 +33,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import slothlet from "@cldmv/slothlet";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const FIXTURE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_self_member_cycle");
 
@@ -50,8 +51,7 @@ describe.each(CONFIGS)("a cyclic member read through self (#688) — $mode / $ru
 
 	afterEach(async () => {
 		delete globalThis[STASH];
-		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -74,17 +74,24 @@ describe.each(CONFIGS)("a cyclic member read through self (#688) — $mode / $ru
 	 */
 	async function load(options) {
 		api = await slothlet({ base: path.join(FIXTURE, "maker"), mode, runtime, silent: true, ...options });
-		await api.slothlet.api.add("reader", path.join(FIXTURE, "reader"), { moduleID: "reader" });
+		await api.slothlet.api.add("reader", path.join(FIXTURE, "reader"), { id: "reader" });
 		return api.m.make();
 	}
 
 	it.each([
 		["on", { permissions: {} }],
 		["off", {}]
-	])("hands back the same view on every lap, so deep equality terminates (permissions %s)", async (_label, options) => {
-		await load(options);
-		expect(api.reader.r.cycle()).toEqual({ lap: true, laps: true, twoStep: true, reread: true, deepEqual: true });
-	});
+	])(
+		"hands back the same view on every lap, so deep equality terminates (permissions %s)",
+		async (_label, options) => {
+			await load(options);
+			expect(api.reader.r.cycle()).toEqual({ lap: true, laps: true, twoStep: true, reread: true, deepEqual: true });
+			// The first deep compare walks the views cold: node's own first attempt runs with cycle detection off and
+			// reads through the views millions of times before it memoizes (#2417). The row keeps its own budget above
+			// the default, and still fails on a real regression to the walk.
+		},
+		180000
+	);
 
 	it.each([
 		["on", { permissions: {} }],
@@ -102,6 +109,11 @@ describe.each(CONFIGS)("a cyclic member read through self (#688) — $mode / $ru
 		expect(conn.self.self).toBe(conn.self);
 	});
 
+	it("reads the cycle with its identity from a module after the folder add (#2009)", async () => {
+		await load({ permissions: {} });
+		expect(await api.reader.r.identity()).toEqual({ selfIsSelf: true, loopBackIsSelf: true, twoReadsSameView: true });
+	});
+
 	it("refuses a write round the cycle to a module that does not own it", async () => {
 		await load({ permissions: {} });
 		expect(api.reader.r.writeLap()).toBe("LOOSE_SET_NOT_OWNED");
@@ -110,7 +122,7 @@ describe.each(CONFIGS)("a cyclic member read through self (#688) — $mode / $ru
 	it("refuses a write round the cycle made later with no module behind it, held to the reader", async () => {
 		await load({ permissions: {} });
 		api.reader.r.stashLap(STASH);
-		expect(writeStashed()).toBe("RUNTIME_NO_ACTIVE_CONTEXT_SELF");
+		expect(writeStashed()).toBe("LOOSE_SET_NOT_OWNED");
 		expect(api.things.x.conn.later).toBeUndefined();
 	});
 
@@ -122,7 +134,7 @@ describe.each(CONFIGS)("a cyclic member read through self (#688) — $mode / $ru
 	});
 
 	it("keeps a view per path for one object at two paths that are no cycle, each held to its own path", async () => {
-		await load({ permissions: { rules: [{ caller: "reader.**", target: "things.x.conn.self.open.**:write", effect: "allow" }] } });
+		await load({ permissions: { rules: [{ caller: "reader.**", target: "things.x.conn.open.**:write", effect: "allow" }] } });
 		expect(api.reader.r.writeShared()).toEqual({
 			same: false,
 			viaOpen: "done",

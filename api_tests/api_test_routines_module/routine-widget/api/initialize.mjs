@@ -1,21 +1,21 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /api/initialize.mjs
+ *	@Filename: api/initialize.mjs
  *	@Date: 2026-09-14T15:15:27-07:00 (1789424127)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:28:02-07:00 (1791091682)
+ *	@Last modified time: 2027-01-01T09:39:34-08:00 (1798825174)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
  * @fileoverview Leaf matched by a configured `initialize` routine, used to verify that mounting a
- * module via `api.modules.addModule()`/`addModules()` installs the routine's stacked callable at the
+ * module via `api.modules.add()`/`addModules()` installs the routine's stacked callable at the
  * mounted leaf's composed path (#362 — the mount path previously never called rebuildStacks()).
  * @module api_test_routines_module.routine-widget.initialize
  */

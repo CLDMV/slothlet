@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/smart-flattening/smart-flattening-edge-cases.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/smart-flattening/smart-flattening-edge-cases.test.vitest.mjs
  *	@Date: 2026-01-12T23:44:38-08:00 (1768290278)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:22-07:00 (1791090922)
+ *	@Last modified time: 2027-01-01T09:47:32-08:00 (1798825652)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -32,32 +32,13 @@ import slothlet from "@cldmv/slothlet";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getMatrixConfigs, API_TEST_BASE } from "../../setup/vitest-helper.mjs";
+import { materialize } from "../../setup/flow.mjs";
+import { isValidFolderType } from "../../setup/path-walk.mjs";
 
 const FULL_MATRIX = getMatrixConfigs({});
 
 const _filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(_filename);
-
-/**
- * In lazy mode, folders are represented as functions, while in eager mode they are objects.
- * This helper checks if a value is a valid folder type for the current mode.
- */
-function isValidFolderType(value, mode) {
-	if (mode === "lazy") {
-		return typeof value === "function" || typeof value === "object";
-	} else {
-		return typeof value === "object";
-	}
-}
-
-/**
- * Helper function to trigger materialization in lazy mode
- */
-async function materialize(func, ...args) {
-	if (typeof func === "function") {
-		await func(...args);
-	}
-}
 
 describe.each(FULL_MATRIX)("Smart Flattening Edge Cases - $name", ({ name: ___name, config }) => {
 	test("Nested API paths with flattening", async () => {

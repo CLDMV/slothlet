@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/typescript/typescript-cache-write-error.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/typescript/typescript-cache-write-error.test.vitest.mjs
  *	@Date: 2026-05-30T00:06:52-07:00 (1780124812)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:23-07:00 (1791090923)
+ *	@Last modified time: 2027-01-01T09:47:37-08:00 (1798825657)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -47,7 +47,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 	};
 });
 
-const { writeTransformedToCache } = await import("@cldmv/slothlet/processors/typescript");
+const { writeTransformedToCache } = await import("#processors/typescript");
 
 describe("writeTransformedToCache — non-EEXIST cache-write error", () => {
 	const tempRoot = makeTestTmpDirSync("cachewrite");

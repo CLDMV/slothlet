@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/context/context-live-multi-instance-identity.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/context/context-live-multi-instance-identity.test.vitest.mjs
  *	@Date: 2026-10-09T18:00:00-07:00 (1791594000)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-09T18:00:00-07:00 (1791594000)
+ *	@Last modified time: 2027-01-01T09:43:56-08:00 (1798825436)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -20,7 +20,7 @@
  * The live runtime keeps the active instance in one field shared by every instance, and restores it in
  * settle order. When an earlier call of an instance settles while a later one is still suspended, the
  * field goes back to whatever was active before — another instance. Readers that take no instance id
- * (`self`, `context`, the boundary pinner) and the instance's own `lockCaller()` / `metadata.self()`
+ * (`self`, `context`, the boundary pinner) and the instance's own `pin()` / `metadata.self()`
  * then resolved against that other instance. Each must resolve against the instance whose module is
  * running.
  *
@@ -34,7 +34,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, afterEach, beforeAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { getMatrixConfigs, getBrowserMatrixConfigs, getManifest, makeBrowserConfig } from "../../setup/vitest-helper.mjs";
+import { getMatrixConfigs, getManifest, makeBrowserConfig, getBrowserMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { gatePair } from "../../setup/gate.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../../../../api_tests/api_test_live_caller_identity");
@@ -52,16 +53,6 @@ beforeAll(async () => {
 	MANIFEST = await getManifest(ROOT);
 	SECOND_MANIFEST = await getManifest(SECOND);
 });
-
-/**
- * A promise and the function that releases it.
- * @returns {[Promise<void>, Function]} Gate and release.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => (release = resolve));
-	return [promise, release];
-}
 
 /**
  * Let every pending microtask and one timer turn run.
@@ -100,13 +91,19 @@ describe.each(PLATFORMS)(
 		 */
 		async function create(dir, manifest, tag) {
 			const base = browser ? makeBrowserConfig(config, dir, manifest) : { ...config, base: dir };
-			const api = await slothlet({ ...base, silent: true, context: { tag }, hook: { enabled: true } });
+			const api = await slothlet({
+				...base,
+				silent: true,
+				context: { tag },
+				hook: { enabled: true },
+				permissions: { mode: "off", rules: [{ caller: "d.resume", target: "slothlet.pin", effect: "allow" }] }
+			});
 			instances.push(api);
 			return api;
 		}
 
 		/**
-		 * Pin every function argument of a `svc` call with this instance's `lockCaller`, from an around hook,
+		 * Pin every function argument of a `svc` call with this instance's `pin`, from an around hook,
 		 * and record what the hook saw.
 		 * @param {object} api - Instance api.
 		 * @returns {Array<{hookCaller: string|null, lockCallerPinned: boolean}>} The records, filled as calls run.
@@ -114,19 +111,19 @@ describe.each(PLATFORMS)(
 		function pinServiceCallbacks(api) {
 			const seen = [];
 			api.slothlet.hook.on("svc.**:around", ({ args, next, caller }) => {
-				const pinned = args.map((arg) => (typeof arg === "function" ? api.slothlet.lockCaller(arg) : arg));
-				seen.push({ hookCaller: caller?.apiPath ?? null, lockCallerPinned: pinned.some((fn, index) => fn !== args[index]) });
+				const pinned = args.map((arg) => (typeof arg === "function" ? api.slothlet.pin(arg) : arg));
+				seen.push({ hookCaller: caller?.path.join(".") ?? null, lockCallerPinned: pinned.some((fn, index) => fn !== args[index]) });
 				return next(pinned);
 			});
 			return seen;
 		}
 
-		it("after an earlier call settles, self, context, metadata.self() and lockCaller() resolve against the resumed call's instance", async () => {
+		it("after an earlier call settles, self, context, metadata.self() and pin() resolve against the resumed call's instance", async () => {
 			await create(SECOND, SECOND_MANIFEST, "second"); // created first: the instance the field rests on
 			const api = await create(ROOT, MANIFEST, "main");
 			const seen = pinServiceCallbacks(api);
-			const [aGate, releaseA] = gate();
-			const [dGate, releaseD] = gate();
+			const [aGate, releaseA] = gatePair();
+			const [dGate, releaseD] = gatePair();
 			const a = api.a.slow(aGate); // settles first, restoring the field to the other instance
 			await turn();
 			const d = api.d.resume(dGate);
@@ -142,9 +139,9 @@ describe.each(PLATFORMS)(
 			const second = await create(SECOND, SECOND_MANIFEST, "second");
 			const api = await create(ROOT, MANIFEST, "main");
 			pinServiceCallbacks(api);
-			const [gGate, releaseG] = gate();
-			const [aGate, releaseA] = gate();
-			const [dGate, releaseD] = gate();
+			const [gGate, releaseG] = gatePair();
+			const [aGate, releaseA] = gatePair();
+			const [dGate, releaseD] = gatePair();
 			const held = second.g.hold(gGate);
 			await turn();
 			const a = api.a.slow(aGate);
@@ -166,8 +163,8 @@ describe.each(PLATFORMS)(
 			const other = await create(ROOT, MANIFEST, "other");
 			pinServiceCallbacks(first);
 			pinServiceCallbacks(other);
-			const [firstGate, releaseFirst] = gate();
-			const [otherGate, releaseOther] = gate();
+			const [firstGate, releaseFirst] = gatePair();
+			const [otherGate, releaseOther] = gatePair();
 			const fromFirst = first.d.resume(firstGate);
 			await turn();
 			const fromOther = other.d.resume(otherGate); // entered last: the field names `other`
@@ -181,8 +178,8 @@ describe.each(PLATFORMS)(
 		it("control: one instance on its own resolves the same way", async () => {
 			const api = await create(ROOT, MANIFEST, "main");
 			pinServiceCallbacks(api);
-			const [aGate, releaseA] = gate();
-			const [dGate, releaseD] = gate();
+			const [aGate, releaseA] = gatePair();
+			const [dGate, releaseD] = gatePair();
 			const a = api.a.slow(aGate);
 			await turn();
 			const d = api.d.resume(dGate);

@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/permissions/permissions-caller-supplied-forged.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/permissions/permissions-caller-supplied-forged.test.vitest.mjs
  *	@Date: 2026-10-17T00:00:00-07:00 (1792220400)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-17T00:00:00-07:00 (1792220400)
+ *	@Last modified time: 2027-01-01T09:46:00-08:00 (1798825560)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #597 — code placed on a leaf's caller is attribution only: the leaf stays its ceiling everywhere.
  *
@@ -38,6 +39,8 @@ const DIR = TEST_DIRS.API_TEST_CALLER_SUPPLIED_FORGED;
 
 /** Deny by default; the vault's secret is the victim's alone. */
 const RULES = [
+	// Code from strings is a built-in capability (D4 ruling part 1); this suite is about where such code is placed.
+	{ caller: "**", target: "capability:code", effect: "allow" },
 	{ caller: "victim.**", target: "vault.secret.secret", effect: "allow" },
 	{ caller: "victim.**", target: "attacker.**", effect: "allow" },
 	{ caller: "victim.**", target: "slothlet.permissions.principal.**", effect: "allow" },
@@ -47,7 +50,7 @@ const RULES = [
 
 /** The victim receives `vault.leak` in full; the attacker is refused it. */
 const EVENTS = {
-	default: "notify",
+	policy: "notify",
 	rules: [
 		{ caller: "victim.**", event: "vault.leak", effect: "allow" },
 		{ caller: "attacker.**", event: "vault.leak", effect: "deny" }
@@ -58,8 +61,7 @@ describe.each(getMatrixConfigs())("Permissions > code placed on a caller keeps t
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -71,9 +73,9 @@ describe.each(getMatrixConfigs())("Permissions > code placed on a caller keeps t
 			...config,
 			base: path.join(DIR, "base"),
 			hook: true,
-			permissions: { defaultPolicy: "deny", rules: RULES, events: EVENTS }
+			permissions: { policy: "deny", rules: RULES, events: EVENTS }
 		});
-		await api.slothlet.api.add("attacker", path.join(DIR, "attacker"), { moduleID: "attacker-mod" });
+		await api.slothlet.api.add("attacker", path.join(DIR, "attacker"), { id: "attacker-mod" });
 		return api;
 	};
 
@@ -100,7 +102,7 @@ describe.each(getMatrixConfigs())("Permissions > code placed on a caller keeps t
 		await build();
 		expect(await api.victim.caller.registerRoles()).toBe(true);
 		const outcome = await withSuppressedSlothletErrorOutput(() => api.victim.caller.callAttacker("unregisterRoles"));
-		expect(outcome).toEqual({ ok: false, code: "PRINCIPAL_NOT_OWNER" });
+		expect(outcome).toEqual({ ok: false, code: "PERMISSION_PRINCIPAL_NOT_OWNER" });
 		expect(await api.victim.caller.hasRoles()).toBe(true);
 	});
 

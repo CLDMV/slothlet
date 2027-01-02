@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/context/eventemitter-multi-register-and-isolation.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/context/eventemitter-multi-register-and-isolation.test.vitest.mjs
  *	@Date: 2026-05-27T11:22:33-07:00 (1779906153)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:01-07:00 (1791090901)
+ *	@Last modified time: 2027-01-01T09:44:00-08:00 (1798825440)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Regression tests for two specific bug classes in
  * `src/lib/helpers/eventemitter-context.mjs`:
@@ -59,7 +60,7 @@ describe("EventEmitter — multi-register count + cross-emitter isolation", () =
 		});
 	});
 	afterAll(async () => {
-		await api?.shutdown?.();
+		await shutdownTestApi(api);
 	});
 
 	// ─── Multi-registration: matches Node's count-based semantics ───────────

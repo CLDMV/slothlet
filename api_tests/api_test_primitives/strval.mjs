@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /api_tests/api_test_primitives/strval.mjs
+ *	@Filename: api_tests/api_test_primitives/strval.mjs
  *	@Date: 2026-02-26T06:59:00-08:00 (1772117940)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:14:41-07:00 (1791090881)
+ *	@Last modified time: 2027-01-01T09:38:50-08:00 (1798825130)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -18,7 +18,7 @@
  * @module api_test_primitives.strval
  * @memberof module:api_test_primitives
  * @example
- * // api.strval.__type === "string"
+ * // api.slothlet.node(api.strval).type === "data"
  */
 /**
  * @namespace strval

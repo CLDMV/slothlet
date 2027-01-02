@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/runtime/self-assign-wrap.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/runtime/self-assign-wrap.test.vitest.mjs
  *	@Date: 2026-05-12T22:20:24-07:00 (1778649624)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:22-07:00 (1791090922)
+ *	@Last modified time: 2027-01-01T09:47:26-08:00 (1798825646)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Stage 3 tests for wrap-on-set behavior of `self.X = …`.
  *
@@ -39,15 +40,13 @@ describe("self.X = ... (Stage 3: wrap-on-set)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) {
-			await api.slothlet.shutdown();
-		}
+		await shutdownTestApi(api);
 	});
 
 	it("wraps an assigned function in a UnifiedWrapper", async () => {
-		api = await slothlet({ base: "./api_tests/api_test", mode: "eager" });
+		api = await slothlet({ base: "./api_tests/api_test", mode: "eager", scope: { isolation: "partial" } });
 
-		await api.slothlet.run({}, () => {
+		await api.slothlet.context.run({}, () => {
 			self.computeBase = (a, b) => a + b;
 		});
 
@@ -60,9 +59,9 @@ describe("self.X = ... (Stage 3: wrap-on-set)", () => {
 	});
 
 	it("wraps an assigned plain object in a UnifiedWrapper", async () => {
-		api = await slothlet({ base: "./api_tests/api_test", mode: "eager" });
+		api = await slothlet({ base: "./api_tests/api_test", mode: "eager", scope: { isolation: "partial" } });
 
-		await api.slothlet.run({}, () => {
+		await api.slothlet.context.run({}, () => {
 			self.config = { timeout: 5000, retries: 3 };
 		});
 
@@ -72,9 +71,9 @@ describe("self.X = ... (Stage 3: wrap-on-set)", () => {
 	});
 
 	it("stores primitives verbatim (no wrapping)", async () => {
-		api = await slothlet({ base: "./api_tests/api_test", mode: "eager" });
+		api = await slothlet({ base: "./api_tests/api_test", mode: "eager", scope: { isolation: "partial" } });
 
-		await api.slothlet.run({}, () => {
+		await api.slothlet.context.run({}, () => {
 			self.maxRetries = 5;
 			self.appName = "demo";
 			self.flags = null;

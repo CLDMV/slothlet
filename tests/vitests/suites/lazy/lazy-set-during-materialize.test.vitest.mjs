@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/lazy/lazy-set-during-materialize.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/lazy/lazy-set-during-materialize.test.vitest.mjs
  *	@Date: 2026-10-02T09:52:29-07:00 (1790959949)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:28:33-07:00 (1791091713)
+ *	@Last modified time: 2027-01-01T09:45:01-08:00 (1798825501)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Regression coverage (#543): a value assigned to a lazy namespace while its materialization is
  * in flight must survive once the materialization settles, alongside the module's own children — whether the
@@ -42,8 +43,7 @@ describe.each(getMatrixConfigs())("values set on a lazy namespace during its mat
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each([
@@ -51,8 +51,8 @@ describe.each(getMatrixConfigs())("values set on a lazy namespace during its mat
 		["a namespace placed by a forceOverwrite add", true, "shadow-open"]
 	])("keeps a primitive, a plain object and a function set on %s while it materializes", async (_label, overwrite, lockResult) => {
 		api = await slothlet({ ...config, base: BASE, silent: true });
-		await api.slothlet.api.add("launcher", EXT, { moduleID: "launcher" });
-		if (overwrite) await api.slothlet.api.add("launcher.session", SHADOW, { moduleID: "shadow", forceOverwrite: true });
+		await api.slothlet.api.add("launcher", EXT, { id: "launcher" });
+		if (overwrite) await api.slothlet.api.add("launcher.session", SHADOW, { id: "shadow", collision: { force: true } });
 		// Materialize the parent, so `vault` below is the namespace's own wrapper rather than a waiting proxy.
 		await api.launcher.session.store.create();
 

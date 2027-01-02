@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/context/auto-context-propagation.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/context/auto-context-propagation.test.vitest.mjs
  *	@Date: 2026-01-12T23:44:38-08:00 (1768290278)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:01-07:00 (1791090901)
+ *	@Last modified time: 2027-01-01T09:43:51-08:00 (1798825431)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Test automatic EventEmitter context propagation across all matrix configurations
  *
@@ -54,10 +55,7 @@ describe("Auto Context Propagation", () => {
 				await serverHandle.close();
 			}
 			serverHandle = null;
-			if (api?.shutdown) {
-				await api.shutdown();
-			}
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("should preserve context automatically in EventEmitter callbacks", async () => {
@@ -67,7 +65,7 @@ describe("Auto Context Propagation", () => {
 			// V3: Use context.diagnostics() API
 			const contextDiag = api.slothlet.context.diagnostics();
 			expect(contextDiag).toBeTruthy();
-			expect(contextDiag.instanceID).toBeTruthy();
+			expect(contextDiag.instance).toBeTruthy();
 
 			// Skip test if TCP module not available (e.g., in MIXED configurations with limited depth)
 			if (!api.tcp) {

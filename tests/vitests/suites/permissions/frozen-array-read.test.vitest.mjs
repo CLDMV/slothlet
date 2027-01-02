@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/permissions/frozen-array-read.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/permissions/frozen-array-read.test.vitest.mjs
  *	@Date: 2026-10-24T14:33:07-07:00 (1792877587)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-24T14:57:30-07:00 (1792879050)
+ *	@Last modified time: 2027-01-01T09:45:40-08:00 (1798825540)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A frozen array of objects a module holds reads as plain JS through `self`, with the permission
  * system on as with it off (#655).
@@ -47,12 +48,11 @@ describe.each(getMatrixConfigs({}))("frozen array read (#655) > Config: $name", 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it.each([
-		["on", { permissions: { defaultPolicy: "allow" } }],
+		["on", { permissions: { policy: "allow" } }],
 		["off", {}]
 	])("another module reads a frozen array of objects as plain JS (permissions %s)", async (_label, options) => {
 		api = await slothlet({ ...config, base: BASE, silent: true, ...options });

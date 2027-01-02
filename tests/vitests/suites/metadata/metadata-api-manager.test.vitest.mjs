@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/metadata/metadata-api-manager.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/metadata/metadata-api-manager.test.vitest.mjs
  *	@Date: 2026-01-25T13:23:08-08:00 (1769376188)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:11-07:00 (1791090911)
+ *	@Last modified time: 2027-01-01T09:45:17-08:00 (1798825517)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests for metadata behavior with API Manager (add/remove).
  *
@@ -40,9 +41,7 @@ describe.each(getMatrixConfigs())("Metadata API Manager > Config: '$name'", ({ c
 	});
 
 	afterEach(async () => {
-		if (api?.shutdown) {
-			await api.shutdown();
-		}
+		await shutdownTestApi(api);
 	});
 
 	describe("api.add() Metadata Behavior", () => {
@@ -55,11 +54,12 @@ describe.each(getMatrixConfigs())("Metadata API Manager > Config: '$name'", ({ c
 			});
 
 			await materialize(api, "newApi.config.settings.getPluginConfig");
-			const meta = api.newApi.config.settings.getPluginConfig.__metadata;
+			const meta = api.slothlet.metadata.get(api.newApi.config.settings.getPluginConfig);
+			const metaNode = api.slothlet.node(api.newApi.config.settings.getPluginConfig);
 
 			expect(meta.added).toBe(true);
 			expect(meta.timestamp).toBeDefined();
-			expect(meta.moduleID).toContain("newApi");
+			expect(metaNode.module).toContain("newApi");
 		});
 
 		it("should support multiple add() calls with different metadata", async () => {
@@ -80,8 +80,8 @@ describe.each(getMatrixConfigs())("Metadata API Manager > Config: '$name'", ({ c
 			await materialize(api, "api1.config.settings.getPluginConfig");
 			await materialize(api, "api2.config.settings.getPluginConfig");
 
-			const meta1 = api.api1.config.settings.getPluginConfig.__metadata;
-			const meta2 = api.api2.config.settings.getPluginConfig.__metadata;
+			const meta1 = api.slothlet.metadata.get(api.api1.config.settings.getPluginConfig);
+			const meta2 = api.slothlet.metadata.get(api.api2.config.settings.getPluginConfig);
 
 			expect(meta1.name).toBe("api1");
 			expect(meta1.order).toBe(1);
@@ -119,12 +119,10 @@ describe.each(getMatrixConfigs())("Metadata API Manager > Config: '$name'", ({ c
 			});
 
 			await materialize(api, "keep.config.settings.getPluginConfig");
-			const ____metaBefore = api.keep.config.settings.getPluginConfig.__metadata;
 
 			await api.slothlet.api.remove("remove");
 
 			await materialize(api, "keep.config.settings.getPluginConfig");
-			const ____metaAfter = api.keep.config.settings.getPluginConfig.__metadata;
 		});
 	});
 
@@ -138,7 +136,8 @@ describe.each(getMatrixConfigs())("Metadata API Manager > Config: '$name'", ({ c
 			});
 
 			await materialize(api, "replaceable.config.settings.getPluginConfig");
-			const meta1 = api.replaceable.config.settings.getPluginConfig.__metadata;
+			const meta1 = api.slothlet.metadata.get(api.replaceable.config.settings.getPluginConfig);
+			const meta1Node = api.slothlet.node(api.replaceable.config.settings.getPluginConfig);
 			expect(meta1.version).toBe("1.0.0");
 
 			await api.slothlet.api.remove("replaceable");
@@ -150,11 +149,12 @@ describe.each(getMatrixConfigs())("Metadata API Manager > Config: '$name'", ({ c
 			});
 
 			await materialize(api, "replaceable.config.settings.getPluginConfig");
-			const meta2 = api.replaceable.config.settings.getPluginConfig.__metadata;
+			const meta2 = api.slothlet.metadata.get(api.replaceable.config.settings.getPluginConfig);
+			const meta2Node = api.slothlet.node(api.replaceable.config.settings.getPluginConfig);
 
 			expect(meta2.version).toBe("2.0.0");
 			expect(meta2.iteration).toBe(2);
-			expect(meta2.moduleID).not.toBe(meta1.moduleID); // New moduleID
+			expect(meta2Node.module).not.toBe(meta1Node.module); // New moduleID
 		});
 	});
 
@@ -171,7 +171,7 @@ describe.each(getMatrixConfigs())("Metadata API Manager > Config: '$name'", ({ c
 				});
 
 				await materialize(api, "cycled.config.settings.getPluginConfig");
-				const meta = api.cycled.config.settings.getPluginConfig.__metadata;
+				const meta = api.slothlet.metadata.get(api.cycled.config.settings.getPluginConfig);
 				expect(meta.cycle).toBe(i);
 
 				if (i < cycles) {
@@ -181,7 +181,7 @@ describe.each(getMatrixConfigs())("Metadata API Manager > Config: '$name'", ({ c
 			}
 
 			// Final state
-			const finalMeta = api.cycled.config.settings.getPluginConfig.__metadata;
+			const finalMeta = api.slothlet.metadata.get(api.cycled.config.settings.getPluginConfig);
 			expect(finalMeta.cycle).toBe(cycles);
 		});
 	});
@@ -222,7 +222,12 @@ describe.each(getMatrixConfigs())("Metadata API Manager > Config: '$name'", ({ c
 			expect(metadata).toBeDefined();
 			expect(metadata.addedViaInternal).toBe(true);
 			expect(metadata.timestamp).toBeDefined();
-			expect(metadata.apiPath).toBe("internalAdd.config.settings.getPluginConfig");
+			expect(api.slothlet.node(api.internalAdd.config.settings.getPluginConfig).path).toEqual([
+				"internalAdd",
+				"config",
+				"settings",
+				"getPluginConfig"
+			]);
 		});
 
 		it("should reflect user metadata set via external API in internal API", async () => {
@@ -256,7 +261,7 @@ describe.each(getMatrixConfigs())("Metadata API Manager > Config: '$name'", ({ c
 
 			// Should be undefined via internal API
 			metadata = await api.metadataTestHelper.getMetadata("removableInternal.config.settings.getPluginConfig");
-			expect(metadata).toBeUndefined();
+			expect(metadata).toEqual({}); // metadata.get reads user metadata only and answers {} when there is none
 		});
 
 		it("should handle multiple add/remove cycles via internal API", async () => {
@@ -281,7 +286,7 @@ describe.each(getMatrixConfigs())("Metadata API Manager > Config: '$name'", ({ c
 
 				// Verify removed via internal API
 				const afterRemove = await api.metadataTestHelper.getMetadata("cycleInternal.config.settings.getPluginConfig");
-				expect(afterRemove).toBeUndefined();
+				expect(afterRemove).toEqual({}); // metadata.get reads user metadata only and answers {} when there is none
 			}
 		});
 
@@ -303,7 +308,7 @@ describe.each(getMatrixConfigs())("Metadata API Manager > Config: '$name'", ({ c
 
 			// Child should be gone
 			const afterRemove = await api.metadataTestHelper.getMetadata("partialInternal.config.settings.getPluginConfig");
-			expect(afterRemove).toBeUndefined();
+			expect(afterRemove).toEqual({}); // metadata.get reads user metadata only and answers {} when there is none
 		});
 	});
 });

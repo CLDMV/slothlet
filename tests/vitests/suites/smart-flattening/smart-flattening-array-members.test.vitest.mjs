@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/smart-flattening/smart-flattening-array-members.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/smart-flattening/smart-flattening-array-members.test.vitest.mjs
  *	@Date: 2026-10-12T09:35:34-07:00 (1791822934)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-12T10:37:50-07:00 (1791826670)
+ *	@Last modified time: 2027-01-01T09:47:32-08:00 (1798825652)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview An exported array keeps every member it holds and each member's descriptor, as the
  * array itself does (#585 review).
@@ -43,8 +44,7 @@ describe.each(getMatrixConfigs({}))("array members > Config: $name", ({ config }
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("keeps an array default's extra member, getter and read-only element", async () => {

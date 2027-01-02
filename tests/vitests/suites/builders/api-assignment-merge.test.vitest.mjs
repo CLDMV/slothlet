@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/builders/api-assignment-merge.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/builders/api-assignment-merge.test.vitest.mjs
  *	@Date: 2026-02-26T07:16:44-08:00 (1772119004)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:14:59-07:00 (1791090899)
+ *	@Last modified time: 2027-01-01T09:43:32-08:00 (1798825412)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Unit tests for ApiAssignment.mergeApiObjects (api-assignment.mjs lines 584-656).
  *
@@ -38,7 +39,7 @@
 process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, afterEach } from "vitest";
-import { ApiAssignment } from "@cldmv/slothlet/builders/api-assignment";
+import { ApiAssignment } from "#builders/api-assignment";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper, UnifiedWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
@@ -269,7 +270,7 @@ describe("ApiAssignment.mergeApiObjects", () => {
 // ─────────────────────────────────────────────────────────────────────────────────────────
 describe("ApiAssignment.assignToApiPath collision-detection – both-plain path (lines 541-543)", () => {
 	it("merges two plain-object values into existing via Object.assign (lines 541-543)", async () => {
-		const { ApiAssignment } = await import("@cldmv/slothlet/builders/api-assignment");
+		const { ApiAssignment } = await import("#builders/api-assignment");
 		const mockSlothlet = {
 			debug: () => {},
 			SlothletError: class extends Error {
@@ -304,7 +305,7 @@ describe("ApiAssignment.assignToApiPath collision-detection – both-plain path 
 			{ env: "prod", debug: true },
 			{
 				useCollisionDetection: true,
-				config: { collision: { initial: "merge" } },
+				config: { api: { collision: { mode: { initial: "merge" } } } },
 				collisionContext: "initial"
 			}
 		);
@@ -317,7 +318,7 @@ describe("ApiAssignment.assignToApiPath collision-detection – both-plain path 
 	});
 
 	it("same-reference check: existing object is mutated in-place (not replaced) (lines 541-543)", async () => {
-		const { ApiAssignment } = await import("@cldmv/slothlet/builders/api-assignment");
+		const { ApiAssignment } = await import("#builders/api-assignment");
 		const mockSlothlet = { debug: () => {}, SlothletError: Error, SlothletWarning: class {} };
 		const assignment = new ApiAssignment(mockSlothlet);
 
@@ -331,7 +332,7 @@ describe("ApiAssignment.assignToApiPath collision-detection – both-plain path 
 			{ c: 3 },
 			{
 				useCollisionDetection: true,
-				config: { collision: { initial: "merge" } },
+				config: { api: { collision: { mode: { initial: "merge" } } } },
 				collisionContext: "initial"
 			}
 		);
@@ -343,7 +344,7 @@ describe("ApiAssignment.assignToApiPath collision-detection – both-plain path 
 	});
 
 	it("skip mode returns false without modifying existing (collision.initial='skip') for plain-plain", async () => {
-		const { ApiAssignment } = await import("@cldmv/slothlet/builders/api-assignment");
+		const { ApiAssignment } = await import("#builders/api-assignment");
 		const mockSlothlet = { debug: () => {}, SlothletError: Error, SlothletWarning: class {} };
 		const assignment = new ApiAssignment(mockSlothlet);
 
@@ -355,7 +356,7 @@ describe("ApiAssignment.assignToApiPath collision-detection – both-plain path 
 			{ x: 99 },
 			{
 				useCollisionDetection: true,
-				config: { collision: { initial: "skip" } },
+				config: { api: { collision: { mode: { initial: "skip" } } } },
 				collisionContext: "initial"
 			}
 		);
@@ -381,10 +382,7 @@ describe("api-assignment – wrapper+wrapper syncWrapper path via nested folder 
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("re-adding a nested-folder dir at an existing wrapper path triggers syncWrapper on child wrappers (lines 133-134)", async () => {
@@ -399,8 +397,10 @@ describe("api-assignment – wrapper+wrapper syncWrapper path via nested folder 
 		// First add: create a nested wrapper structure at 'plugins'.
 		// API_SMART_FLATTEN has config/ + services/ + utils/ subdirs → child wrapper proxies.
 		await api.slothlet.api.add("plugins", TEST_DIRS.API_SMART_FLATTEN, {
-			collisionMode: "replace",
-			moduleID: "plugins_v1"
+			collision: {
+				mode: "replace"
+			},
+			id: "plugins_v1"
 		});
 
 		expect(api.plugins).toBeDefined();
@@ -413,8 +413,10 @@ describe("api-assignment – wrapper+wrapper syncWrapper path via nested folder 
 		// → for key 'config': assignToApiPath(existingPlugins, 'config', newPlugins.config, {mutateExisting:true, syncWrapper})
 		// → existingPlugins.config is a wrapper AND newPlugins.config is a wrapper → lines 133-134
 		await api.slothlet.api.add("plugins", TEST_DIRS.API_SMART_FLATTEN, {
-			collisionMode: "replace",
-			moduleID: "plugins_v2"
+			collision: {
+				mode: "replace"
+			},
+			id: "plugins_v2"
 		});
 
 		// API should remain intact after sync
@@ -432,16 +434,20 @@ describe("api-assignment – wrapper+wrapper syncWrapper path via nested folder 
 		});
 
 		await api.slothlet.api.add("ns", TEST_DIRS.API_SMART_FLATTEN, {
-			collisionMode: "merge",
-			moduleID: "ns_v1"
+			collision: {
+				mode: "merge"
+			},
+			id: "ns_v1"
 		});
 		expect(api.ns).toBeDefined();
 
 		// With merge mode, the second add also triggers mutateApiValue
 		// → syncWrapper → mergeApiObjects → assignToApiPath with both sub-wrappers
 		await api.slothlet.api.add("ns", TEST_DIRS.API_SMART_FLATTEN, {
-			collisionMode: "merge",
-			moduleID: "ns_v2"
+			collision: {
+				mode: "merge"
+			},
+			id: "ns_v2"
 		});
 
 		expect(api.ns).toBeDefined();
@@ -462,10 +468,7 @@ describe("ApiAssignment.assignToApiPath Case 1 — awaits the async syncWrapper 
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -475,12 +478,12 @@ describe("ApiAssignment.assignToApiPath Case 1 — awaits the async syncWrapper 
 	 * @returns {Proxy} A materialized eager wrapper proxy.
 	 */
 	function makeEagerWrapperProxy(sl, apiPath) {
-		return new UnifiedWrapper(sl, { mode: "eager", apiPath, initialImpl: {} }).createProxy();
+		return new UnifiedWrapper(sl, { mode: "eager", apiPath, initialImpl: {} }).___createProxy();
 	}
 
 	it("does not return until syncWrapper's own async work has actually finished", async () => {
 		api = await slothlet({ base: TEST_DIRS.API_TEST, mode: "eager", silent: true });
-		const sl = resolveWrapper(api.math).slothlet;
+		const sl = resolveWrapper(api.math).____slothlet;
 		const assignment = sl.builders.apiAssignment;
 
 		const existingProxy = makeEagerWrapperProxy(sl, "case1sync.existing");
@@ -510,7 +513,7 @@ describe("ApiAssignment.assignToApiPath Case 1 — awaits the async syncWrapper 
 
 	it("propagates a syncWrapper rejection to the caller instead of leaking an unhandled rejection", async () => {
 		api = await slothlet({ base: TEST_DIRS.API_TEST, mode: "eager", silent: true });
-		const sl = resolveWrapper(api.math).slothlet;
+		const sl = resolveWrapper(api.math).____slothlet;
 		const assignment = sl.builders.apiAssignment;
 
 		const existingProxy = makeEagerWrapperProxy(sl, "case1err.existing");

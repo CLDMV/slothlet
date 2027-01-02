@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/smart-flattening/smart-flattening-proxy-default.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/smart-flattening/smart-flattening-proxy-default.test.vitest.mjs
  *	@Date: 2026-10-09T00:00:00-07:00 (1791529200)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-09T00:00:00-07:00 (1791529200)
+ *	@Last modified time: 2027-01-01T09:47:33-08:00 (1798825653)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A Proxy default composed with named exports keeps its traps and is never written to.
  *
@@ -42,8 +43,7 @@ describe.each(getMatrixConfigs({}))("Proxy default with named exports > Config: 
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("composes a read-only Proxy default without writing to it", async () => {
@@ -87,8 +87,7 @@ describe("Flatten#cloneDefault layers a Proxy default instead of writing to it",
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -97,7 +96,7 @@ describe("Flatten#cloneDefault layers a Proxy default instead of writing to it",
 	 */
 	const flatten = async () => {
 		api = await slothlet({ mode: "eager", base: BASE });
-		return resolveWrapper(api.ro).slothlet.processors.flatten;
+		return resolveWrapper(api.ro).____slothlet.processors.flatten;
 	};
 
 	it("holds added, redefined and deleted members in the layer and never touches the Proxy", async () => {

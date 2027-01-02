@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/api-manager/api-cache-delete-false.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/api-manager/api-cache-delete-false.test.vitest.mjs
  *	@Date: 2026-03-03T16:00:00-08:00 (1772582400)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:14:56-07:00 (1791090896)
+ *	@Last modified time: 2027-01-01T09:43:17-08:00 (1798825397)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for ApiCacheManager.delete() false branch (line 192).
  *
@@ -39,34 +40,14 @@ process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { resolveWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { instanceOf as getSlInstance } from "../../setup/instance-of.mjs";
 
 let api;
 
 afterEach(async () => {
-	if (api) {
-		await api.slothlet.shutdown();
-		api = null;
-	}
+	api = await shutdownTestApi(api);
 });
-
-/**
- * Retrieve the internal Slothlet instance from the API proxy.
- *
- * @param {object} apiProxy - Live slothlet API proxy.
- * @param {string} [prop="math"] - A property that has a unified wrapper.
- * @returns {object} Internal Slothlet instance.
- *
- * @example
- * const sl = getSlInstance(api);
- * sl.handlers.apiCacheManager.delete("x");
- */
-function getSlInstance(apiProxy, prop = "math") {
-	const wrapper = resolveWrapper(apiProxy[prop]);
-	if (!wrapper) throw new Error(`resolveWrapper(api.${prop}) returned null`);
-	return wrapper.slothlet;
-}
 
 // ─── ApiCacheManager.delete — false branch (line 192) ────────────────────────
 
@@ -76,7 +57,7 @@ describe("ApiCacheManager.delete — if(deleted) false branch for non-existent k
 			mode: "eager",
 			runtime: "async",
 			base: TEST_DIRS.API_TEST,
-			api: { collision: { initial: "replace", api: "replace" } }
+			api: { collision: { mode: { initial: "replace", api: "replace" } } }
 		});
 
 		const sl = getSlInstance(api);
@@ -94,7 +75,7 @@ describe("ApiCacheManager.delete — if(deleted) false branch for non-existent k
 			mode: "eager",
 			runtime: "async",
 			base: TEST_DIRS.API_TEST,
-			api: { collision: { initial: "replace", api: "replace" } }
+			api: { collision: { mode: { initial: "replace", api: "replace" } } }
 		});
 
 		const sl = getSlInstance(api);

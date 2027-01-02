@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/addapi/addapi-lazy-comount-materialization.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/addapi/addapi-lazy-comount-materialization.test.vitest.mjs
  *	@Date: 2026-10-02T12:32:44-07:00 (1790969564)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:28:16-07:00 (1791091696)
+ *	@Last modified time: 2027-01-01T09:43:13-08:00 (1798825393)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A lazy add into an existing namespace loads only what the merge inspects (#548).
  *
@@ -39,6 +40,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import path from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { atPlugins as at } from "../../setup/path-walk.mjs";
 
 // Instance creation plus two adds can exceed the default hook/test timeout on a loaded machine.
 vi.setConfig({ hookTimeout: 60000, testTimeout: 60000 });
@@ -64,21 +66,6 @@ const LEAVES = {
 };
 
 /**
- * Resolve a dotted path under `api.plugins`.
- * @param {object} api - Slothlet API proxy.
- * @param {string} dotted - Path relative to `api.plugins`.
- * @returns {*} The value at that path, or undefined.
- */
-function at(api, dotted) {
-	let cur = api.plugins;
-	for (const part of dotted.split(".")) {
-		if (cur === undefined || cur === null) return undefined;
-		cur = cur[part];
-	}
-	return cur;
-}
-
-/**
  * Whether the namespace at a path has been loaded or has started loading.
  * @description
  * Reading a lazy child through its parent (`api.plugins.gear`) counts as accessing it and starts
@@ -91,7 +78,8 @@ function at(api, dotted) {
 function loaded(api, dotted) {
 	let node = api.plugins;
 	for (const part of dotted.split(".")) node = Object.getOwnPropertyDescriptor(node, part)?.value;
-	return node.__materialized === true || node.__inFlight === true;
+	const report = api.slothlet.node(node);
+	return report.materialized === true || report.loading === true;
 }
 
 /**
@@ -107,8 +95,7 @@ describe.each(getMatrixConfigs())("api.add into an existing namespace: materiali
 	let api;
 
 	afterEach(async () => {
-		await api?.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -121,8 +108,8 @@ describe.each(getMatrixConfigs())("api.add into an existing namespace: materiali
 			base: TEST_DIRS.API_TEST,
 			api: { ...config.api, mutations: { add: true, remove: true, reload: true } }
 		});
-		await instance.slothlet.api.add("plugins", A_DIR, { moduleID: "a" });
-		await instance.slothlet.api.add("plugins", B_DIR, { moduleID: "b" });
+		await instance.slothlet.api.add("plugins", A_DIR, { id: "a" });
+		await instance.slothlet.api.add("plugins", B_DIR, { id: "b" });
 		return instance;
 	}
 
@@ -149,7 +136,7 @@ describe.each(getMatrixConfigs())("api.add into an existing namespace: materiali
 
 	it.skipIf(config.mode !== "eager")("eager control: every subfolder is materialized by the add", async () => {
 		api = await createComounted();
-		for (const folder of B_ONLY_FOLDERS) expect(at(api, folder).__materialized, `plugins.${folder}`).toBe(true);
+		for (const folder of B_ONLY_FOLDERS) expect(api.slothlet.node(at(api, folder)).materialized, `plugins.${folder}`).toBe(true);
 	});
 
 	it("keeps every leaf of both modules reachable", async () => {

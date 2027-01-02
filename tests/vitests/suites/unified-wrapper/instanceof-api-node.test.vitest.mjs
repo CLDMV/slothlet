@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/unified-wrapper/instanceof-api-node.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/unified-wrapper/instanceof-api-node.test.vitest.mjs
  *	@Date: 2026-10-11T12:53:56-07:00 (1791748436)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-11T17:02:25-07:00 (1791763345)
+ *	@Last modified time: 2027-01-01T09:47:43-08:00 (1798825663)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `instanceof` against an api node answers as against the function it fronts (#580 review).
  *
@@ -42,8 +43,7 @@ describe.each(getMatrixConfigs({}))("instanceof against an api node > $name", ({
 	});
 
 	afterEach(async () => {
-		await api?.shutdown?.();
-		api = null;
+		api = await shutdownTestApi(api);
 		await rm(root, { recursive: true, force: true });
 	});
 

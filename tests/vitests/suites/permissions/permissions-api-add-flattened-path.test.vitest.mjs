@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/permissions/permissions-api-add-flattened-path.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/permissions/permissions-api-add-flattened-path.test.vitest.mjs
  *	@Date: 2026-07-28T12:00:00-07:00 (1785265200)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:14-07:00 (1791090914)
+ *	@Last modified time: 2027-01-01T09:45:56-08:00 (1798825556)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -17,6 +17,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
 import path from "node:path";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const BASE = TEST_DIRS.API_TEST_PERMISSIONS;
 const MOUNT = path.join(path.dirname(BASE), "smart_flatten", "api_smart_flatten_folder_config");
@@ -36,8 +37,7 @@ describe.each(getMatrixConfigs())("Permissions > api.add flattened target path >
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -51,7 +51,7 @@ describe.each(getMatrixConfigs())("Permissions > api.add flattened target path >
 		const instance = await slothlet({
 			...config,
 			base: BASE,
-			permissions: { defaultPolicy: "deny", rules: [{ caller: "**", target, effect: "allow" }] }
+			permissions: { policy: "deny", rules: [{ caller: "**", target, effect: "allow" }] }
 		});
 		await instance.slothlet.api.add("config", MOUNT);
 		return instance;

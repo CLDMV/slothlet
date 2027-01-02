@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/context/sync-leaf-error-propagation.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/context/sync-leaf-error-propagation.test.vitest.mjs
  *	@Date: 2026-08-03T12:00:00-07:00 (1785783600)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:02-07:00 (1791090902)
+ *	@Last modified time: 2027-01-01T09:44:19-08:00 (1798825459)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A leaf's thrown value propagates untouched regardless of the leaf's sync-ness (#252).
  *
@@ -86,8 +87,7 @@ describe.each(getMatrixConfigs())("Context > leaf throws propagate untouched (#2
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("propagates a sync leaf's structured payload with identity intact", async () => {
@@ -156,7 +156,7 @@ describe.each(getMatrixConfigs())("Context > leaf throws propagate untouched (#2
 });
 
 describe("Context > the retained manager-level wrap chains and renders its cause (#252)", () => {
-	it("sets the standard `cause` and keeps `originalError` for compatibility", () => {
+	it("sets the standard `cause`", () => {
 		// Direct manager use is the boundary the wrap still guards; the wrap itself must follow
 		// ES2022 chaining so util.inspect / serializers / lint walkers reach the original.
 		const cm = new AsyncContextManager();
@@ -172,7 +172,6 @@ describe("Context > the retained manager-level wrap chains and renders its cause
 		}
 		expect(caught.code).toBe("CONTEXT_EXECUTION_FAILED");
 		expect(caught.cause, "standard chaining channel").toEqual(PAYLOAD);
-		expect(caught.originalError, "compat channel").toEqual(PAYLOAD);
 	});
 
 	it("renders a non-Error thrown value in the message instead of an empty slot", () => {
@@ -289,8 +288,7 @@ describe("Context > error hooks unwrap an application-thrown SlothletError (#252
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("hands the error hook the root cause a module packed into its own SlothletError", async () => {
@@ -307,7 +305,7 @@ describe("Context > error hooks unwrap an application-thrown SlothletError (#252
 				 * @returns {never} Always throws.
 				 */
 				packedThrow() {
-					throw new SlothletError("CONTEXT_EXECUTION_FAILED", { instanceID: "app-made" }, rootCause);
+					throw new SlothletError("CONTEXT_EXECUTION_FAILED", { instanceID: "app-made" }, { cause: rootCause });
 				}
 			}
 		});

@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/runtime/runtime-livebindings.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/runtime/runtime-livebindings.test.vitest.mjs
  *	@Date: 2026-02-23T23:37:33-08:00 (1771918653)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:21-07:00 (1791090921)
+ *	@Last modified time: 2027-01-01T09:47:24-08:00 (1798825644)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -22,15 +22,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { self, context } from "@cldmv/slothlet/runtime/live";
 import { liveRuntime } from "#factories/context";
 import { withSuppressedSlothletErrorOutput } from "../../setup/vitest-helper.mjs";
-
-/**
- * Reset the singleton live runtime state for deterministic tests.
- * @returns {void}
- */
-function resetLiveRuntimeState() {
-	liveRuntime.instances.clear();
-	liveRuntime.currentInstanceID = null;
-}
+import { resetLiveRuntimeState } from "../../setup/live-runtime.mjs";
 
 /**
  * Initialize a live runtime store and make it active.
@@ -95,11 +87,11 @@ describe("runtime-livebindings", () => {
 			expect(Object.getOwnPropertyDescriptor(self, "ping")).toBeUndefined();
 		});
 
-		it("throws RUNTIME_NO_ACTIVE_CONTEXT_SELF when store has no self object", async () => {
+		it("throws CONTEXT_NOT_ACTIVE_SELF when store has no self object", async () => {
 			initializeActiveStore({ self: null });
 
 			await withSuppressedSlothletErrorOutput(async () => {
-				expect(() => self.anyProperty).toThrow("RUNTIME_NO_ACTIVE_CONTEXT_SELF");
+				expect(() => self.anyProperty).toThrow("CONTEXT_NOT_ACTIVE_SELF");
 			});
 		});
 
@@ -143,13 +135,13 @@ describe("runtime-livebindings", () => {
 			expect(Object.getOwnPropertyDescriptor(context, "userId")).toBeUndefined();
 		});
 
-		it("throws RUNTIME_NO_ACTIVE_CONTEXT_CONTEXT when setting without context object", async () => {
+		it("throws CONTEXT_NOT_ACTIVE_WRITE when setting without context object", async () => {
 			initializeActiveStore({ context: null });
 
 			await withSuppressedSlothletErrorOutput(async () => {
 				expect(() => {
 					context.newValue = 1;
-				}).toThrow("RUNTIME_NO_ACTIVE_CONTEXT_CONTEXT");
+				}).toThrow("CONTEXT_NOT_ACTIVE_WRITE");
 			});
 		});
 	});

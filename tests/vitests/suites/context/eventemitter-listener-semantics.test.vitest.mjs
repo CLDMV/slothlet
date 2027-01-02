@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/context/eventemitter-listener-semantics.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/context/eventemitter-listener-semantics.test.vitest.mjs
  *	@Date: 2026-07-30T12:00:00-07:00 (1785438000)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:01-07:00 (1791090901)
+ *	@Last modified time: 2027-01-01T09:44:00-08:00 (1798825440)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Ordinary EventEmitter semantics must survive slothlet's listener wrapping.
  *
@@ -48,8 +49,7 @@ describe.each(getMatrixConfigs())("EventEmitter listener semantics > $name", ({ 
 	});
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("passes every argument through unchanged, including undefined and objects", async () => {

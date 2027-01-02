@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/context/context-live-entry-caller.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/context/context-live-entry-caller.test.vitest.mjs
  *	@Date: 2026-10-09T18:00:00-07:00 (1791594000)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-09T18:00:00-07:00 (1791594000)
+ *	@Last modified time: 2027-01-01T09:43:56-08:00 (1798825436)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A leaf entered after an overlapping call settled out of order sees the right caller (#591).
  *
@@ -20,7 +21,7 @@
  * The live runtime restores its shared caller field in settle order, not entry order, so once two calls
  * overlap the field can name a call that has finished. A leaf entered from code that resumed after such
  * a settle must take its caller from the resolved identity (the one enforcement uses), not from that
- * field — otherwise `metadata.caller()` reports the wrong module (or none) and `lockCaller.caller` pins it.
+ * field — otherwise `metadata.caller()` reports the wrong module (or none) and `pin.caller` pins it.
  *
  * Sequence: the host calls `a.slow()` then `b.render()`; `a.slow` settles first, while `b.render` is
  * still suspended. `b.render` then resumes and calls `c.probe()` / `c.pinCaller()`.
@@ -34,7 +35,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, afterEach, beforeAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { getMatrixConfigs, getBrowserMatrixConfigs, getManifest, makeBrowserConfig } from "../../setup/vitest-helper.mjs";
+import { getMatrixConfigs, getManifest, makeBrowserConfig, getBrowserMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { gatePair } from "../../setup/gate.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../../../../api_tests/api_test_live_caller_identity");
@@ -51,16 +53,6 @@ beforeAll(async () => {
 });
 
 /**
- * A promise and the function that releases it.
- * @returns {[Promise<void>, Function]} Gate and release.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => (release = resolve));
-	return [promise, release];
-}
-
-/**
  * Let every pending microtask and one timer turn run.
  * @returns {Promise<void>} Resolves on the next macrotask.
  */
@@ -70,8 +62,7 @@ describe.each(PLATFORMS)("Live runtime > caller of a leaf entered after an out-o
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -80,14 +71,18 @@ describe.each(PLATFORMS)("Live runtime > caller of a leaf entered after an out-o
 	 */
 	async function boot() {
 		const base = browser ? makeBrowserConfig(config, ROOT, MANIFEST) : { ...config, base: ROOT };
-		api = await slothlet({ ...base, silent: true });
+		api = await slothlet({
+			...base,
+			silent: true,
+			permissions: { mode: "off", rules: [{ caller: "c.pinCaller", target: "slothlet.pin.caller", effect: "allow" }] }
+		});
 		return api;
 	}
 
-	it("metadata.caller() and lockCaller.caller name the resumed call, not the field an earlier settle restored", async () => {
+	it("metadata.caller() and pin.caller name the resumed call, not the field an earlier settle restored", async () => {
 		await boot();
-		const [aGate, releaseA] = gate();
-		const [bGate, releaseB] = gate();
+		const [aGate, releaseA] = gatePair();
+		const [bGate, releaseB] = gatePair();
 		const a = api.a.slow(aGate); // enters first, settles first
 		await turn();
 		const b = api.b.render(bGate); // still suspended when a settles
@@ -100,7 +95,7 @@ describe.each(PLATFORMS)("Live runtime > caller of a leaf entered after an out-o
 
 	it("control: with no overlapping call the caller is the same before and after the await", async () => {
 		await boot();
-		const [bGate, releaseB] = gate();
+		const [bGate, releaseB] = gatePair();
 		const b = api.b.render(bGate);
 		await turn();
 		releaseB();

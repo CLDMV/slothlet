@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/helpers/utilities-branches.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/helpers/utilities-branches.test.vitest.mjs
  *	@Date: 2026-02-27T06:19:24-08:00 (1772201964)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:06-07:00 (1791090906)
+ *	@Last modified time: 2027-01-01T09:44:47-08:00 (1798825487)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -32,15 +32,8 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { Utilities } from "@cldmv/slothlet/helpers/utilities";
-
-/**
- * Return a minimal slothlet mock sufficient for ComponentBase.
- * @returns {object} Minimal mock.
- */
-function makeMock() {
-	return { config: {}, debug: () => {} };
-}
+import { Utilities } from "#helpers/utilities";
+import { makeMockPlain as makeMock } from "../../setup/mock-maker.mjs";
 
 // ─── deepMerge — recursive nested plain objects (line 72) ───────────────────
 
@@ -172,8 +165,7 @@ describe("Utilities.deepClone — inner catch fallback (line 113)", () => {
 		const utils = new Utilities(makeMock());
 		// The outer object has a function property so structuredClone(outer) throws,
 		// putting us in the fallback loop. The 'bad' property holds a Proxy whose
-		// GET trap throws for every key access. When the fallback calls
-		// deepClone(badProxy), obj?.__type inside deepClone triggers the trap →
+		// traps throw. When the fallback calls deepClone(badProxy), enumerating its keys
 		// throws → inner catch fires (line 111) → line 113: cloned.bad = original proxy.
 		const badProxy = new Proxy(
 			{},
@@ -182,7 +174,7 @@ describe("Utilities.deepClone — inner catch fallback (line 113)", () => {
 					throw new Error("proxy: no access to " + String(k));
 				},
 				ownKeys() {
-					return [];
+					throw new Error("proxy: no keys");
 				},
 				getOwnPropertyDescriptor() {
 					return undefined;

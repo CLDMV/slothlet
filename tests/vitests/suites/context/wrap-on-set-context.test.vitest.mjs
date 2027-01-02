@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/context/wrap-on-set-context.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/context/wrap-on-set-context.test.vitest.mjs
  *	@Date: 2026-09-04T12:00:00-07:00 (1788548400)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-31T20:52:28-07:00 (1793505148)
+ *	@Last modified time: 2027-01-01T09:44:20-08:00 (1798825460)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Writable `self.X = <object>` (wrap-on-set) gives the assigned object's methods
  * the same working `self`/context that `api.slothlet.api.add()` does (#329).
@@ -22,7 +23,7 @@
  * path applies "the same wrapper construction `api.slothlet.api.add()` uses." Previously the set
  * trap stored the assigned value RAW (a bare `defineProperty`), so an assigned object's methods
  * ran outside any context-preserving wrapper and a later `self.*` access threw
- * `RUNTIME_NO_ACTIVE_CONTEXT_SELF` — while the identical object mounted via `add()` worked. This
+ * `CONTEXT_NOT_ACTIVE_SELF` — while the identical object mounted via `add()` worked. This
  * suite pins that both mounting mechanisms give the object's methods working cross-module `self`.
  */
 
@@ -38,7 +39,7 @@ import slothletInstance from "@cldmv/slothlet";
  * @returns {Promise<object>} The api.
  */
 const slothlet = (config) =>
-	slothletInstance(config?.permissions ? { ...config, permissions: { provenance: false, ...config.permissions } } : config);
+	slothletInstance(config?.permissions ? { ...config, permissions: { caller: { provenance: false }, ...config.permissions } } : config);
 import { self } from "@cldmv/slothlet/runtime";
 import { getMatrixConfigs } from "../../setup/vitest-helper.mjs";
 
@@ -91,15 +92,14 @@ describe.each(getMatrixConfigs({ runtime: "async" }))("Context > writable self.X
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("an object assigned via self.X = {…} gets methods with working self, like add() does", async () => {
 		api = await slothlet({
 			...config,
 			base: BASE,
-			api: { mutations: { add: true, remove: true, reload: true, allowCollisionOverride: true } }
+			api: { mutations: { add: true, remove: true, reload: true }, collision: { override: true } }
 		});
 		await api.slothlet.api.add("other", OTHER);
 		await api.slothlet.api.add("registry", REGISTRY);
@@ -109,7 +109,7 @@ describe.each(getMatrixConfigs({ runtime: "async" }))("Context > writable self.X
 		expect(await api.registry.b.ping()).toBe("pong");
 
 		// #329: the wrap-on-set path must now behave identically (previously threw
-		// RUNTIME_NO_ACTIVE_CONTEXT_SELF because the assigned object was stored unwrapped).
+		// CONTEXT_NOT_ACTIVE_SELF because the assigned object was stored unwrapped).
 		await api.registry.viaAssignment("a");
 		expect(await api.registry.a.ping()).toBe("pong");
 	});
@@ -118,7 +118,7 @@ describe.each(getMatrixConfigs({ runtime: "async" }))("Context > writable self.X
 		api = await slothlet({
 			...config,
 			base: BASE,
-			api: { mutations: { add: true, remove: true, reload: true, allowCollisionOverride: true } }
+			api: { mutations: { add: true, remove: true, reload: true }, collision: { override: true } }
 		});
 		await api.slothlet.api.add("other", OTHER);
 		await api.slothlet.api.add("registry", REGISTRY);
@@ -134,7 +134,7 @@ describe.each(getMatrixConfigs({ runtime: "async" }))("Context > writable self.X
 		api = await slothlet({
 			...config,
 			base: BASE,
-			api: { mutations: { add: true, remove: true, reload: true, allowCollisionOverride: true } }
+			api: { mutations: { add: true, remove: true, reload: true }, collision: { override: true } }
 		});
 		await api.slothlet.api.add("other", OTHER);
 		const moduleID = await api.slothlet.api.add("registry", REGISTRY);
@@ -155,7 +155,7 @@ describe.each(getMatrixConfigs({ runtime: "async" }))("Context > writable self.X
 		api = await slothlet({
 			...config,
 			base: BASE,
-			api: { mutations: { add: true, remove: true, reload: true, allowCollisionOverride: true } }
+			api: { mutations: { add: true, remove: true, reload: true }, collision: { override: true } }
 		});
 		await api.slothlet.api.add("other", OTHER);
 		await api.slothlet.api.add("registry", REGISTRY);
@@ -166,7 +166,7 @@ describe.each(getMatrixConfigs({ runtime: "async" }))("Context > writable self.X
 		// Re-add the same mount with collision "merge": existing and next are both wrapper proxies, so
 		// the merge routes through syncWrapper, whose userAssigned loop must recognise the wrap-on-set
 		// `keep` override and leave it untouched while merging the new content in (#329).
-		await api.slothlet.api.add("registry", { exports: { extra: () => "extra" } }, { collisionMode: "merge" });
+		await api.slothlet.api.add("registry", { exports: { extra: () => "extra" } }, { collision: { mode: "merge" } });
 
 		expect(await api.registry.keep.ping()).toBe("pong"); // override preserved through the resync
 		expect(await api.registry.extra()).toBe("extra"); // new content merged alongside it
@@ -220,8 +220,7 @@ describe.each(getMatrixConfigs())("Context > wrap-on-set data read-gating parity
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("a pure-data object assigned via self.X = {…} is read-gated exactly like the same object mounted via add()", async () => {
@@ -229,7 +228,7 @@ describe.each(getMatrixConfigs())("Context > wrap-on-set data read-gating parity
 			...config,
 			base: BASE,
 			api: { mutations: { add: true, remove: true, reload: true } },
-			permissions: { defaultPolicy: "allow", rules: [{ caller: "reader.**", target: "vault.**", effect: "deny" }] }
+			permissions: { policy: "allow", rules: [{ caller: "reader.**", target: "vault.**", effect: "deny" }] }
 		});
 		await api.slothlet.api.add("vault", VAULT);
 		await api.slothlet.api.add("reader", READER);

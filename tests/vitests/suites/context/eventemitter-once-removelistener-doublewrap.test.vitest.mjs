@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/context/eventemitter-once-removelistener-doublewrap.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/context/eventemitter-once-removelistener-doublewrap.test.vitest.mjs
  *	@Date: 2026-05-27T11:22:33-07:00 (1779906153)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:02-07:00 (1791090902)
+ *	@Last modified time: 2027-01-01T09:44:00-08:00 (1798825440)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Regression tests for the once/removeListener double-wrap
  * interaction in `src/lib/helpers/eventemitter-context.mjs`.
@@ -22,7 +23,7 @@
  * Native `once` internally calls `this.on(event, _onceWrap(...))`. Because
  * `this.on` has been replaced on the prototype, that internal call routes
  * through the PATCHED `on` — which sees the `_onceWrap_output` (a fresh
- * function with no `_slothletOriginal` marker), wraps it AGAIN as L2, and
+ * function with no `____slothletOriginal` marker), wraps it AGAIN as L2, and
  * attaches L2 to the listener array via the saved-original `on`.
  *
  * The tracking map then has:
@@ -71,7 +72,7 @@ describe("EventEmitter — once+removeListener double-wrap regression", () => {
 		});
 	});
 	afterAll(async () => {
-		await api?.shutdown?.();
+		await shutdownTestApi(api);
 	});
 
 	// ─── Core double-wrap regression (once + removeListener BEFORE emit) ───

@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/handlers/api-cache-manager-branches.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/handlers/api-cache-manager-branches.test.vitest.mjs
  *	@Date: 2026-02-26T17:01:34-08:00 (1772154094)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:03-07:00 (1791090903)
+ *	@Last modified time: 2027-01-01T09:44:37-08:00 (1798825477)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -30,26 +30,10 @@
  * @module tests/vitests/suites/handlers/api-cache-manager-branches.test.vitest
  */
 
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { ApiCacheManager } from "#handlers/api-cache-manager";
-import { SlothletError, SlothletWarning } from "@cldmv/slothlet/errors";
-
-/**
- * Minimal mock slothlet satisfying ApiCacheManager's ComponentBase requirements.
- *
- * @returns {object} Mock slothlet instance.
- *
- * @example
- * const cm = new ApiCacheManager(makeMock());
- */
-function makeMock() {
-	return {
-		config: {},
-		debug: vi.fn(),
-		SlothletError,
-		SlothletWarning
-	};
-}
+import { SlothletError } from "@cldmv/slothlet/errors";
+import { makeMockSpied as makeMock } from "../../setup/mock-maker.mjs";
 
 /**
  * Build a valid minimal cache entry acceptable to ApiCacheManager.set().
@@ -180,7 +164,7 @@ describe("ApiCacheManager.set — input validation throws SlothletError (lines 1
 		expect(() => cm.set("valid-mod", null)).toThrow(SlothletError);
 	});
 
-	it("throws CACHE_MODULEID_MISMATCH when entry.moduleID differs from key (line 128)", () => {
+	it("throws CACHE_MODULE_ID_MISMATCH when entry.moduleID differs from key (line 128)", () => {
 		const cm = new ApiCacheManager(makeMock());
 
 		const entry = makeEntry("different-mod"); // entry.moduleID = "different-mod"
@@ -189,10 +173,10 @@ describe("ApiCacheManager.set — input validation throws SlothletError (lines 1
 		expect(() => cm.set("correct-mod", entry)).toThrow(SlothletError);
 	});
 
-	it("CACHE_MODULEID_MISMATCH error message contains the mismatch info (line 128)", () => {
+	it("CACHE_MODULE_ID_MISMATCH error message contains the mismatch info (line 128)", () => {
 		const cm = new ApiCacheManager(makeMock());
 		const entry = makeEntry("owner-mod");
 
-		expect(() => cm.set("other-key", entry)).toThrow(/CACHE_MODULEID_MISMATCH/);
+		expect(() => cm.set("other-key", entry)).toThrow(/CACHE_MODULE_ID_MISMATCH/);
 	});
 });

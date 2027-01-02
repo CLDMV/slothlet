@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/handlers/unified-wrapper-builtin-types.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/handlers/unified-wrapper-builtin-types.test.vitest.mjs
  *	@Date: 2026-02-27T21:34:23-08:00 (1772256863)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:04-07:00 (1791090904)
+ *	@Last modified time: 2027-01-01T09:44:38-08:00 (1798825478)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests that built-in object types (Map, Set, Date, RegExp, etc.) exported from
  * an API module are returned directly by the getTrap without being wrapped in a child proxy.
@@ -53,8 +54,7 @@ describe.each(getMatrixConfigs())(
 		});
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		test("Map instance is returned directly (instanceof Map)", () => {

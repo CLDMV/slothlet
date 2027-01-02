@@ -1,0 +1,19 @@
+/**
+ *
+ *	@Project: @cldmv/slothlet
+ *	@Filename: api_tests/api_test_node_type_read/d/fn.mjs
+ *	@Date: 2026-11-15T10:33:27-08:00 (1794767607)
+ *	@Author: Nate Corcoran <CLDMV>
+ *	@Email: <Shinrai@users.noreply.github.com>
+ *	-----
+ *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
+ *	@Last modified time: 2027-01-01T09:38:25-08:00 (1798825105)
+ *	-----
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
+ *
+ */
+
+/** A function node. */
+export default function fn() {
+	return "fn";
+}

@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/permissions/permissions-ambiguous-caller.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/permissions/permissions-ambiguous-caller.test.vitest.mjs
  *	@Date: 2026-07-31T12:00:00-07:00 (1785524400)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:14-07:00 (1791090914)
+ *	@Last modified time: 2027-01-01T09:45:56-08:00 (1798825556)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Two different functions of one module, suspended at once, stay told apart.
  *
@@ -42,8 +43,7 @@ describe.each(getMatrixConfigs())("Permissions > ambiguous caller > $name", ({ c
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -65,7 +65,7 @@ describe.each(getMatrixConfigs())("Permissions > ambiguous caller > $name", ({ c
 			...config,
 			base: BASE,
 			permissions: {
-				defaultPolicy: "deny",
+				policy: "deny",
 				rules: [
 					// Permits exactly one of the two racing functions, so the pair cannot both pass or both fail
 					// by accident — the rule only holds if each is attributed to itself.
@@ -87,7 +87,7 @@ describe.each(getMatrixConfigs())("Permissions > ambiguous caller > $name", ({ c
 			...config,
 			base: BASE,
 			permissions: {
-				defaultPolicy: "deny",
+				policy: "deny",
 				rules: [
 					{ caller: "callers.untrustedCaller.**", target: "slothlet.**", effect: "allow" },
 					{ caller: "**", target: "callers.**", effect: "allow" }
@@ -111,7 +111,7 @@ describe.each(getMatrixConfigs())("Permissions > ambiguous caller > $name", ({ c
 			...config,
 			base: BASE,
 			permissions: {
-				defaultPolicy: "allow",
+				policy: "allow",
 				rules: [{ caller: "callers.dataReader.**", target: "db.secrets.**", effect: "deny" }]
 			}
 		});
@@ -150,7 +150,7 @@ describe.each(getMatrixConfigs())("Permissions > ambiguous caller > $name", ({ c
 			...config,
 			base: BASE,
 			permissions: {
-				defaultPolicy: "deny",
+				policy: "deny",
 				rules: [
 					{ caller: "callers.untrustedCaller.gatedDbWrite", target: "db.write.**", effect: "allow" },
 					{ caller: "**", target: "callers.**", effect: "allow" }

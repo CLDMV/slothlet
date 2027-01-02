@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/permissions/permissions-export-shadowing.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/permissions/permissions-export-shadowing.test.vitest.mjs
  *	@Date: 2026-09-27T08:20:50-07:00 (1790522450)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:28:41-07:00 (1791091721)
+ *	@Last modified time: 2027-01-01T09:46:06-08:00 (1798825566)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview #475 — a module export whose name collides with a property the wrapper answers
  * itself (`name`, `length`, …) must resolve to the export and be read-gated like any other export.
@@ -40,8 +41,7 @@ describe.each(getMatrixConfigs())("Permissions > exports shadowed by wrapper-own
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("an export named `name` / `length` resolves to the export", async () => {
@@ -56,7 +56,7 @@ describe.each(getMatrixConfigs())("Permissions > exports shadowed by wrapper-own
 	});
 
 	it("reading such an export from another module is permission-gated", async () => {
-		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_EXPORT_SHADOW, permissions: { defaultPolicy: "deny", rules: [] } });
+		api = await slothlet({ ...config, base: TEST_DIRS.API_TEST_EXPORT_SHADOW, permissions: { policy: "deny", rules: [] } });
 		await expect(readFromModule(api, "label")).rejects.toThrow(/PERMISSION_DENIED/);
 
 		await expect(readFromModule(api, "name")).rejects.toThrow(/PERMISSION_DENIED/);

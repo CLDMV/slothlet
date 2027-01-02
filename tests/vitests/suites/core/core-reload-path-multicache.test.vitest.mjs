@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/core/core-reload-path-multicache.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/core/core-reload-path-multicache.test.vitest.mjs
  *	@Date: 2026-02-10T06:29:29-08:00 (1770733769)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:28:26-07:00 (1791091706)
+ *	@Last modified time: 2027-01-01T09:44:22-08:00 (1798825462)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Tests for path-based reload with multiple contributing caches (Step 6).
  *
@@ -58,8 +59,10 @@ for (const { config, name } of configs) {
 					base: TEST_DIRS.API_TEST,
 					api: {
 						collision: {
-							initial: "replace",
-							api: "merge"
+							mode: {
+								initial: "replace",
+								api: "merge"
+							}
 						},
 						mutations: {
 							add: true,
@@ -71,10 +74,7 @@ for (const { config, name } of configs) {
 			});
 
 			afterEach(async () => {
-				if (api) {
-					await api.shutdown();
-					api = null;
-				}
+				api = await shutdownTestApi(api);
 			});
 
 			it("should rebuild both caches when two modules share the same endpoint", async () => {
@@ -154,8 +154,10 @@ for (const { config, name } of configs) {
 					base: TEST_DIRS.API_TEST,
 					api: {
 						collision: {
-							initial: "replace",
-							api: "merge"
+							mode: {
+								initial: "replace",
+								api: "merge"
+							}
 						},
 						mutations: {
 							add: true,
@@ -167,10 +169,7 @@ for (const { config, name } of configs) {
 			});
 
 			afterEach(async () => {
-				if (api) {
-					await api.shutdown();
-					api = null;
-				}
+				api = await shutdownTestApi(api);
 			});
 
 			it("should rebuild caches in add-history order", async () => {
@@ -217,8 +216,10 @@ for (const { config, name } of configs) {
 						// the entire losing side of a file/folder collision, not just its overlapping
 						// keys, which is incompatible with "math has all exports from both" below.
 						collision: {
-							initial: "merge",
-							api: "merge"
+							mode: {
+								initial: "merge",
+								api: "merge"
+							}
 						},
 						mutations: {
 							add: true,
@@ -230,10 +231,7 @@ for (const { config, name } of configs) {
 			});
 
 			afterEach(async () => {
-				if (api) {
-					await api.shutdown();
-					api = null;
-				}
+				api = await shutdownTestApi(api);
 			});
 
 			it("should rebuild all child caches when reloading parent path", async () => {
@@ -300,8 +298,10 @@ for (const { config, name } of configs) {
 					base: TEST_DIRS.API_TEST,
 					api: {
 						collision: {
-							initial: "replace",
-							api: "replace"
+							mode: {
+								initial: "replace",
+								api: "replace"
+							}
 						},
 						mutations: {
 							add: true,
@@ -313,10 +313,7 @@ for (const { config, name } of configs) {
 			});
 
 			afterEach(async () => {
-				if (api) {
-					await api.shutdown();
-					api = null;
-				}
+				api = await shutdownTestApi(api);
 			});
 
 			it("should still work correctly with single module at endpoint", async () => {
@@ -396,8 +393,10 @@ for (const { config, name } of configs) {
 					base: TEST_DIRS.API_TEST,
 					api: {
 						collision: {
-							initial: "replace",
-							api: "merge"
+							mode: {
+								initial: "replace",
+								api: "merge"
+							}
 						},
 						mutations: {
 							add: true,
@@ -409,10 +408,7 @@ for (const { config, name } of configs) {
 			});
 
 			afterEach(async () => {
-				if (api) {
-					await api.shutdown();
-					api = null;
-				}
+				api = await shutdownTestApi(api);
 			});
 
 			it("should merge keys from second module after reload", async () => {
@@ -485,8 +481,10 @@ for (const { config, name } of configs) {
 					base: TEST_DIRS.API_TEST,
 					api: {
 						collision: {
-							initial: "replace",
-							api: "merge"
+							mode: {
+								initial: "replace",
+								api: "merge"
+							}
 						},
 						mutations: {
 							add: true,
@@ -498,10 +496,7 @@ for (const { config, name } of configs) {
 			});
 
 			afterEach(async () => {
-				if (api) {
-					await api.shutdown();
-					api = null;
-				}
+				api = await shutdownTestApi(api);
 			});
 
 			it("should maintain both moduleIDs in diagnostics after reload", async () => {
@@ -538,8 +533,10 @@ for (const { config, name } of configs) {
 					base: TEST_DIRS.API_TEST,
 					api: {
 						collision: {
-							initial: "replace",
-							api: "merge"
+							mode: {
+								initial: "replace",
+								api: "merge"
+							}
 						},
 						mutations: {
 							add: true,
@@ -551,10 +548,7 @@ for (const { config, name } of configs) {
 			});
 
 			afterEach(async () => {
-				if (api) {
-					await api.shutdown();
-					api = null;
-				}
+				api = await shutdownTestApi(api);
 			});
 
 			it("should preserve custom properties through multi-cache path reload", async () => {

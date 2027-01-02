@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/api-manager/api-manager-reload-root.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/api-manager/api-manager-reload-root.test.vitest.mjs
  *	@Date: 2026-03-03T12:00:00-08:00 (1772568000)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:14:57-07:00 (1791090897)
+ *	@Last modified time: 2027-01-01T09:43:21-08:00 (1798825401)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { rmTree, shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for _restoreApiTree root-endpoint path, _findAffectedCaches
  * bestMatch fallback, sort comparator execution, and not-loaded guards in api-manager.mjs.
@@ -45,23 +46,11 @@
 process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import slothlet from "@cldmv/slothlet";
-import { resolveWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS } from "../../setup/vitest-helper.mjs";
-
-/**
- * Extract the raw Slothlet instance from an API proxy via wrapper resolution.
- * @param {object} api - Slothlet API proxy.
- * @param {string} [prop="math"] - A top-level property carrying a wrapper.
- * @returns {object} Internal Slothlet instance.
- */
-function getSlInstance(api, prop = "math") {
-	const wrapper = resolveWrapper(api[prop]);
-	if (!wrapper) throw new Error(`resolveWrapper(api.${prop}) returned null`);
-	return wrapper.slothlet;
-}
+import { instanceOf as getSlInstance } from "../../setup/instance-of.mjs";
 
 // ---------------------------------------------------------------------------
 // 1. Root endpoint reload — _restoreApiTree parts.length === 0 branch
@@ -71,8 +60,7 @@ describe("root endpoint reload via '.' — _restoreApiTree root path", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -141,8 +129,7 @@ describe("_findAffectedCaches bestMatch fallback — null ownership", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -165,7 +152,10 @@ describe("_findAffectedCaches bestMatch fallback — null ownership", () => {
 
 	it("bestMatch finds the parent cache for a primitive key with no ownership (eager)", async () => {
 		api = await slothlet({ base: TEST_DIRS.API_TEST_PRIMITIVES, mode: "eager" });
-		const sl = getSlInstance(api, "numval");
+		// The fixture holds only primitives, which the api root answers with their values: the instance is reached
+		// through a node added beside them, which holds no cache endpoint of "numval".
+		await api.slothlet.api.add("probe", { ping: () => true });
+		const sl = getSlInstance(api, "probe");
 		const savedOwnership = sl.handlers.ownership;
 
 		sl.handlers.ownership = null;
@@ -202,8 +192,7 @@ describe("_reloadByApiPath sort comparator — two modules for same path", () =>
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -215,10 +204,12 @@ describe("_reloadByApiPath sort comparator — two modules for same path", () =>
 		// _findAffectedCaches step 3 collects both → moduleIDsToReload.length = 2.
 		// sort() comparator is called for the pair → lines 1996-1997 evaluate to false
 		// (neither module has endpoint ".") → falls through to addHistory-index sort.
-		await api.slothlet.api.add("shared", TEST_DIRS.API_TEST, { moduleID: "sort-mod-a" });
+		await api.slothlet.api.add("shared", TEST_DIRS.API_TEST, { id: "sort-mod-a" });
 		await api.slothlet.api.add("shared", TEST_DIRS.API_TEST_MIXED, {
-			moduleID: "sort-mod-b",
-			collisionMode: "merge"
+			id: "sort-mod-b",
+			collision: {
+				mode: "merge"
+			}
 		});
 
 		expect(api.shared).toBeDefined();
@@ -230,10 +221,12 @@ describe("_reloadByApiPath sort comparator — two modules for same path", () =>
 	it("sort comparator runs for a second pair of sibling modules (eager)", async () => {
 		api = await slothlet({ base: TEST_DIRS.API_TEST, mode: "eager" });
 
-		await api.slothlet.api.add("sortSibling", TEST_DIRS.API_TEST_MIXED, { moduleID: "sibling-a" });
+		await api.slothlet.api.add("sortSibling", TEST_DIRS.API_TEST_MIXED, { id: "sibling-a" });
 		await api.slothlet.api.add("sortSibling", TEST_DIRS.API_TEST, {
-			moduleID: "sibling-b",
-			collisionMode: "merge"
+			id: "sibling-b",
+			collision: {
+				mode: "merge"
+			}
 		});
 
 		expect(api.sortSibling).toBeDefined();
@@ -250,12 +243,11 @@ describe("not-loaded guards via internal state mutation", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
-	it("addApiComponent throws INVALID_CONFIG_NOT_LOADED when isLoaded=false (line 1082)", async () => {
+	it("addApiComponent throws INSTANCE_NOT_LOADED when isLoaded=false (line 1082)", async () => {
 		api = await slothlet({ base: TEST_DIRS.API_TEST, mode: "eager" });
 		const sl = getSlInstance(api);
 		const savedLoaded = sl.isLoaded;
@@ -277,7 +269,7 @@ describe("not-loaded guards via internal state mutation", () => {
 		}
 	});
 
-	it("removeApiComponent throws INVALID_CONFIG_NOT_LOADED when isLoaded=false and ownership null (line 1543)", async () => {
+	it("removeApiComponent throws INSTANCE_NOT_LOADED when isLoaded=false and ownership null (line 1543)", async () => {
 		api = await slothlet({ base: TEST_DIRS.API_TEST, mode: "eager" });
 		const sl = getSlInstance(api);
 		const savedLoaded = sl.isLoaded;
@@ -287,7 +279,7 @@ describe("not-loaded guards via internal state mutation", () => {
 		sl.handlers.ownership = null; // nulled so heuristic path runs; "noDots" → moduleID → line 1542-1543
 		try {
 			// With ownership=null, heuristic: "noDots" (no dot) → moduleID path
-			// Line 1542: !isLoaded → true → throw INVALID_CONFIG_NOT_LOADED (line 1543)
+			// Line 1542: !isLoaded → true → throw INSTANCE_NOT_LOADED (line 1543)
 			await expect(sl.handlers.apiManager.removeApiComponent("noDots")).rejects.toThrow();
 		} finally {
 			sl.isLoaded = savedLoaded;
@@ -311,9 +303,8 @@ describe("reload('.') applies changed root-level leaf code (#91)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
-		rmSync(DIR, { recursive: true, force: true });
+		api = await shutdownTestApi(api);
+		rmTree(DIR);
 	});
 
 	it.each([["eager"], ["lazy"]])("picks up a mutated root leaf after reload('.') in %s mode", async (mode) => {

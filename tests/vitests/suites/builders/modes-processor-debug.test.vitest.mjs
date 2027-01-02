@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/builders/modes-processor-debug.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/builders/modes-processor-debug.test.vitest.mjs
  *	@Date: 2026-02-27T22:37:47-08:00 (1772260667)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:00-07:00 (1791090900)
+ *	@Last modified time: 2027-01-01T09:43:33-08:00 (1798825413)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for modes-processor.mjs debug-logging branches and
  * folder/folder.mjs special-case paths.
@@ -76,10 +77,7 @@ describe("modes-processor – debug.modes=true logging branches", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("creates slothlet with debug.modes=true and basic subdirectory (covers line 96 CATEGORY_WRAPPER_CREATED)", async () => {
@@ -125,10 +123,7 @@ describe("modes-processor – Case1: folder/folder.mjs single object export", ()
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("processes string/string.mjs Case1 pattern (single object-valued named export matching folder name)", async () => {
@@ -173,10 +168,7 @@ describe("modes-processor – Case2: folder/folder.mjs default function export",
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("processes logger/logger.mjs Case2 pattern (default function + named export)", async () => {
@@ -232,10 +224,7 @@ describe("modes-processor – lazy mode with debug.modes=true", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("lazy mode with debug.modes triggers same debug paths during materialization", async () => {
@@ -250,8 +239,8 @@ describe("modes-processor – lazy mode with debug.modes=true", () => {
 		expect(api).toBeDefined();
 
 		// Trigger materialization of sub-dirs (exercises lazy debug paths)
-		await api.string._materialize?.();
-		await api.logger._materialize?.();
+		await api.string.___materialize?.();
+		await api.logger.___materialize?.();
 
 		expect(api.string).toBeDefined();
 		expect(api.logger).toBeDefined();
@@ -262,10 +251,7 @@ describe("modes-processor – multiple-roots reuse existing wrapper (lines 89-96
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("api.slothlet.api.add() of a second dir with shared category names reuses existing wrapper (line 89-96)", async () => {

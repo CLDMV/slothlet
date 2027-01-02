@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/modes/mode-surface-parity.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/modes/mode-surface-parity.test.vitest.mjs
  *	@Date: 2026-08-02T12:00:00-07:00 (1785697200)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:12-07:00 (1791090912)
+ *	@Last modified time: 2027-01-01T09:45:23-08:00 (1798825523)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { rmTree, shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Eager and lazy expose the same composed surface — load timing is the only difference.
  *
@@ -27,7 +28,7 @@
  */
 
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import slothlet from "@cldmv/slothlet";
 
@@ -72,9 +73,8 @@ describe("Modes > surface parity on a file+directory collision", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
-		rmSync(SCRATCH_ROOT, { recursive: true, force: true });
+		api = await shutdownTestApi(api);
+		rmTree(SCRATCH_ROOT);
 	});
 
 	it("eager composes every colliding member onto the callable", async () => {
@@ -104,7 +104,7 @@ describe("Modes > surface parity on a file+directory collision", () => {
 	});
 
 	it("eager replace-mode collision keeps the clobber semantics", async () => {
-		api = await slothlet({ mode: "eager", base: DEBUG_BASE, collision: "replace" });
+		api = await slothlet({ mode: "eager", base: DEBUG_BASE, api: { collision: "replace" } });
 
 		// Under replace the self-named module's composition wins the slot outright — the merge that
 		// default mode performs is deliberately skipped, so the root file's exports and the earlier

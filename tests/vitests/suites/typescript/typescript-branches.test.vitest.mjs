@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/typescript/typescript-branches.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/typescript/typescript-branches.test.vitest.mjs
  *	@Date: 2026-02-27T06:19:24-08:00 (1772201964)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:23-07:00 (1791090923)
+ *	@Last modified time: 2027-01-01T09:47:37-08:00 (1798825657)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage tests for formatDiagnostics — no-file diagnostic message path (line 230).
  *
@@ -30,7 +31,7 @@
  */
 
 import { describe, it, expect, afterEach } from "vitest";
-import { formatDiagnostics, transformTypeScriptStrict } from "@cldmv/slothlet/processors/typescript";
+import { formatDiagnostics, transformTypeScriptStrict } from "#processors/typescript";
 import slothlet from "@cldmv/slothlet";
 import fs from "node:fs";
 import path from "node:path";
@@ -113,10 +114,7 @@ describe("loader.mjs L114 — fork message handler: else-if (msg.type === 'error
 	let api = null;
 
 	afterEach(async () => {
-		if (api) {
-			await api.slothlet.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 	});
 
 	it("fork sends error message when output path is a file (not a dir), triggering else-if at L114", async () => {
@@ -145,7 +143,7 @@ describe("loader.mjs L114 — fork message handler: else-if (msg.type === 'error
 								// blockFile is a regular FILE → outputDir exists but is not a dir
 								// → fork's writeFileSync throws ENOTDIR
 								output: path.join(blockFile, "types.d.ts"),
-								interfaceName: "TestAPI"
+								name: "TestAPI"
 							}
 						}
 					});

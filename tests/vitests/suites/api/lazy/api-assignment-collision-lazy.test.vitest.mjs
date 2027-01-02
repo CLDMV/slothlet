@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/api/lazy/api-assignment-collision-lazy.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/api/lazy/api-assignment-collision-lazy.test.vitest.mjs
  *	@Date: 2026-02-28T14:09:09-08:00 (1772316549)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:14:56-07:00 (1791090896)
+ *	@Last modified time: 2027-01-01T09:43:16-08:00 (1798825396)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../../setup/test-teardown.mjs";
 /**
  * @fileoverview Lazy-mode collision tests targeting uncovered paths in api-assignment.mjs.
  *
@@ -87,7 +88,7 @@ async function makeCollisionApi(collisionConfig = "merge", debugApi = false) {
 		base: collisionFixtureWithExtraFile || TEST_DIRS.API_TEST_COLLISIONS,
 		mode: "lazy",
 		runtime: "async",
-		api: { collision: { initial: collisionConfig } }
+		api: { collision: { mode: { initial: collisionConfig } } }
 	};
 	if (debugApi) {
 		opts.debug = { api: true };
@@ -128,10 +129,7 @@ describe("api-assignment — lazy merge collision (initial load)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -174,10 +172,7 @@ describe("api-assignment — lazy replace collision (initial load)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -203,10 +198,7 @@ describe("api-assignment — lazy merge-replace collision (initial load)", () =>
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -231,10 +223,7 @@ describe("api-assignment — lazy api.add() collision", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -243,14 +232,14 @@ describe("api-assignment — lazy api.add() collision", () => {
 			base: TEST_DIRS.API_TEST,
 			mode: "lazy",
 			runtime: "async",
-			api: { collision: { api: "merge" } }
+			api: { collision: { mode: { api: "merge" } } }
 		});
 
 		// api.math is lazy unmaterialized from API_TEST
 		// Add another module at "math" that overlaps with the existing lazy wrapper
 		// api_test_collisions/math.mjs exports power, sqrt, modulo — unique keys (no collision)
 		const collisionMathFile = TEST_DIRS.API_TEST_COLLISIONS + "/math.mjs";
-		await api.slothlet.api.add("math", collisionMathFile, { moduleID: "math-extra" });
+		await api.slothlet.api.add("math", collisionMathFile, { id: "math-extra" });
 
 		await triggerMaterialize(api, "math.power");
 
@@ -262,11 +251,11 @@ describe("api-assignment — lazy api.add() collision", () => {
 			base: TEST_DIRS.API_TEST,
 			mode: "lazy",
 			runtime: "async",
-			api: { collision: { api: "replace" } }
+			api: { collision: { mode: { api: "replace" } } }
 		});
 
 		const collisionMathFile = TEST_DIRS.API_TEST_COLLISIONS + "/math.mjs";
-		await api.slothlet.api.add("math", collisionMathFile, { moduleID: "math-replace" });
+		await api.slothlet.api.add("math", collisionMathFile, { id: "math-replace" });
 		await triggerMaterialize(api, "math.power");
 		expect(api.math).toBeDefined();
 	});
@@ -280,10 +269,7 @@ describe("api-assignment — lazy reload triggers syncWrapper (lines 133-134)", 
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -315,7 +301,7 @@ describe("api-assignment — lazy reload triggers syncWrapper (lines 133-134)", 
 		await triggerMaterialize(api, "math.add");
 
 		// add a module, materialize, then reload
-		await api.slothlet.api.add("rlt", TEST_DIRS.API_TEST_MIXED, { moduleID: "rlt-mod" });
+		await api.slothlet.api.add("rlt", TEST_DIRS.API_TEST_MIXED, { id: "rlt-mod" });
 		await triggerMaterialize(api, "rlt.math-esm");
 
 		await api.slothlet.api.reload("rlt-mod");
@@ -331,10 +317,7 @@ describe("api-assignment — eager api.add() recursive wrapper merge (lines 497-
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -343,16 +326,16 @@ describe("api-assignment — eager api.add() recursive wrapper merge (lines 497-
 			base: TEST_DIRS.API_TEST,
 			mode: "eager",
 			runtime: "async",
-			api: { collision: { api: "merge" } }
+			api: { collision: { mode: { api: "merge" } } }
 		});
 
 		// Add api_test_collisions dir at "coll" endpoint — math folder inside creates api.coll.math
 		// Then add again: the second add creates a collision at api.coll.math
-		await api.slothlet.api.add("coll", collisionFixtureWithExtraFile || TEST_DIRS.API_TEST_COLLISIONS, { moduleID: "coll-first" });
+		await api.slothlet.api.add("coll", collisionFixtureWithExtraFile || TEST_DIRS.API_TEST_COLLISIONS, { id: "coll-first" });
 		expect(api.coll?.math).toBeDefined();
 
 		// Second add creates collision at coll.math between existing and new wrapper
-		await api.slothlet.api.add("coll", collisionFixtureWithExtraFile || TEST_DIRS.API_TEST_COLLISIONS, { moduleID: "coll-second" });
+		await api.slothlet.api.add("coll", collisionFixtureWithExtraFile || TEST_DIRS.API_TEST_COLLISIONS, { id: "coll-second" });
 		expect(api.coll?.math).toBeDefined();
 	});
 
@@ -361,12 +344,12 @@ describe("api-assignment — eager api.add() recursive wrapper merge (lines 497-
 			base: TEST_DIRS.API_TEST,
 			mode: "eager",
 			runtime: "async",
-			api: { collision: { api: "merge-replace" } }
+			api: { collision: { mode: { api: "merge-replace" } } }
 		});
 
 		// Add collision fixture twice to the same endpoint → merge-replace collision
-		await api.slothlet.api.add("coll2", collisionFixtureWithExtraFile || TEST_DIRS.API_TEST_COLLISIONS, { moduleID: "coll2-first" });
-		await api.slothlet.api.add("coll2", collisionFixtureWithExtraFile || TEST_DIRS.API_TEST_COLLISIONS, { moduleID: "coll2-second" });
+		await api.slothlet.api.add("coll2", collisionFixtureWithExtraFile || TEST_DIRS.API_TEST_COLLISIONS, { id: "coll2-first" });
+		await api.slothlet.api.add("coll2", collisionFixtureWithExtraFile || TEST_DIRS.API_TEST_COLLISIONS, { id: "coll2-second" });
 		expect(api.coll2?.math).toBeDefined();
 	});
 
@@ -375,11 +358,11 @@ describe("api-assignment — eager api.add() recursive wrapper merge (lines 497-
 			base: TEST_DIRS.API_TEST,
 			mode: "eager",
 			runtime: "async",
-			api: { collision: { api: "replace" } }
+			api: { collision: { mode: { api: "replace" } } }
 		});
 
-		await api.slothlet.api.add("coll3", collisionFixtureWithExtraFile || TEST_DIRS.API_TEST_COLLISIONS, { moduleID: "coll3-first" });
-		await api.slothlet.api.add("coll3", collisionFixtureWithExtraFile || TEST_DIRS.API_TEST_COLLISIONS, { moduleID: "coll3-second" });
+		await api.slothlet.api.add("coll3", collisionFixtureWithExtraFile || TEST_DIRS.API_TEST_COLLISIONS, { id: "coll3-first" });
+		await api.slothlet.api.add("coll3", collisionFixtureWithExtraFile || TEST_DIRS.API_TEST_COLLISIONS, { id: "coll3-second" });
 		expect(api.coll3?.math).toBeDefined();
 	});
 });

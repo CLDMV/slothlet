@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/smart-flattening/smart-flattening-primitive-default.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/smart-flattening/smart-flattening-primitive-default.test.vitest.mjs
  *	@Date: 2026-10-10T09:36:21-07:00 (1791650181)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-10T09:36:21-07:00 (1791650181)
+ *	@Last modified time: 2027-01-01T09:47:33-08:00 (1798825653)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A primitive default beside named exports keeps both, wherever the module sits.
  *
@@ -45,8 +46,7 @@ describe.each(getMatrixConfigs({}))("primitive defaults beside named exports > C
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("a plain file keeps the primitive under default and its named export", async () => {

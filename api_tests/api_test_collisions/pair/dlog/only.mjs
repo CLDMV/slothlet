@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /api_tests/api_test_collisions/pair/dlog/only.mjs
+ *	@Filename: api_tests/api_test_collisions/pair/dlog/only.mjs
  *	@Date: 2026-08-02T12:00:00-07:00 (1785697200)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:14:33-07:00 (1791090873)
+ *	@Last modified time: 2027-01-01T09:35:23-08:00 (1798824923)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 

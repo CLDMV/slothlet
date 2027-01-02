@@ -1,39 +1,37 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/permissions/permission-manager-context-fallback.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/permissions/permission-manager-context-fallback.test.vitest.mjs
  *	@Date: 2026-05-02T18:12:00-07:00 (1777770720)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:14-07:00 (1791090914)
+ *	@Last modified time: 2027-01-01T09:45:54-08:00 (1798825554)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 import { describe, it, expect, afterEach } from "vitest";
 import { PermissionManager } from "#handlers/permission-manager";
 import { SlothletError } from "@cldmv/slothlet/errors";
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 describe("PermissionManager > condition runtimeContext fallback", () => {
 	/** @type {PermissionManager|null} */
 	let manager = null;
 
 	afterEach(async () => {
-		if (manager) {
-			await manager.shutdown();
-			manager = null;
-		}
+		manager = await shutdownTestApi(manager);
 	});
 
 	it("evaluates conditional rule with both null and object runtime contexts", () => {
 		manager = new PermissionManager({
 			config: {
 				permissions: {
-					enabled: true,
-					defaultPolicy: "deny",
+					mode: true,
+					policy: "deny",
 					rules: [
 						{
 							caller: "callers.**",
@@ -60,7 +58,7 @@ describe("PermissionManager > condition runtimeContext fallback", () => {
 
 	it("checkAccess treats null options as an empty options object", () => {
 		manager = new PermissionManager({
-			config: { permissions: { enabled: true, defaultPolicy: "allow", rules: [] } },
+			config: { permissions: { mode: true, policy: "allow", rules: [] } },
 			handlers: {},
 			debug() {},
 			SlothletError
@@ -72,7 +70,7 @@ describe("PermissionManager > condition runtimeContext fallback", () => {
 
 	it("checkAccess rejects non-object options and non-boolean useCache", () => {
 		manager = new PermissionManager({
-			config: { permissions: { enabled: true, defaultPolicy: "allow", rules: [] } },
+			config: { permissions: { mode: true, policy: "allow", rules: [] } },
 			handlers: {},
 			debug() {},
 			SlothletError
@@ -85,7 +83,7 @@ describe("PermissionManager > condition runtimeContext fallback", () => {
 
 	it("rejects Date as condition — non-plain objects must not validate", () => {
 		manager = new PermissionManager({
-			config: { permissions: { enabled: true, defaultPolicy: "allow", rules: [] } },
+			config: { permissions: { mode: true, policy: "allow", rules: [] } },
 			handlers: {},
 			debug() {},
 			SlothletError
@@ -98,12 +96,12 @@ describe("PermissionManager > condition runtimeContext fallback", () => {
 				effect: "allow",
 				condition: new Date()
 			})
-		).toThrow("INVALID_PERMISSION_RULE");
+		).toThrow("PERMISSION_RULE_INVALID");
 	});
 
 	it("rejects RegExp as condition — non-plain objects must not validate", () => {
 		manager = new PermissionManager({
-			config: { permissions: { enabled: true, defaultPolicy: "allow", rules: [] } },
+			config: { permissions: { mode: true, policy: "allow", rules: [] } },
 			handlers: {},
 			debug() {},
 			SlothletError
@@ -116,12 +114,12 @@ describe("PermissionManager > condition runtimeContext fallback", () => {
 				effect: "allow",
 				condition: /tenant-a/
 			})
-		).toThrow("INVALID_PERMISSION_RULE");
+		).toThrow("PERMISSION_RULE_INVALID");
 	});
 
 	it("rejects null entries inside condition arrays", () => {
 		manager = new PermissionManager({
-			config: { permissions: { enabled: true, defaultPolicy: "allow", rules: [] } },
+			config: { permissions: { mode: true, policy: "allow", rules: [] } },
 			handlers: {},
 			debug() {},
 			SlothletError
@@ -134,12 +132,12 @@ describe("PermissionManager > condition runtimeContext fallback", () => {
 				effect: "allow",
 				condition: [null]
 			})
-		).toThrow("INVALID_PERMISSION_RULE");
+		).toThrow("PERMISSION_RULE_INVALID");
 	});
 
 	it("matchesCondition rejects primitive payloads on the public helper", () => {
 		manager = new PermissionManager({
-			config: { permissions: { enabled: true, defaultPolicy: "allow", rules: [] } },
+			config: { permissions: { mode: true, policy: "allow", rules: [] } },
 			handlers: {},
 			debug() {},
 			SlothletError
@@ -150,7 +148,7 @@ describe("PermissionManager > condition runtimeContext fallback", () => {
 
 	it("matchesCondition rejects invalid entries inside arrays on the public helper", () => {
 		manager = new PermissionManager({
-			config: { permissions: { enabled: true, defaultPolicy: "allow", rules: [] } },
+			config: { permissions: { mode: true, policy: "allow", rules: [] } },
 			handlers: {},
 			debug() {},
 			SlothletError
@@ -164,8 +162,8 @@ describe("PermissionManager > condition runtimeContext fallback", () => {
 		manager = new PermissionManager({
 			config: {
 				permissions: {
-					enabled: true,
-					defaultPolicy: "deny",
+					mode: true,
+					policy: "deny",
 					rules: [
 						{
 							caller: "callers.**",
@@ -194,16 +192,13 @@ describe("PermissionManager > enforceHookAccess host caller", () => {
 	let manager = null;
 
 	afterEach(async () => {
-		if (manager) {
-			await manager.shutdown();
-			manager = null;
-		}
+		manager = await shutdownTestApi(manager);
 	});
 
 	it("allows a host caller (null owner) and emits no audit event", () => {
 		const channels = [];
 		manager = new PermissionManager({
-			config: { permissions: { enabled: true, defaultPolicy: "deny", rules: [] } },
+			config: { permissions: { mode: true, policy: "deny", rules: [] } },
 			handlers: {},
 			debug(channel) {
 				channels.push(channel);

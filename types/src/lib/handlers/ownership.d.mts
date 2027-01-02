@@ -1,8 +1,56 @@
 /**
+ * The mark an ownership entry is identified by when a carried creation is placed beneath what the replaced
+ * tree's stack held (#1736): the entry's module over its source. A host-absent tombstone's module is the
+ * marker symbol (#1710), which reads as its description — one renderer answers the mark at both ends, where
+ * the marks are built from the replaced record and where they are matched against the fresh stack, so the
+ * tombstone the delete left is named the same way in both.
+ * @param {object} entry - The ownership entry.
+ * @returns {string} The mark.
+ * @public
+ *
+ * @example
+ * beneathMarkOf(entry); // "base_slothlet/loaded", or "host absent/core" for a tombstone
+ */
+export function beneathMarkOf(entry: object): string;
+/**
+ * The members a bookkeeping walk lists at a node: the ones the node's shell holds beside the ones the module's own
+ * value holds, read with no gate and none of the module's code run. A walk never lists through the wrapper's gated
+ * listing: a listing with no attributed caller is refused outright on a module-private member (#508), and a closed
+ * node's fixed member may only be described with its value or refused with a throw (#603) — so enumerating
+ * the wrapper crashed the open on a module that freezes what it exports (#2688), and the same walk at an
+ * `api.add()` crashed the composition the same way. A node with no object or function impl of its own (a lazy
+ * folder before its load, a node fronting a module's own Proxy) lists through the wrapper's own listing, whose scan
+ * names and queues answer there.
+ * @param {object} api - The node being walked (its wrapper proxy).
+ * @param {object|null} inner - The wrapper behind it (from `resolveWrapper`), or null for a value no node fronts.
+ * @returns {Array<string>} The member keys, the shell's then the impl's, without repeats.
+ * @internal
+ */
+export function walkListedMembers(api: object, inner: object | null): Array<string>;
+/**
+ * The descriptor a bookkeeping walk reads for a member it listed: the shell's own, or the module's own value's when
+ * the shell holds none — read with no gate, as the listing is. The revert walks keep to the enumerable members, so a
+ * descriptor the walk cannot read as enumerable (a getter with no stored member to revert) is passed by by the caller.
+ * @param {object} api - The node being walked (its wrapper proxy).
+ * @param {object|null} inner - The wrapper behind it (from `resolveWrapper`), or null for a value no node fronts.
+ * @param {string} key - The member key.
+ * @returns {object|undefined} The member's descriptor, or undefined when neither side holds one.
+ * @internal
+ */
+export function walkMemberDescriptor(api: object, inner: object | null, key: string): object | undefined;
+/**
+ * The `source` of an ownership entry the registry records for a member module code created at runtime (see
+ * `ApiManager#recordCreated`), and of the record a full-isolation run keeps for one its `self` created (see
+ * `#runKept`). The one spelling of the word: every reader of it reads this constant.
+ * @type {string}
+ */
+export const CREATED_SOURCE: string;
+/**
  * Summary result of an unregister operation.
  * @typedef {Object} UnregisterResult
  * @property {string[]} removed - API paths that were removed.
- * @property {Object[]} rolledBack - Entries that were rolled back to a previous owner.
+ * @property {Array<{apiPath: string, restoredTo: string, wasCurrent: boolean}>} rolledBack - Entries that were rolled back
+ *   to a previous owner; `wasCurrent` says whether the removed module's value was the live one there.
  */
 /**
  * Tracks which modules own which API paths for hot reload and rollback
@@ -17,14 +65,23 @@ export class OwnershipManager extends ComponentBase {
      * @param {object} slothlet - Slothlet class instance.
      */
     constructor(slothlet: object);
-    moduleToPath: Map<any, any>;
-    pathToModule: Map<any, any>;
-    _unregisteredModules: Set<any>;
-    moduleEndpoints: Map<any, any>;
-    moduleMounts: Map<any, any>;
-    placementModes: Map<any, any>;
-    exportIndex: Map<any, any>;
-    cloneSources: WeakMap<object, any>;
+    /** @type {Map<string, Set<string>>} */
+    moduleToPath: Map<string, Set<string>>;
+    /** @type {Map<string, Array<object>>} */
+    pathToModule: Map<string, Array<object>>;
+    realPlacements: number;
+    /** @type {Map<string, number>} */
+    moduleLoads: Map<string, number>;
+    _unregisteredModules: any;
+    moduleEndpoints: any;
+    /** @type {Map<string, Set<string>>} */
+    moduleMounts: Map<string, Set<string>>;
+    /** @type {Map<string, Map<string, string>>} */
+    placementModes: Map<string, Map<string, string>>;
+    /** @type {Map<string, Map<string, number>>} */
+    mountNumbers: Map<string, Map<string, number>>;
+    exportIndex: any;
+    cloneSources: any;
     /**
      * Index where each value of a freshly loaded module sits in that module's namespace (#484).
      * @param {string} filePath - Absolute path of the loaded file.
@@ -261,6 +318,31 @@ export class OwnershipManager extends ComponentBase {
      */
     public getPlacementMode(moduleID: string, apiPath: string): string | null;
     /**
+     * Give a module's mount at `endpoint` its placement number (#1464), as an add of it starts. Every entry the mount
+     * pushes holds that number, the ones a lazy folder pushes when it loads later included, so a load never reads as
+     * something placed after a value was written. A later add of the module at the same endpoint takes a new one.
+     * @param {string} moduleID - Module identifier.
+     * @param {string} endpoint - The mount path (`""` for a root-level add).
+     * @returns {number|null} The number the mount held before, for {@link OwnershipManager#restoreMountNumber}.
+     * @public
+     *
+     * @example
+     * const previous = ownership.takeMountNumber("shadow", "launcher.session");
+     */
+    public takeMountNumber(moduleID: string, endpoint: string): number | null;
+    /**
+     * Put a mount's placement number back when the add that took a new one is abandoned.
+     * @param {string} moduleID - Module identifier.
+     * @param {string} endpoint - The mount path.
+     * @param {number|null} previous - What {@link OwnershipManager#takeMountNumber} returned.
+     * @returns {void}
+     * @public
+     *
+     * @example
+     * ownership.restoreMountNumber("shadow", "launcher.session", previous);
+     */
+    public restoreMountNumber(moduleID: string, endpoint: string, previous: number | null): void;
+    /**
      * Register module ownership of API path with its value
      * @param {Object} options - Registration options
      * @param {string} options.moduleID - Module identifier
@@ -268,29 +350,183 @@ export class OwnershipManager extends ComponentBase {
      * @param {*} options.value - The actual function/object being registered
      * @param {string} [options.source="core"] - Source of registration
      * @param {string} [options.collisionMode="error"] - Collision mode: skip, warn, error, merge, replace
-     * @param {Object} [options.config] - Config object for silent mode check
      * @param {string} [options.filePath=null] - File path of the module source (for metadata tracking)
      * @param {string[]|null} [options.exportPath=null] - Access path within `filePath`'s module namespace
      *   that produced `value` (`["add"]`, `["default"]`, `["default", "member"]`); `null` when the value
      *   has no module origin (#484).
      * @param {Object<string, string[]>|null} [options.memberExportPaths=null] - Per-key exportPaths for a
      *   value composed from several exports (#484).
+     * @param {boolean|string[]} [options.beneath=false] - Put the entry beneath what the stack already holds instead
+     *   of on top of it: a creation put back under the contributions made over it (#1736). A list of
+     *   `"moduleID/source"` marks names the entries the replaced tree's record showed BELOW the creation — the entry
+     *   then goes directly above the topmost of them the stack holds now, beneath everything above them; `true` (or
+     *   an empty list) puts it at the bottom of the stack, which is where it belongs when nothing stood below it.
+     * @param {"structure"|"data"|null} [options.kind=null] - The kind of the value a writer places that the entry's own
+     *   `value` does not carry (#1464): a value a write stores is data of that value, and its entry keeps no value of
+     *   its own. Worked out from `value` when the caller does not name it.
      * @returns {Object|null} Registration entry or null if skipped
      * @public
      */
-    public register({ moduleID, apiPath, value, source, collisionMode, config, filePath, exportPath, memberExportPaths }: {
+    public register({ moduleID, apiPath, value, source, collisionMode, filePath, exportPath, memberExportPaths, accessor, kind, beneath }: {
         moduleID: string;
         apiPath: string;
         value: any;
         source?: string | undefined;
         collisionMode?: string | undefined;
-        config?: Object | undefined;
         filePath?: string | undefined;
         exportPath?: string[] | null | undefined;
         memberExportPaths?: {
             [x: string]: string[];
         } | null | undefined;
+        beneath?: boolean | string[] | undefined;
+        kind?: "structure" | "data" | null | undefined;
     }): Object | null;
+    /**
+     * The count of the loads of a module's own registrations (#1606): bumped when the module's own registration is
+     * replaced — a reload, a cross-module `replace` taking its entries off the api, or a removal — and never when
+     * another module merges onto its paths. What a getter of the module ran, and what a caller was told about its
+     * unread getters, hold for the load they were decided in: the getter the node holds after the next load has not
+     * run, whatever its predecessor did.
+     * @param {string} moduleID - The module's id.
+     * @returns {number} The load count, 0 before the module's first replacement.
+     * @public
+     *
+     * @example
+     * ownership.moduleLoadCount("module-a"); // 2 after two reloads
+     */
+    public moduleLoadCount(moduleID: string): number;
+    /**
+     * Count one more load of a module's own registrations (#1606), as a reload of it does
+     * (see {@link OwnershipManager#moduleLoadCount}).
+     * @param {string} moduleID - The module's id.
+     * @returns {void}
+     * @public
+     */
+    public noteModuleLoad(moduleID: string): void;
+    /**
+     * The entry of a path's history that is on the api now, as {@link OwnershipManager#getCurrentOwner} answers it for the
+     * history the registry holds.
+     * @param {Array<Object>} history - A path's entries, from {@link OwnershipManager#getPathHistory} or a snapshot of it.
+     * @returns {Object|null} The entry, or null when none is on the api.
+     * @public
+     */
+    public standingEntry(history: Array<Object>): Object | null;
+    /**
+     * Take the kinds of a module's entries from what a reload of the module places (#1464): a file may hold another kind
+     * of value than it did. Each node of the fresh build says the kind of its path, as the value the module placed there,
+     * before anything is composed onto it. A node that has not loaded says none: the module's entries there and below
+     * have no kind until a load places their values.
+     * @param {string} moduleID - The reloaded module.
+     * @param {string} endpoint - Its mount path (`""` or `"."` for the root).
+     * @param {*} fresh - What the reload built for the mount.
+     * @returns {void}
+     * @public
+     *
+     * @example
+     * ownership.placeReloadedKinds("plugins", "plugins", freshApi); // t.mjs now exports a function: structure
+     */
+    public placeReloadedKinds(moduleID: string, endpoint: string, fresh: any): void;
+    /**
+     * What a closing of the node at `apiPath` touches (#1464): read from the kinds on the path's stack, which each entry
+     * took from the value its writer placed and keeps until the entry goes. The top live entry decides when it replaced
+     * what lies beneath it (an add under `replace`); entries that were merged are all live, so the node is structure when
+     * any of them is. An entry that has no kind yet (a lazy node not loaded) counts as structure, as the stand-in does. An
+     * entry a replace took off the api is not live, and one a merge lost counts only when it is all that is left, as the
+     * owner of the path. A path with no live entry holds plain data.
+     *
+     * This does not ask which module owns the path ({@link OwnershipManager#getCurrentOwner} does): it asks whether any
+     * module whose content is on the node, the owner or one merged beside it, put structure there.
+     * @param {string} apiPath - The dotted api path the closing is at.
+     * @param {number|null} [after=null] - For a node holding a value written at runtime: count only entries placed after
+     *   the write (see {@link OwnershipManager#lastRank}).
+     * @returns {"structure"|"data"} The node's kind.
+     * @public
+     *
+     * @example
+     * ownership.closeKindAt("data.cfg"); // "data": an object default closes as plain data does
+     * ownership.closeKindAt("math"); // "structure": the folder, or the function a module exports, closes only with the option
+     * ownership.closeKindAt("assigned.value"); // "data": no entry, a plain value
+     */
+    public closeKindAt(apiPath: string, after?: number | null): "structure" | "data";
+    /**
+     * The last placement number given (-1 before any entry): a value written now stands above every entry that has it or less.
+     * @returns {number} The number.
+     * @public
+     */
+    public lastRank(): number;
+    /**
+     * Whether closing a node is closing api structure (#1464): the node itself is judged, or for an alias the node it stands
+     * for, never the path it was reached on.
+     * 1. A node whose impl is another node (see `frontedNodeOf` in `#helpers/structure-close`) is that node.
+     * 2. The node's own answer: a node a delete or a removal took off the api is judged by what stands at its path now
+     *    (nothing standing there is data); a node that holds a value the api was handed by the entries mounted after the
+     *    value was written (`entry.rank` above `handed.after`); a node that has not loaded is structure; any other node
+     *    by the live entries at its own path, where a path with no entry is data unless slothlet made the node to hold a
+     *    mount.
+     * 3. Whatever that answer is, a node with structure standing below it can't be closed. The walk reads each member by its
+     *    descriptor, so no getter runs, and takes only nodes that stand at this node's path plus the key, not the ones stored there from elsewhere.
+     * A node a reader holds as it was (`readAs` gives its saved content) is judged by that content: the kind it had and
+     * the members it held.
+     * @param {object} wrapper - The node's wrapper.
+     * @param {((function(object): (object|null))|null)} [readAs=null] - The saved content of a node, or null to read it as it is.
+     * @returns {boolean} Whether the node is api structure.
+     * @public
+     */
+    public nodeIsStructure(wrapper: object, readAs?: (((arg0: object) => (object | null)) | null)): boolean;
+    /**
+     * The node's own kind, apart from what stands below it: the answer of point 2 of
+     * {@link OwnershipManager#nodeIsStructure}. A closing made now reads it, and so does what is saved of a node for a
+     * reader that holds it as it was.
+     * @param {object} wrapper - The node's wrapper.
+     * @returns {"structure"|"data"} The node's kind.
+     * @public
+     *
+     * @example
+     * ownership.ownKind(resolveWrapper(api.data.cfg)); // "data": an object default closes as plain data does
+     */
+    public ownKind(wrapper: object): "structure" | "data";
+    /**
+     * Set the kind of a module's entry at `apiPath` once the node it stands for has loaded (#1464): the only change an
+     * entry's kind meets after it is pushed, and only for an entry that had none (a lazy node not loaded when its entry
+     * was pushed).
+     * @param {string} apiPath - The dotted api path the node stands at.
+     * @param {string} moduleID - The module whose entry holds the kind.
+     * @param {"structure"|"data"|null} kind - The kind of what the load found.
+     * @returns {void}
+     * @public
+     */
+    public settleKind(apiPath: string, moduleID: string, kind: "structure" | "data" | null): void;
+    /**
+     * Mark every entry at `apiPath` and below as taken off the api by a cross-module `replace`.
+     * @param {string} apiPath - The member the replace removed from the live api; `""` for every path.
+     * @param {string} byModuleID - The module whose `replace` removed it.
+     * @param {Set<string>|null} [keys=null] - Only the members of `apiPath` under these keys, and what is below them; the
+     *   path itself is left as it is. A replace that takes several members off one container marks them in one walk.
+     * @returns {void}
+     * @public
+     *
+     * @description
+     * A `replace` swaps a namespace's surface for the incoming module's: a member only the earlier module
+     * provides leaves the api, but its entries stay on record so removing the replacing module can put it back.
+     * While it is off the api nobody owns the path — whoever's value is live owns it, and none is — so the
+     * entries are flagged and skipped as current until {@link OwnershipManager#unshadowSubtree}.
+     *
+     * @example
+     * ownership.shadowSubtree("p.shared.count", "b");
+     */
+    public shadowSubtree(apiPath: string, byModuleID: string, keys?: Set<string> | null): void;
+    /**
+     * Clear the flag {@link OwnershipManager#shadowSubtree} set for `byModuleID` at `apiPath` and below: the member
+     * is back on the api.
+     * @param {string} apiPath - The member put back; `""` for every path.
+     * @param {string} byModuleID - The module whose `replace` had removed it.
+     * @returns {void}
+     * @public
+     *
+     * @example
+     * ownership.unshadowSubtree("p.shared.count", "b");
+     */
+    public unshadowSubtree(apiPath: string, byModuleID: string): void;
     /**
      * @param {string} moduleID - Module to unregister.
      * @returns {UnregisterResult} Removal summary.
@@ -356,12 +592,16 @@ export class OwnershipManager extends ComponentBase {
      * @param {string} apiPath - API path to modify.
      * @param {string|null} [moduleID=null] - Module to remove (defaults to current owner).
      * @returns {{ action: "delete"|"none"|"restore", removedModuleId: string|null,
-     * restoreModuleId: string|null }} Action taken for the path.
+     * restoreModuleId: string|null, wasCurrent: (boolean|undefined) }} Action taken for the path; `wasCurrent` says whether the
+     * removed entry was the path's current one.
      * @public
      *
      * @description
      * Removes a module owner from a specific API path. If the current owner is removed and
-     * previous owners exist, the path is restored to the previous owner.
+     * previous owners exist, the path is restored to the previous owner — unless a host delete stands over
+     * what remains (#1710, see {@link OwnershipManager#isHostAbsent}): the delete retired it, so the answer is
+     * `"delete"` (the path stays absent) while the tombstone and what the delete retired stay recorded. The
+     * empty-stack `"delete"` is the same answer with nothing left recorded at all.
      *
      * @example
      * const result = ownership.removePath("plugins.tools", "module-a");
@@ -370,7 +610,94 @@ export class OwnershipManager extends ComponentBase {
         action: "delete" | "none" | "restore";
         removedModuleId: string | null;
         restoreModuleId: string | null;
+        wasCurrent: (boolean | undefined);
     };
+    /**
+     * Drop every module's entries for the paths strictly below `apiPath` (#799).
+     * @param {string} apiPath - The path whose subtree left the api.
+     * @returns {void}
+     * @public
+     *
+     * @description
+     * `remove(apiPath)` takes the whole live subtree off the api, whoever owns each node, while
+     * {@link OwnershipManager#removePath} drops only the entry at the path itself. Without this, the entries below
+     * stay recorded: a later add at the path stacks over them, and removing that add reverts its members to the
+     * removed module's values instead of removing them.
+     *
+     * @example
+     * ownership.removePath("extra", "base");
+     * ownership.removeSubtree("extra"); // "extra.ping" is no longer anyone's
+     */
+    public removeSubtree(apiPath: string): void;
+    /**
+     * Drop every module's entries at `apiPath` and below: the namespace left the api because nothing was left in it.
+     * @param {string} apiPath - The pruned namespace's path.
+     * @returns {void}
+     * @public
+     *
+     * @description
+     * A removal that empties a namespace prunes it from the api. The owner of a path is whoever's value is live there,
+     * and nothing is, so no module owns it any more. A module that later puts something there again (a reload or an
+     * add) creates the namespace anew and owns it.
+     *
+     * @example
+     * ownership.forgetPath("p"); // "p" is no longer anyone's
+     */
+    public forgetPath(apiPath: string): void;
+    /**
+     * Whether the host's delete of a member stands over `apiPath` above everything still live there (#1710).
+     * @param {string} apiPath - The api path a removal or a lookup decides for.
+     * @returns {boolean} True when a tombstone covers the path above its current entry: the path is absent,
+     *   whatever its stack still records below the delete.
+     * @public
+     *
+     * @description
+     * Reads the stack order: the path's current entry is what a removal would restore to, and a tombstone pushed
+     * after it — on the path itself or on an ancestor — retired it. Entries registered after the tombstone (a
+     * re-add, a host write-back) stand above it and keep the path live.
+     *
+     * @example
+     * ownership.isHostAbsent("pair.second"); // true after `delete api.pair.second`, false once something is added there again
+     */
+    public isHostAbsent(apiPath: string): boolean;
+    /**
+     * Record a host delete of the member at `apiPath` as an absent entry (a tombstone) on the path's ownership
+     * stack (#1710).
+     * @param {string} apiPath - The deleted member's api path.
+     * @returns {void}
+     * @public
+     *
+     * @description
+     * The tombstone is a normal stack entry that owns nothing and holds nothing, and stack order decides
+     * everything that follows: a host write-back or a re-add registers above it; a removal that unwinds to it
+     * leaves the path absent (see {@link OwnershipManager#removePath}); removing everything above it never
+     * resurrects what was below it. One delete of a container covers the paths under it — lookups climb to it
+     * (see {@link OwnershipManager#isHostAbsent}). A delete a permission refused, one a run made in its own
+     * tree, and a framework removal never reach here.
+     *
+     * @example
+     * ownership.recordHostDelete("pair.second"); // an absent entry stacks over what the delete retired
+     */
+    public recordHostDelete(apiPath: string): void;
+    /**
+     * Mark the registrations made while this is in flight as real placements (#1710): an add mounting its
+     * content, or a write that sticks going through a placement path. A real placement at a path the host's
+     * delete holds absent stacks above the host-absent entry and is live; anything registered while the depth
+     * is zero (a reload's re-mount, a lazy materialization, a confirming walk) is withheld there.
+     * @returns {void}
+     * @public
+     *
+     * @example
+     * ownership.beginRealPlacement(); // the add's registrations are real placements
+     * try { ... } finally { ownership.endRealPlacement(); }
+     */
+    public beginRealPlacement(): void;
+    /**
+     * Close one real placement opened with {@link OwnershipManager#beginRealPlacement} (#1710).
+     * @returns {void}
+     * @public
+     */
+    public endRealPlacement(): void;
     /**
      * Get current owner of API path
      * @param {string} apiPath - API path to check
@@ -378,6 +705,43 @@ export class OwnershipManager extends ComponentBase {
      * @public
      */
     public getCurrentOwner(apiPath: string): Object | null;
+    /**
+     * The path segment a member key is recorded under: a string key without a dot is its own, a symbol key and a string
+     * key holding a dot each get one of their own that no plain string key and no other member key shares, whatever the
+     * key reads as. A dotted key joined into a path as it is would name two segments and land the member on a path that
+     * also belongs to the members nested under its name (#2186).
+     * @param {string|symbol} key - The member's key.
+     * @returns {string} The segment.
+     * @public
+     */
+    public segmentOf(key: string | symbol): string;
+    /**
+     * The member key a recorded path segment names (see {@link OwnershipManager#segmentOf}).
+     * @param {string} segment - The segment.
+     * @returns {string|symbol} The key.
+     * @public
+     */
+    public keyOf(segment: string): string | symbol;
+    /**
+     * Record the impl an owner's own value holds, after the impl changed under the same owner (#2186).
+     * @param {string} moduleID - The owner.
+     * @param {string} apiPath - The owner's path.
+     * @param {*} impl - The impl the owner's value now holds.
+     * @returns {void}
+     * @public
+     */
+    public refreshEntryImpl(moduleID: string, apiPath: string, impl: any): void;
+    /**
+     * Whether a module supplies the value live at a path. A path nothing is recorded at is any module's.
+     * @param {string} apiPath - API path to check.
+     * @param {string} moduleID - Module asked about.
+     * @returns {boolean} True when the path's current entry is that module's, or there is none.
+     * @public
+     *
+     * @example
+     * ownership.suppliesValue("tree.tool", "F"); // true once F's function took the slot
+     */
+    public suppliesValue(apiPath: string, moduleID: string): boolean;
     /**
      * Get current value for API path
      * @param {string} apiPath - API path to check
@@ -400,6 +764,48 @@ export class OwnershipManager extends ComponentBase {
      */
     public getPathHistory(apiPath: string): Array<Object>;
     /**
+     * The api paths whose stored history holds a creation record (see `CREATED_SOURCE`): the members a module created
+     * at runtime that are still recorded, whoever their parent belongs to. The reload's put-back is built from this
+     * record, not from the kept-write list, so a creation comes back by its own record whatever carried it last.
+     * @returns {string[]} The recorded creations' paths.
+     * @public
+     */
+    public createdPaths(): string[];
+    /**
+     * The keys of `apiPath`'s own members the registry records a creation for (see {@link OwnershipManager#createdPaths}).
+     * @param {string} apiPath - The path of the node.
+     * @returns {string[]} The keys.
+     * @public
+     */
+    public createdKeys(apiPath: string): string[];
+    /**
+     * The ownership history the registry itself holds for a path, whatever a run keeps for it (see
+     * {@link OwnershipManager#getPathHistory}): a delete a full-isolation run made is replayed into the tree the run
+     * gets while the run still holds its record, and the replay asks what the tree records, as a delete outside a run
+     * does (#1736).
+     * @param {string} apiPath - API path to query.
+     * @returns {Array<Object>} Ownership history stack.
+     * @public
+     */
+    public getStoredHistory(apiPath: string): Array<Object>;
+    /**
+     * The module the registry records as having created the member at `apiPath` (ApiManager#recordCreated writes the
+     * record), for the creation that is on the api: the latest entry in the member's history that is a creation and
+     * that no replace holds off the api. A later registration of the member (the node a write over it builds, a
+     * reload, a module merged onto it) stands above the creation without taking it away. A creation another module's
+     * replace hid is not what stands at the path, so it answers nobody until that module is removed. A delete forgets
+     * the record (see `ApiManager#forgetCreated`), so a member created anew by someone else answers them. This is the
+     * one place that says who created what stands at a path: the reload's put-back, the tree a run gets and the changes
+     * a run carries into it all ask it.
+     * @param {string} apiPath - The api path.
+     * @returns {string|null} The creating module's id, or null when what stands there was not created at runtime.
+     * @public
+     *
+     * @example
+     * ownership.creatorOf("p.store.made"); // "C"
+     */
+    public creatorOf(apiPath: string): string | null;
+    /**
      * Check if module owns path
      * @param {string} moduleID - Module to check
      * @param {string} apiPath - API path to check
@@ -408,11 +814,23 @@ export class OwnershipManager extends ComponentBase {
      */
     public ownsPath(moduleID: string, apiPath: string): boolean;
     /**
-     * Get diagnostic info about ownership
-     * @returns {Object} Diagnostic information
+     * Diagnostic summary of ownership: how many api paths are registered, how many each module owns, and the paths
+     * more than one module holds (their owners, oldest first).
+     * @returns {{ count: number, modules: Array<{ module: string, count: number }>, conflicts: Array<{ path: string[], owners: string[] }> }}
+     *   The summary.
      * @public
      */
-    public getDiagnostics(): Object;
+    public getDiagnostics(): {
+        count: number;
+        modules: Array<{
+            module: string;
+            count: number;
+        }>;
+        conflicts: Array<{
+            path: string[];
+            owners: string[];
+        }>;
+    };
     /**
      * Get ownership info for a specific API path
      * @param {string} apiPath - API path to check
@@ -609,8 +1027,8 @@ export class OwnershipManager extends ComponentBase {
     /**
      * Snapshot the ownership stacks at and under an api path, before a reload rebuilds a module there.
      * @param {string} apiPath - The reloaded module's endpoint ("" or "." for the root).
-     * @returns {Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} Each path's stack, in order,
-     *   with every entry's merge-loss flag as it was.
+     * @returns {Map<string, Array<{entry: Object, isMergeLoss: boolean, shadowed: string|null}>>} Each
+     *   path's stack, in order, with every entry's merge-loss flag and replace shadow as they were.
      * @public
      *
      * @description
@@ -622,7 +1040,40 @@ export class OwnershipManager extends ComponentBase {
     public snapshotStacks(apiPath: string): Map<string, Array<{
         entry: Object;
         isMergeLoss: boolean;
+        shadowed: string | null;
     }>>;
+    /**
+     * Which modules' members stand beneath what stands at an api path (#1528), and so stay when that is taken off: the
+     * ones under another module's, at the path and below it, and those of a folder above it that a cross-module `replace`
+     * took off whole.
+     * @param {string} apiPath - The path.
+     * @returns {Array<{path: string, moduleID: string, whole: boolean}>} Each member's path and module, and whether
+     *   everything below that path stands beneath as well.
+     * @public
+     *
+     * @description
+     * Beneath stand an entry a `replace` took off the api, one that lost a merge, and a leaf value under another module's
+     * leaf value. Two namespaces at one path are both live. What a `replace` took off, it took with everything below, also
+     * members that have not loaded and have no entry; the others say nothing of what is below them.
+     *
+     * @example
+     * ownership.standingBeneath("m.sub"); // [{ path: "m.sub", moduleID: "mid", whole: true }]
+     */
+    public standingBeneath(apiPath: string): Array<{
+        path: string;
+        moduleID: string;
+        whole: boolean;
+    }>;
+    /**
+     * The entry that owned a path in a {@link OwnershipManager#snapshotStacks} snapshot.
+     * @param {Array<{entry: Object, isMergeLoss: boolean}>|undefined} prior - One path's snapshotted stack.
+     * @returns {Object|undefined} The owning entry, or undefined when the path had no stack.
+     * @public
+     */
+    public snapshotOwnerEntry(prior: Array<{
+        entry: Object;
+        isMergeLoss: boolean;
+    }> | undefined): Object | undefined;
     /**
      * The module that owned a path in a {@link OwnershipManager#snapshotStacks} snapshot.
      * @param {Array<{entry: Object, isMergeLoss: boolean}>|undefined} prior - One path's snapshotted stack.
@@ -635,8 +1086,9 @@ export class OwnershipManager extends ComponentBase {
     }> | undefined): string | undefined;
     /**
      * Put back the ownership order a reload's rebuild disturbed, on every path the reloaded modules did
-     * not own before the reload (#525).
-     * @param {Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} snapshot - From
+     * not own before the reload (#525): the entries' prior order, merge-loss flags, and who a replace had
+     * shadowed them with, which the rebuild's replayed registrations lose (#2186).
+     * @param {Map<string, Array<{entry: Object, isMergeLoss: boolean, shadowed: string|null}>>} snapshot - From
      *   {@link OwnershipManager#snapshotStacks}, taken before the rebuild.
      * @param {Set<string>} moduleIDs - The modules rebuilt in this reload cycle.
      * @returns {void}
@@ -651,6 +1103,7 @@ export class OwnershipManager extends ComponentBase {
     public restoreStacks(snapshot: Map<string, Array<{
         entry: Object;
         isMergeLoss: boolean;
+        shadowed: string | null;
     }>>, moduleIDs: Set<string>): void;
     /**
      * Clear all ownership data
@@ -680,9 +1133,14 @@ export type UnregisterResult = {
      */
     removed: string[];
     /**
-     * - Entries that were rolled back to a previous owner.
+     * - Entries that were rolled back
+     * to a previous owner; `wasCurrent` says whether the removed module's value was the live one there.
      */
-    rolledBack: Object[];
+    rolledBack: Array<{
+        apiPath: string;
+        restoredTo: string;
+        wasCurrent: boolean;
+    }>;
 };
 import { ComponentBase } from "#factories/component-base";
 //# sourceMappingURL=ownership.d.mts.map

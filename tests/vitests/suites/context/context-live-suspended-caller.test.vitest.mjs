@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/context/context-live-suspended-caller.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/context/context-live-suspended-caller.test.vitest.mjs
  *	@Date: 2026-09-28T18:00:00-07:00 (1790643600)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:01-07:00 (1791090901)
+ *	@Last modified time: 2027-01-01T09:43:58-08:00 (1798825438)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Live-runtime caller attribution while two or more module calls are suspended (#512).
  *
@@ -22,7 +23,7 @@
  * off the call stack. V8's async stack traces also carry the `at async …` frames of the OUTER
  * suspended calls, which is what these cases are about:
  *
- * - **A synchronously entered module** — a nested leaf, or a `lockCaller`-pinned callback — whose
+ * - **A synchronously entered module** — a nested leaf, or a `pin`-pinned callback — whose
  *   own file is not a suspended call's was attributed to the outer suspended caller found further
  *   down the stack (`run.boot` here, `run.runHostBootChain` downstream).
  * - **A suspended call resuming in a sibling file of its module** was matched only by the exact
@@ -35,9 +36,11 @@
  * interleaved must still each be attributed to themselves, and a stack that cannot tell two api
  * paths of one module apart must fail closed.
  *
- * Fixture (`api_tests/api_test_live_suspended_caller`): the base holds the host's `run.*` and
- * `registry.*`; `ext/api` is mounted as `ext` (the extension, with its per-entity `activate`
- * routine), `rogue/api` as `rogue` (a module permitted nothing on the extension). `run.*` may drive
+ * Fixture (`api_tests/api_test_live_suspended_caller`): the base (`api/`) holds the host's `run.*`
+ * and `registry.*`; `api/ext` is mounted as `ext` (the extension, with its per-entity `activate`
+ * routine), `api/rogue` as `rogue` (a module permitted nothing on the extension). The mounted
+ * folders stay inside the base, hidden from it, so a browser instance's manifest of the base holds
+ * them; the files they import are in `lib/`. `run.*` may drive
  * the extension's routine and entry but not its views; only `run.kick`/`run.quick` are privileged.
  *
  * @module tests/vitests/suites/context/context-live-suspended-caller
@@ -48,18 +51,22 @@ import { fileURLToPath } from "node:url";
 import { describe, it, expect, afterEach, beforeAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
 import { LiveContextManager, parseStackFrame, toComparablePath } from "#handlers/context-live";
-import { getMatrixConfigs, getBrowserMatrixConfigs, getManifest, makeBrowserConfig } from "../../setup/vitest-helper.mjs";
+import { getMatrixConfigs, getManifest, makeBrowserConfig, getBrowserMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { gatePair } from "../../setup/gate.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../../../../api_tests/api_test_live_suspended_caller");
-const EXT_DIR = `${ROOT}/ext/api`;
-const ROGUE_DIR = `${ROOT}/rogue/api`;
+const BASE = `${ROOT}/api`;
+const EXT_DIR = `${BASE}/ext`;
+const ROGUE_DIR = `${BASE}/rogue`;
 
 const RULES = [
 	// The extension may reach all of its own leaves, and the host registry.
 	{ caller: "ext.**", target: "ext.**", effect: "allow" },
 	{ caller: "ext.**", target: "registry.**", effect: "allow" },
 	{ caller: "ext.**", target: "slothlet.permissions.**", effect: "allow" },
+	// The host lets the extension's activation pin its own callbacks.
+	{ caller: "ext.activate", target: "slothlet.pin", effect: "allow" },
 	// The host's boot leaves may drive each other, the registry, and the extension's routine and entry
 	// — never its views or caches.
 	{ caller: "run.**", target: "run.**", effect: "allow" },
@@ -86,18 +93,8 @@ const PLATFORMS = [
 let MANIFEST;
 
 beforeAll(async () => {
-	MANIFEST = await getManifest(ROOT);
+	MANIFEST = await getManifest(BASE);
 });
-
-/**
- * A promise and the function that releases it.
- * @returns {[Promise<void>, Function]} Gate and release.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => (release = resolve));
-	return [promise, release];
-}
 
 /**
  * Let every pending microtask and one timer turn run.
@@ -109,8 +106,7 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 	let api;
 
 	afterEach(async () => {
-		if (api) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -118,14 +114,16 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 	 * @returns {Promise<{extID: string, rogueID: string}>} The mounted modules' ids.
 	 */
 	async function boot() {
-		const base = browser ? makeBrowserConfig(config, ROOT, MANIFEST) : { ...config, base: ROOT };
+		const base = browser ? makeBrowserConfig(config, BASE, MANIFEST) : { ...config, base: BASE };
 		api = await slothlet({
 			...base,
-			hidden: ["ext", "rogue", "shared"],
-			routines: [{ name: "activate", mode: "manual", cascade: false }],
-			stackRoutines: true,
+			hidden: ["ext", "rogue"],
+			routines: {
+				entries: [{ name: "activate", mode: "manual", cascade: false }],
+				stack: true
+			},
 			silent: true,
-			permissions: { defaultPolicy: "deny", rules: RULES }
+			permissions: { policy: "deny", rules: RULES }
 		});
 		const extID = await api.slothlet.api.add(["ext"], EXT_DIR);
 		const rogueID = await api.slothlet.api.add(["rogue"], ROGUE_DIR);
@@ -133,7 +131,7 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 	}
 
 	describe("a synchronously entered module is attributed to itself, not to an outer suspended caller", () => {
-		it("a lockCaller-pinned callback the host invokes from its boot chain runs as the extension", async () => {
+		it("a pin-pinned callback the host invokes from its boot chain runs as the extension", async () => {
 			const { extID } = await boot();
 			// run.chain → run.boot → ext.activate.for(id) registers two pinned callbacks and settles;
 			// run.boot (still suspended inside run.chain) then renders them synchronously.
@@ -159,7 +157,7 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 	describe("a suspended call resuming in a sibling file is attributed to its module", () => {
 		it("an activation that resumes in a sibling file reaches the extension's own leaves", async () => {
 			const { extID } = await boot();
-			const [released, release] = gate();
+			const [released, release] = gatePair();
 			const pending = api.run.chain("sibling", extID, released);
 			await turn();
 			release();
@@ -168,8 +166,8 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 
 		it("a frame of the entry file further out still resolves the call when a shared file is ambiguous", async () => {
 			const { extID } = await boot();
-			const [activationGate, releaseActivation] = gate();
-			const [waitGate, releaseWait] = gate();
+			const [activationGate, releaseActivation] = gatePair();
+			const [waitGate, releaseWait] = gatePair();
 			const activation = api.ext.activate.for(extID)("awaited", activationGate);
 			await turn();
 			// A second api path of the same module in flight: the sibling file alone cannot tell them apart.
@@ -183,8 +181,8 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 
 		it("a sibling file only one suspended api path imports is that path's, while another of the module is suspended", async () => {
 			const { extID } = await boot();
-			const [activationGate, releaseActivation] = gate();
-			const [waitGate, releaseWait] = gate();
+			const [activationGate, releaseActivation] = gatePair();
+			const [waitGate, releaseWait] = gatePair();
 			const activation = api.ext.activate.for(extID)("sibling", activationGate);
 			await turn();
 			const waiting = api.ext.entry.wait(waitGate);
@@ -199,8 +197,8 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 
 		it("an outer caller of another module is not chosen over the api path whose import the code is", async () => {
 			const { extID } = await boot();
-			const [activationGate, releaseActivation] = gate();
-			const [waitGate, releaseWait] = gate();
+			const [activationGate, releaseActivation] = gatePair();
+			const [waitGate, releaseWait] = gatePair();
 			// run.chain → run.boot → ext.activate.for(id), resuming in the sibling file.
 			const chained = api.run.chain("sibling", extID, activationGate);
 			await turn();
@@ -215,8 +213,8 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 
 		it("references taken before the await are used as the api path whose import the code is", async () => {
 			const { extID } = await boot();
-			const [activationGate, releaseActivation] = gate();
-			const [waitGate, releaseWait] = gate();
+			const [activationGate, releaseActivation] = gatePair();
+			const [waitGate, releaseWait] = gatePair();
 			const activation = api.ext.activate.for(extID)("siblingCaptured", activationGate);
 			await turn();
 			const waiting = api.ext.entry.wait(waitGate);
@@ -229,51 +227,51 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 
 		it("two api paths of one module that both import the shared file it resumes in fail closed", async () => {
 			const { extID } = await boot();
-			const [activationGate, releaseActivation] = gate();
-			const [waitGate, releaseWait] = gate();
+			const [activationGate, releaseActivation] = gatePair();
+			const [waitGate, releaseWait] = gatePair();
 			const activation = api.ext.activate.for(extID)("sibling", activationGate);
 			await turn();
 			const waiting = api.ext.peer.wait(waitGate);
 			await turn();
 			releaseActivation();
 			// ext.activate and ext.peer.wait may differ in rights and both import resume.mjs, so neither is
-			// chosen. With no caller, `self` itself refuses (reported through the routine that ran the activation).
-			await expect(activation).rejects.toMatchObject({ code: "ROUTINE_FAILED", cause: { code: "RUNTIME_NO_ACTIVE_CONTEXT_SELF" } });
+			// chosen. A caller that cannot be determined is refused each access with `PERMISSION_DENIED` (#726), which the
+			// fixture reports as "denied", so the activation completes with every access refused.
+			expect(await activation).toEqual(["denied", "denied"]);
 			releaseWait();
 			expect(await waiting).toBe("waited");
 		});
 
 		it("an outer caller of another module is not chosen when the api paths sharing the file cannot be told apart", async () => {
 			const { extID } = await boot();
-			const [activationGate, releaseActivation] = gate();
-			const [waitGate, releaseWait] = gate();
+			const [activationGate, releaseActivation] = gatePair();
+			const [waitGate, releaseWait] = gatePair();
 			const chained = api.run.chain("sibling", extID, activationGate);
 			await turn();
 			const waiting = api.ext.peer.wait(waitGate);
 			await turn();
 			releaseActivation();
 			// resume.mjs narrows the caller to ext.activate or ext.peer.wait; run.boot's frame further out is
-			// the flow that awaited it, not a way to settle which of the two is running.
-			await expect(chained).rejects.toMatchObject({ code: "ROUTINE_FAILED", cause: { code: "RUNTIME_NO_ACTIVE_CONTEXT_SELF" } });
+			// the flow that awaited it, not a way to settle which of the two is running. Each access is refused (#726).
+			expect(await chained).toEqual(["denied", "denied"]);
 			releaseWait();
 			expect(await waiting).toBe("waited");
 		});
 
 		it("references taken before the await are refused too when the api paths sharing the file cannot be told apart", async () => {
 			const { extID } = await boot();
-			const [activationGate, releaseActivation] = gate();
-			const [waitGate, releaseWait] = gate();
+			const [activationGate, releaseActivation] = gatePair();
+			const [waitGate, releaseWait] = gatePair();
 			const activation = api.ext.activate.for(extID)("siblingCaptured", activationGate);
 			await turn();
 			const waiting = api.ext.peer.wait(waitGate);
 			await turn();
 			releaseActivation();
-			// Eager references are the leaves themselves, gated on whoever calls them — unresolved here, so
-			// denied rather than handed the host exemption. A lazy reference to a not-yet-loaded leaf is a
-			// pending value that carries the caller it was taken under (ext.activate), and is gated on that.
-			// The permissions namespace is gated on the live caller in both modes.
-			const expected = config.mode === "lazy" ? ["rendered:sibling", "subscribed", "denied"] : ["denied", "denied", "denied"];
-			expect(await activation).toEqual(expected);
+			// A reference is gated on whoever calls it — unresolved here, so denied rather than handed the host
+			// exemption. A lazy reference to a not-yet-loaded leaf carries the caller it was taken under (ext.activate),
+			// which is enforced in addition to the live caller, never instead of it: with no known caller it is refused
+			// too, as the eager leaf is (#726). The permissions namespace is gated on the live caller in both modes.
+			expect(await activation).toEqual(["denied", "denied", "denied"]);
 			releaseWait();
 			expect(await waiting).toBe("waited");
 		});
@@ -285,8 +283,8 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 			["rogue released first", false]
 		])("two modules suspended together and resuming interleaved (%s)", async (_label, extensionFirst) => {
 			const { extID } = await boot();
-			const [extGate, releaseExt] = gate();
-			const [rogueGate, releaseRogue] = gate();
+			const [extGate, releaseExt] = gatePair();
+			const [rogueGate, releaseRogue] = gatePair();
 			const extension = api.ext.activate.for(extID)("hold", extGate);
 			await turn();
 			const rogue = api.rogue.hold(rogueGate);
@@ -312,8 +310,8 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 	describe("nothing is attributed to a caller that is not running (no elevation)", () => {
 		it("a finished privileged caller left in the field by an out-of-order settle is not inherited (two suspended)", async () => {
 			await boot();
-			const [rogueGate, releaseRogue] = gate();
-			const [idleGate, releaseIdle] = gate();
+			const [rogueGate, releaseRogue] = gatePair();
+			const [idleGate, releaseIdle] = gatePair();
 			const rogue = api.rogue.start(rogueGate);
 			await turn();
 			const idle = api.run.idle(idleGate);
@@ -331,7 +329,7 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 
 		it("a finished privileged caller left in the field by an out-of-order settle is not inherited (one suspended)", async () => {
 			await boot();
-			const [rogueGate, releaseRogue] = gate();
+			const [rogueGate, releaseRogue] = gatePair();
 			const rogue = api.rogue.start(rogueGate);
 			await turn();
 			expect(await api.run.kick()).toBe("kicked");
@@ -347,8 +345,8 @@ describe.each(PLATFORMS)("Live runtime > suspended caller attribution (#512) > $
 
 		it("a function named after another module's source path is attributed by its location, not its name", async () => {
 			const { extID } = await boot();
-			const [extGate, releaseExt] = gate();
-			const [forgeGate, releaseForge] = gate();
+			const [extGate, releaseExt] = gatePair();
+			const [forgeGate, releaseForge] = gatePair();
 			const extension = api.ext.activate.for(extID)("hold", extGate);
 			await turn();
 			const forged = api.rogue.forge(forgeGate);
@@ -367,25 +365,26 @@ describe.each(getMatrixConfigs({ runtime: "live" }))(
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("modules with no folder (no base, in-memory) own no frames; mounted modules still resolve", async () => {
 			api = await slothlet({
 				...config,
 				base: null,
-				routines: [{ name: "activate", mode: "manual", cascade: false }],
-				stackRoutines: true,
+				routines: {
+					entries: [{ name: "activate", mode: "manual", cascade: false }],
+					stack: true
+				},
 				silent: true,
-				permissions: { defaultPolicy: "deny", rules: RULES }
+				permissions: { policy: "deny", rules: RULES }
 			});
 			const extID = await api.slothlet.api.add(["ext"], EXT_DIR);
 			await api.slothlet.api.add(["rogue"], ROGUE_DIR);
 			await api.slothlet.api.add("memory", { exports: { ping: () => "pong" } });
 
-			const [extGate, releaseExt] = gate();
-			const [rogueGate, releaseRogue] = gate();
+			const [extGate, releaseExt] = gatePair();
+			const [rogueGate, releaseRogue] = gatePair();
 			const extension = api.ext.activate.for(extID)("hold", extGate);
 			await turn();
 			const rogue = api.rogue.start(rogueGate);
@@ -469,3 +468,66 @@ describe("Live runtime > synchronous entries decide the caller (#512) [direct]",
 		manager.cleanup("direct-512b");
 	});
 });
+
+describe.each(getMatrixConfigs({ runtime: "live" }))(
+	"Live runtime > a call whose caller could not be told stays refused once its lazy target loads > $name",
+	({ config }) => {
+		describe.each(["precise", "fast"])("attribution %s", (attribution) => {
+			let api;
+
+			afterEach(async () => {
+				api = await shutdownTestApi(api);
+			});
+
+			/**
+			 * Boot the host with the extension and the rogue module mounted.
+			 * @returns {Promise<{extID: string}>} The extension's id.
+			 */
+			async function boot() {
+				api = await slothlet({
+					...config,
+					base: BASE,
+					hidden: ["ext", "rogue"],
+					routines: {
+						entries: [{ name: "activate", mode: "manual", cascade: false }],
+						stack: true
+					},
+					silent: true,
+					permissions: { policy: "deny", rules: RULES, caller: { attribution } }
+				});
+				const extID = await api.slothlet.api.add(["ext"], EXT_DIR);
+				await api.slothlet.api.add(["rogue"], ROGUE_DIR);
+				return { extID };
+			}
+
+			it("two api paths of one module resuming in a file both import: every access is refused", async () => {
+				const { extID } = await boot();
+				const [activationGate, releaseActivation] = gatePair();
+				const [waitGate, releaseWait] = gatePair();
+				const activation = api.ext.activate.for(extID)("sibling", activationGate);
+				await turn();
+				const waiting = api.ext.peer.wait(waitGate);
+				await turn();
+				releaseActivation();
+				// The caller cannot be told: refused, as in eager mode, not taken as the host once the lazy target loads.
+				expect(await activation).toEqual(["denied", "denied"]);
+				releaseWait();
+				expect(await waiting).toBe("waited");
+			});
+
+			it("an outer caller of another module is not chosen for them: every access is refused", async () => {
+				const { extID } = await boot();
+				const [activationGate, releaseActivation] = gatePair();
+				const [waitGate, releaseWait] = gatePair();
+				const chained = api.run.chain("sibling", extID, activationGate);
+				await turn();
+				const waiting = api.ext.peer.wait(waitGate);
+				await turn();
+				releaseActivation();
+				expect(await chained).toEqual(["denied", "denied"]);
+				releaseWait();
+				expect(await waiting).toBe("waited");
+			});
+		});
+	}
+);

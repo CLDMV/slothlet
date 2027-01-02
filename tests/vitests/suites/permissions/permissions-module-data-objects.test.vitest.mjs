@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/permissions/permissions-module-data-objects.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/permissions/permissions-module-data-objects.test.vitest.mjs
  *	@Date: 2026-10-24T04:21:35-07:00 (1792840895)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-31T20:52:51-07:00 (1793505171)
+ *	@Last modified time: 2027-01-01T09:46:18-08:00 (1798825578)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A module's data objects — its `Map`s, `Set`s, `Date`s, buffers, typed arrays, and `RegExp`s — are
  * held to the same rule as the rest of its data (#625).
@@ -26,21 +27,15 @@
  * Fixture: `api_tests/api_test_self_write_reach` — `base/`, `victim/`, `guest/`.
  */
 import { describe, it, expect, afterEach } from "vitest";
-import path from "node:path";
 import vm from "node:vm";
-import slothletInstance from "@cldmv/slothlet";
+import { slothletShim as slothlet } from "../../setup/api-instance.mjs";
 
-/**
- * Create an instance with `permissions.provenance` pinned off (#597, #682). These cases run this file's own code
- * inside module calls; under vitest vite transforms it, so it cannot be verified as the host's own source and
- * provenance would refuse it. Host code inside module calls with provenance on is covered under Node's own loader by
- * provenance-host-code.
- * @param {object} config - The instance's configuration.
- * @returns {Promise<object>} The api.
- */
-const slothlet = (config) =>
-	slothletInstance(config?.permissions ? { ...config, permissions: { provenance: false, ...config.permissions } } : config);
-import { TEST_DIRS, withSuppressedSlothletErrorOutput, withSuppressedSlothletErrorOutputSync } from "../../setup/vitest-helper.mjs";
+import {
+	TEST_DIRS,
+	withSuppressedSlothletErrorOutput,
+	withSuppressedSlothletErrorOutputSync,
+	apiPart
+} from "../../setup/vitest-helper.mjs";
 
 const FIXTURE = TEST_DIRS.API_TEST_SELF_WRITE_REACH;
 
@@ -79,8 +74,7 @@ describe.each(CONFIGS)("a module's data objects (#625) — $mode / $runtime", ({
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	/**
@@ -89,9 +83,9 @@ describe.each(CONFIGS)("a module's data objects (#625) — $mode / $runtime", ({
 	 * @returns {Promise<object>} The composed api.
 	 */
 	async function load(options) {
-		api = await slothlet({ base: path.join(FIXTURE, "base"), mode, runtime, silent: true, ...options });
-		await api.slothlet.api.add("victim", path.join(FIXTURE, "victim"), { moduleID: "victim" });
-		await api.slothlet.api.add("guest", path.join(FIXTURE, "guest"), { moduleID: "guest" });
+		api = await slothlet({ base: apiPart(FIXTURE), mode, runtime, silent: true, ...options });
+		await api.slothlet.api.add("victim", apiPart(FIXTURE, "victim"), { id: "victim" });
+		await api.slothlet.api.add("guest", apiPart(FIXTURE, "guest"), { id: "guest" });
 		return api;
 	}
 
@@ -133,7 +127,7 @@ describe.each(CONFIGS)("a module's data objects (#625) — $mode / $runtime", ({
 		await api.slothlet.api.add(
 			"syn",
 			{ pending: Promise.resolve(value), ref: new WeakRef(value), map: new Map([["k", value]]) },
-			{ moduleID: "syn" }
+			{ id: "syn" }
 		);
 		globalThis[Symbol.for("slothlet.test.i625.probe")] = async (self) => {
 			const outcome = async (change) => {
@@ -169,7 +163,7 @@ describe.each(CONFIGS)("a module's data objects (#625) — $mode / $runtime", ({
 		const report = await withSuppressedSlothletErrorOutput(() => api.guest.x.runWithSelf("slothlet.test.i625.probe"));
 		delete globalThis[Symbol.for("slothlet.test.i625.probe")];
 		// Refused for not owning the path, or, under the live runtime, for having no module caller after an await.
-		for (const outcome of Object.values(report)) expect(["LOOSE_SET_NOT_OWNED", "RUNTIME_NO_ACTIVE_CONTEXT_SELF"]).toContain(outcome);
+		for (const outcome of Object.values(report)) expect(["LOOSE_SET_NOT_OWNED", "CONTEXT_NOT_ACTIVE_SELF"]).toContain(outcome);
 		expect(value.n).toBe(0);
 	});
 
@@ -185,9 +179,9 @@ describe.each(CONFIGS)("a module's data objects (#625) — $mode / $runtime", ({
 	});
 
 	it.each([
-		["on", { permissions: {} }],
-		["off", {}]
-	])("lets another module read and use them as plain JS does (permissions %s)", async (_label, options) => {
+		["on", { permissions: {} }, "LOOSE_SET_NOT_OWNED"],
+		["off", {}, true]
+	])("lets another module read and use them as plain JS does (permissions %s)", async (_label, options, patternTest) => {
 		await load(options);
 		expect(await api.guest.x.readVictimData()).toEqual({
 			mapGet: 1,
@@ -203,7 +197,8 @@ describe.each(CONFIGS)("a module's data objects (#625) — $mode / $runtime", ({
 			bytes: "1,2,3",
 			bytesSlice: "2,3",
 			bytesIndex: 3,
-			patternTest: true,
+			// The pattern is global, so `test` moves lastIndex: a write the reader has no rule for.
+			patternTest,
 			patternSource: "x"
 		});
 	});
@@ -219,7 +214,7 @@ describe.each(CONFIGS)("a module's data objects (#625) — $mode / $runtime", ({
 	])("holds a data object a module exports as a leaf to the same rule (permissions %s)", async (_label, options, change, changed) => {
 		await load(options);
 		const cache = new Map([["k", { n: 1 }]]);
-		await api.slothlet.api.add("syn", { cache }, { moduleID: "syn" });
+		await api.slothlet.api.add("syn", { cache }, { id: "syn" });
 		expect(withSuppressedSlothletErrorOutputSync(() => api.guest.x.changeMapAt("syn.cache"))).toEqual({ read: 1, change });
 		expect(cache.has("evil")).toBe(changed);
 	});
@@ -235,9 +230,9 @@ describe.each(CONFIGS)("a module's data objects (#625) — $mode / $runtime", ({
 		expect(listKeys()).toBe("cfg,later");
 	});
 
-	it("hands another module a view that native code refuses, and a copy of it that native code takes", async () => {
+	it("hands another module a view that native code classifies as a view, and a copy of it that native code takes", async () => {
 		await load({ permissions: {} });
-		expect(await api.guest.x.victimBytesNative()).toEqual({ isView: false, copied: "1,2,3" });
+		expect(await api.guest.x.victimBytesNative()).toEqual({ isView: true, copied: "1,2,3" });
 	});
 
 	it("hands a module a write rule grants the write the object itself", async () => {
@@ -394,7 +389,7 @@ describe.each(CONFIGS)("a module's data objects (#625) — $mode / $runtime", ({
 				await load(options);
 				const shared = new SharedArrayBuffer(8, { maxByteLength: 16 });
 				const foreign = vm.runInNewContext("({ map: new Map([['k', { n: 0 }]]), bytes: new Uint8Array([1, 2]), date: new Date(0) })");
-				await api.slothlet.api.add("syn", { shared, foreign }, { moduleID: "syn" });
+				await api.slothlet.api.add("syn", { shared, foreign }, { id: "syn" });
 				const report = await asGuest((self) => ({
 					sharedGrow: outcome(() => self.syn.shared.grow(16)),
 					sharedRead: outcome(() => {

@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/api-manager/api-manager-debug-api.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/api-manager/api-manager-debug-api.test.vitest.mjs
  *	@Date: 2026-02-28T12:08:42-08:00 (1772309322)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:14:57-07:00 (1791090897)
+ *	@Last modified time: 2027-01-01T09:43:18-08:00 (1798825398)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Coverage for `debug: { api: true }` branches in api-manager.mjs.
  *
@@ -43,20 +44,8 @@ process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { resolveWrapper } from "#handlers/unified-wrapper";
 import { TEST_DIRS, suppressSlothletDebugOutput } from "../../setup/vitest-helper.mjs";
-
-/**
- * Extract the raw Slothlet instance from an API proxy via a wrapper on any prop.
- * @param {object} api - Slothlet API proxy.
- * @param {string} [prop="math"] - A property known to carry a wrapper.
- * @returns {import("@cldmv/slothlet").SlothletInstance} Internal Slothlet instance.
- */
-function getSlInstance(api, prop = "math") {
-	const wrapper = resolveWrapper(api[prop]);
-	if (!wrapper) throw new Error(`resolveWrapper(api.${prop}) returned null`);
-	return wrapper.slothlet;
-}
+import { instanceOf as getSlInstance } from "../../setup/instance-of.mjs";
 
 // This suite intentionally enables config.debug.api=true for branch coverage.
 // Suppress the resulting console noise — we don't assert on emitted debug lines.
@@ -86,10 +75,7 @@ describe("api-manager syncWrapper debug.api paths", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -107,7 +93,7 @@ describe("api-manager syncWrapper debug.api paths", () => {
 
 	it("fires syncWrapper debug paths when reloading a nested module", async () => {
 		api = await makeDebugApiInstance();
-		await api.slothlet.api.add("ns1", TEST_DIRS.API_TEST_MIXED, { moduleID: "ns1-mod" });
+		await api.slothlet.api.add("ns1", TEST_DIRS.API_TEST_MIXED, { id: "ns1-mod" });
 		expect(api.ns1).toBeDefined();
 
 		// Reload triggers _restoreApiTree → syncWrapper (with debug.api=true)
@@ -123,7 +109,7 @@ describe("api-manager syncWrapper debug.api paths", () => {
 			runtime: "async",
 			debug: { api: true }
 		});
-		await api.slothlet.api.add("lazyExt", TEST_DIRS.API_TEST_MIXED, { moduleID: "lazy-mod" });
+		await api.slothlet.api.add("lazyExt", TEST_DIRS.API_TEST_MIXED, { id: "lazy-mod" });
 
 		// Reload in lazy mode triggers syncWrapper with materializeFunc → line 445
 		await api.slothlet.api.reload("lazy-mod");
@@ -133,15 +119,15 @@ describe("api-manager syncWrapper debug.api paths", () => {
 	it("fires syncWrapper debug paths when merging two dirs to the same root path", async () => {
 		api = await makeDebugApiInstance();
 		// Add first dir
-		await api.slothlet.api.add("shared", TEST_DIRS.API_TEST_MIXED, { moduleID: "shared-a" });
+		await api.slothlet.api.add("shared", TEST_DIRS.API_TEST_MIXED, { id: "shared-a" });
 		// Add second dir to same path → collision on shared wrapper → syncWrapper debug
-		await api.slothlet.api.add("shared", TEST_DIRS.API_TEST_MIXED, { moduleID: "shared-b" });
+		await api.slothlet.api.add("shared", TEST_DIRS.API_TEST_MIXED, { id: "shared-b" });
 		expect(api.shared).toBeDefined();
 	});
 
 	it("fires syncWrapper debug paths when reload restores a module with debug.api=true", async () => {
 		api = await makeDebugApiInstance();
-		const moduleID = api.slothlet.__state?.apiManager?.state?.addHistory?.[0]?.moduleID;
+		const moduleID = api.slothlet.____state?.apiManager?.state?.addHistory?.[0]?.moduleID;
 		if (!moduleID) return;
 
 		// Reload the base module triggers _restoreApiTree → syncWrapper for root keys
@@ -160,19 +146,16 @@ describe("api-manager mutateApiValue debug.api paths", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
 	it("fires mutateApiValue sync-wrappers debug (line 634-638) via two-wrapper collision", async () => {
 		api = await makeDebugApiInstance();
 		// Load a path that will have a wrapper
-		await api.slothlet.api.add("mod1", TEST_DIRS.API_TEST_MIXED, { moduleID: "m1" });
+		await api.slothlet.api.add("mod1", TEST_DIRS.API_TEST_MIXED, { id: "m1" });
 		// Re-add the same path with same dir → both values wrappers → mutateApiValue line 634
-		await api.slothlet.api.add("mod1", TEST_DIRS.API_TEST_MIXED, { moduleID: "m2" });
+		await api.slothlet.api.add("mod1", TEST_DIRS.API_TEST_MIXED, { id: "m2" });
 		expect(api.mod1).toBeDefined();
 	});
 
@@ -191,7 +174,11 @@ describe("api-manager mutateApiValue debug.api paths", () => {
 			mode: "eager",
 			runtime: "async",
 			debug: { api: true },
-			collision: { initial: "replace", api: "replace" }
+			api: {
+				collision: {
+					mode: { initial: "replace", api: "replace" }
+				}
+			}
 		});
 		// Add ext, then re-add → replace mode → setValueAtPath replace path fires
 		await api.slothlet.api.add("repExt", TEST_DIRS.API_TEST_MIXED);
@@ -208,10 +195,7 @@ describe("api-manager syncWrapper merge-replace path", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -221,7 +205,11 @@ describe("api-manager syncWrapper merge-replace path", () => {
 			mode: "eager",
 			runtime: "async",
 			debug: { api: true },
-			collision: { initial: "merge-replace", api: "merge-replace" }
+			api: {
+				collision: {
+					mode: { initial: "merge-replace", api: "merge-replace" }
+				}
+			}
 		});
 		// First add creates wrapper
 		await api.slothlet.api.add("mrExt", TEST_DIRS.API_TEST_MIXED);
@@ -237,7 +225,11 @@ describe("api-manager syncWrapper merge-replace path", () => {
 			mode: "eager",
 			runtime: "async",
 			debug: { api: true },
-			collision: { initial: "merge-replace", api: "merge-replace" }
+			api: {
+				collision: {
+					mode: { initial: "merge-replace", api: "merge-replace" }
+				}
+			}
 		});
 		// Both API_TEST and API_TEST_MIXED will be added to "ns" namespace
 		// API_TEST has math, config, etc. Adding API_TEST_MIXED to same path
@@ -255,10 +247,7 @@ describe("api-manager setValueAtPath skip and warn collision modes", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -268,7 +257,11 @@ describe("api-manager setValueAtPath skip and warn collision modes", () => {
 			mode: "eager",
 			runtime: "async",
 			debug: { api: true },
-			collision: { initial: "skip", api: "skip" }
+			api: {
+				collision: {
+					mode: { initial: "skip", api: "skip" }
+				}
+			}
 		});
 		// Add first dir
 		const before = await api.slothlet.api.add("skipExt", TEST_DIRS.API_TEST_MIXED);
@@ -285,9 +278,14 @@ describe("api-manager setValueAtPath skip and warn collision modes", () => {
 			base: TEST_DIRS.API_TEST,
 			mode: "eager",
 			runtime: "async",
-			silent: true, // suppress warning output
+			silent: true,
+			// suppress warning output
 			debug: { api: true },
-			collision: { initial: "warn", api: "warn" }
+			api: {
+				collision: {
+					mode: { initial: "warn", api: "warn" }
+				}
+			}
 		});
 		await api.slothlet.api.add("warnExt", TEST_DIRS.API_TEST_MIXED);
 		// Second add → warn mode → SlothletWarning emitted → setValueAtPath returns false
@@ -304,10 +302,7 @@ describe("api-manager addApiComponent array folderPath", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -335,10 +330,7 @@ describe("api-manager mutateApiValue direct: wrapper+plain-object debug paths", 
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 
@@ -376,10 +368,7 @@ describe("api-manager setValueAtPath replace-mode primitives (L800-801)", () => 
 	let api;
 
 	afterEach(async () => {
-		if (api) {
-			await api.shutdown();
-			api = null;
-		}
+		api = await shutdownTestApi(api);
 		await new Promise((r) => setTimeout(r, 30));
 	});
 

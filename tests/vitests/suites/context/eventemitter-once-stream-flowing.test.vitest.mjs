@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/context/eventemitter-once-stream-flowing.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/context/eventemitter-once-stream-flowing.test.vitest.mjs
  *	@Date: 2026-09-28T10:14:31-07:00 (1790615671)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:02-07:00 (1791090902)
+ *	@Last modified time: 2027-01-01T09:44:00-08:00 (1798825440)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `once` must dispatch through the emitter's own `on` / `removeListener` (#503).
  *
@@ -96,7 +97,7 @@ describe("EventEmitter — once dispatches through the emitter's own on/removeLi
 		});
 	});
 	afterAll(async () => {
-		await api?.shutdown?.();
+		await shutdownTestApi(api);
 	});
 
 	// ─── Streams: once("data") must start the flow ──────────────────────────

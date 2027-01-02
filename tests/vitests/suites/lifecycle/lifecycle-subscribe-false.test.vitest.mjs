@@ -1,15 +1,15 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/lifecycle/lifecycle-subscribe-false.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/lifecycle/lifecycle-subscribe-false.test.vitest.mjs
  *	@Date: 2026-03-03T16:00:00-08:00 (1772582400)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:10-07:00 (1791090910)
+ *	@Last modified time: 2027-01-01T09:45:08-08:00 (1798825508)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -36,25 +36,7 @@ process.env.SLOTHLET_INTERNAL_TEST_MODE = "true";
 
 import { describe, it, expect, vi } from "vitest";
 import { Lifecycle } from "#handlers/lifecycle";
-import { SlothletError, SlothletWarning } from "@cldmv/slothlet/errors";
-
-/**
- * Build a minimal mock slothlet for Lifecycle construction.
- *
- * @returns {object} Minimal mock.
- *
- * @example
- * const mock = makeMock();
- * const lc = new Lifecycle(mock);
- */
-function makeMock() {
-	return {
-		config: {},
-		debug: () => {},
-		SlothletError,
-		SlothletWarning
-	};
-}
+import { makeMock } from "../../setup/mock-maker.mjs";
 
 // ─── subscribe — unsubscribe closure with deleted event (line 69 false branch) ─
 

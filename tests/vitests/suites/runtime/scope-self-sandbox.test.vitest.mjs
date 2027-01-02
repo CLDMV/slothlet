@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/runtime/scope-self-sandbox.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/runtime/scope-self-sandbox.test.vitest.mjs
  *	@Date: 2026-05-16T00:00:00-07:00 (1778914800)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:21-07:00 (1791090921)
+ *	@Last modified time: 2027-01-01T09:47:24-08:00 (1798825644)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview `full`-isolation `.run()`/`.scope()` sandboxes `self` via a
  * copy-on-write view.
@@ -35,15 +36,13 @@ describe(".run()/.scope() self sandbox (full isolation)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.slothlet?.shutdown) {
-			await api.slothlet.shutdown();
-		}
+		await shutdownTestApi(api);
 	});
 
 	it("discards a self.X write made inside a full-isolation .run()", async () => {
 		api = await slothlet({ base: DIR, mode: "eager", scope: { isolation: "full" } });
 
-		await api.slothlet.run({}, async () => {
+		await api.slothlet.context.run({}, async () => {
 			// owner.writeOutside() does `self.intruder = value` — visible within
 			// the scope through the copy-on-write view.
 			const inside = await api.owner.writeOutside("scoped");
@@ -58,7 +57,7 @@ describe(".run()/.scope() self sandbox (full isolation)", () => {
 		api = await slothlet({ base: DIR, mode: "eager", scope: { isolation: "full" } });
 
 		let result;
-		await api.slothlet.run({}, async () => {
+		await api.slothlet.context.run({}, async () => {
 			// owner.introspectSelf() writes self.probeKey then introspects `self`:
 			// `in`, Object.keys, getOwnPropertyDescriptor — all routed through the
 			// copy-on-write view.
@@ -77,11 +76,11 @@ describe(".run()/.scope() self sandbox (full isolation)", () => {
 		expect(api.probeKey).toBeUndefined();
 	});
 
-	it("partial isolation (default) does NOT sandbox — self writes persist", async () => {
+	it("partial isolation (opt-in) does NOT sandbox — self writes persist", async () => {
 		// Counterpart: confirms the COW view is full-isolation-only.
-		api = await slothlet({ base: DIR, mode: "eager" });
+		api = await slothlet({ base: DIR, mode: "eager", scope: { isolation: "partial" } });
 
-		await api.slothlet.run({}, async () => {
+		await api.slothlet.context.run({}, async () => {
 			await api.owner.writeOutside("persisted");
 		});
 
@@ -94,7 +93,7 @@ describe(".run()/.scope() self sandbox (full isolation)", () => {
 		// ctx.slothlet.boundApi`) and writes to the per-scope overlay rather than the global boundApi.
 		api = await slothlet({ base: DIR, mode: "eager", runtime: "live", scope: { isolation: "full" } });
 
-		await api.slothlet.run({}, async () => {
+		await api.slothlet.context.run({}, async () => {
 			const inside = await api.owner.writeOutside("scoped-live");
 			expect(inside).toBe("scoped-live"); // overlay write visible within the scope
 		});
@@ -107,9 +106,9 @@ describe(".run()/.scope() self sandbox (full isolation)", () => {
 		// Counterpart of the full-isolation live test: in partial (default) isolation `ctx.self` IS the
 		// global boundApi, so the copy-on-write guard is false and the set trap falls through to the
 		// apiManager path — the write persists to the live instance.
-		api = await slothlet({ base: DIR, mode: "eager", runtime: "live" });
+		api = await slothlet({ base: DIR, mode: "eager", runtime: "live", scope: { isolation: "partial" } });
 
-		await api.slothlet.run({}, async () => {
+		await api.slothlet.context.run({}, async () => {
 			await api.owner.writeOutside("persisted-live");
 		});
 

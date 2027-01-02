@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/context/context-live-deferred-boundaries.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/context/context-live-deferred-boundaries.test.vitest.mjs
  *	@Date: 2026-10-09T18:00:00-07:00 (1791594000)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-09T18:00:00-07:00 (1791594000)
+ *	@Last modified time: 2027-01-01T09:43:55-08:00 (1798825435)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Deferred work from promise reactions and `on*` handlers runs as the module that registered it (#595).
  *
@@ -32,7 +33,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, expect, afterEach, beforeAll, afterAll } from "vitest";
 import slothlet from "@cldmv/slothlet";
-import { getMatrixConfigs, getBrowserMatrixConfigs, getManifest, makeBrowserConfig } from "../../setup/vitest-helper.mjs";
+import { getMatrixConfigs, getManifest, makeBrowserConfig, getBrowserMatrixConfigs } from "../../setup/vitest-helper.mjs";
+import { gatePair } from "../../setup/gate.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../../../../api_tests/api_test_live_caller_identity");
@@ -85,16 +87,6 @@ afterAll(() => {
 });
 
 /**
- * A promise and the function that releases it.
- * @returns {[Promise<void>, Function]} Gate and release.
- */
-function gate() {
-	let release;
-	const promise = new Promise((resolve) => (release = resolve));
-	return [promise, release];
-}
-
-/**
  * Let every pending microtask and one timer turn run.
  * @returns {Promise<void>} Resolves on the next macrotask.
  */
@@ -106,8 +98,7 @@ describe.each(PLATFORMS)(
 		let api;
 
 		afterEach(async () => {
-			if (api) await api.shutdown();
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		/**
@@ -117,9 +108,9 @@ describe.each(PLATFORMS)(
 		async function bootWithSuspendedCall() {
 			const base = browser ? makeBrowserConfig(config, ROOT, MANIFEST) : { ...config, base: ROOT };
 			api = await slothlet({ ...base, silent: true });
-			const [held, release] = gate();
+			const [held, release] = gatePair();
 			// Wait until the body is running: a lazy leaf enters only once its module has loaded.
-			const [entered, markEntered] = gate();
+			const [entered, markEntered] = gatePair();
 			const pending = api.pane.hold(held, markEntered);
 			await entered;
 			await turn();
@@ -143,7 +134,7 @@ describe.each(PLATFORMS)(
 		it("a reaction the host registers while a call is suspended is not pinned to that call", async () => {
 			const base = browser ? makeBrowserConfig(config, ROOT, MANIFEST) : { ...config, base: ROOT };
 			api = await slothlet({ ...base, silent: true });
-			const [held, release] = gate();
+			const [held, release] = gatePair();
 			// Registered by the host while pane.hold is in flight; runs once it has settled.
 			const after = api.pane.hold(held).then(() => api.c.probe());
 			await turn();
@@ -164,8 +155,8 @@ describe.each(PLATFORMS)(
 		it("two concurrent calls of one leaf, each registering after its await, are both pinned to that leaf", async () => {
 			const base = browser ? makeBrowserConfig(config, ROOT, MANIFEST) : { ...config, base: ROOT };
 			api = await slothlet({ ...base, silent: true });
-			const [firstGate, releaseFirst] = gate();
-			const [secondGate, releaseSecond] = gate();
+			const [firstGate, releaseFirst] = gatePair();
+			const [secondGate, releaseSecond] = gatePair();
 			const first = api.twin.twice(firstGate);
 			const second = api.twin.twice(secondGate);
 			await turn();

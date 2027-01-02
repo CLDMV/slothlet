@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/context/class-instance-propagation.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/context/class-instance-propagation.test.vitest.mjs
  *	@Date: 2026-01-29T03:08:11-08:00 (1769684891)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-03T22:15:01-07:00 (1791090901)
+ *	@Last modified time: 2027-01-01T09:43:53-08:00 (1798825433)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview Test class instance context propagation
  *
@@ -41,10 +42,7 @@ describe("Class Instance Context Propagation", () => {
 		});
 
 		afterEach(async () => {
-			if (api?.shutdown) {
-				await api.shutdown();
-			}
-			api = null;
+			api = await shutdownTestApi(api);
 		});
 
 		it("should wrap returned class instances to preserve context in methods", async () => {

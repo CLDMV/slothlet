@@ -1,18 +1,19 @@
 /**
  *
  *	@Project: @cldmv/slothlet
- *	@Filename: /tests/vitests/suites/addapi/addapi-namespace-becomes-callable.test.vitest.mjs
+ *	@Filename: tests/vitests/suites/addapi/addapi-namespace-becomes-callable.test.vitest.mjs
  *	@Date: 2026-10-02T00:00:00-07:00 (1790924400)
  *	@Author: Nate Corcoran <CLDMV>
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-10-11T09:26:14-07:00 (1791735974)
+ *	@Last modified time: 2027-01-01T09:43:14-08:00 (1798825394)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
+import { rmTree, shutdownTestApi } from "../../setup/test-teardown.mjs";
 /**
  * @fileoverview A plain namespace becomes callable when a later module supplies its function (#533).
  *
@@ -46,6 +47,7 @@ import path from "node:path";
 import slothlet from "@cldmv/slothlet";
 import { resolveWrapper } from "#handlers/unified-wrapper";
 import { getMatrixConfigs, TEST_DIRS } from "../../setup/vitest-helper.mjs";
+import { at } from "../../setup/path-walk.mjs";
 
 // Instance creation plus several adds can exceed the default hook/test timeout on a loaded machine.
 vi.setConfig({ hookTimeout: 60000, testTimeout: 60000 });
@@ -71,21 +73,6 @@ const OTHER_LEAVES = {
 };
 
 /**
- * Resolve a dotted path below a node.
- * @param {*} node - Starting node.
- * @param {string} dotted - Dotted path relative to `node`.
- * @returns {*} The value at that path, or undefined.
- */
-function at(node, dotted) {
-	let cur = node;
-	for (const part of dotted.split(".")) {
-		if (cur === undefined || cur === null) return undefined;
-		cur = cur[part];
-	}
-	return cur;
-}
-
-/**
  * Assert every listed leaf below `node` is callable and returns its expected value.
  * @param {*} node - Namespace to read from.
  * @param {Record<string, string>} leaves - Map of dotted path → expected return value.
@@ -102,12 +89,12 @@ async function expectLeaves(node, leaves) {
 /**
  * Create an instance with add/remove/reload enabled.
  * @param {object} config - Matrix config.
- * @param {string} [collisionApi] - `api.collision.api` to use; the matrix config's when omitted.
+ * @param {string} [collisionApi] - `api.collision.mode.api` to use; the matrix config's when omitted.
  * @returns {Promise<object>} Slothlet API proxy.
  */
 function createInstance(config, collisionApi) {
-	const apiConfig = { ...config.api, mutations: { add: true, remove: true, reload: true, allowCollisionOverride: true } };
-	if (collisionApi) apiConfig.collision = { ...(config.api?.collision ?? {}), api: collisionApi };
+	const apiConfig = { ...config.api, mutations: { add: true, remove: true, reload: true }, collision: { override: true } };
+	if (collisionApi) apiConfig.collision = { ...apiConfig.collision, mode: { ...(config.api?.collision?.mode ?? {}), api: collisionApi } };
 	// allowCollisionOverride lets a per-call `collisionMode` take effect.
 	return slothlet({ ...config, base: TEST_DIRS.API_TEST, silent: true, api: apiConfig });
 }
@@ -127,9 +114,8 @@ for (const { config, name } of getMatrixConfigs()) {
 		let scratchDir;
 
 		afterEach(async () => {
-			if (api?.shutdown) await api.shutdown();
-			api = null;
-			if (scratchDir) rmSync(scratchDir, { recursive: true, force: true });
+			api = await shutdownTestApi(api);
+			if (scratchDir) rmTree(scratchDir);
 			scratchDir = null;
 		});
 
@@ -139,11 +125,11 @@ for (const { config, name } of getMatrixConfigs()) {
 		 */
 		async function namespaceThenCallable() {
 			api = await createInstance(config);
-			await api.slothlet.api.add("plugins", OTHER_DIR, { moduleID: "other" });
+			await api.slothlet.api.add("plugins", OTHER_DIR, { id: "other" });
 			const held = api.plugins;
 			expect(typeof held).toBe("object");
 			await expectLeaves(held, OTHER_LEAVES);
-			await api.slothlet.api.add("plugins", CALLABLE_DIR, { moduleID: "callable" });
+			await api.slothlet.api.add("plugins", CALLABLE_DIR, { id: "callable" });
 			return held;
 		}
 
@@ -183,10 +169,10 @@ for (const { config, name } of getMatrixConfigs()) {
 			["replace", { extra: "callable:extra" }]
 		])("becomes callable when the function arrives under collisionMode %s", async (collisionMode, leaves) => {
 			api = await createInstance(config);
-			await api.slothlet.api.add("plugins", OTHER_DIR, { moduleID: "other" });
+			await api.slothlet.api.add("plugins", OTHER_DIR, { id: "other" });
 			const held = api.plugins;
 			expect(typeof held).toBe("object");
-			await api.slothlet.api.add("plugins", CALLABLE_DIR, { moduleID: "callable", collisionMode });
+			await api.slothlet.api.add("plugins", CALLABLE_DIR, { id: "callable", collision: { mode: collisionMode } });
 
 			expect(typeof api.plugins).toBe("function");
 			expect(await api.plugins()).toBe("callable:main");
@@ -203,8 +189,8 @@ for (const { config, name } of getMatrixConfigs()) {
 			writeFileSync(mainFile, `export function extra() {\n\treturn "callable:extra";\n}\n`);
 
 			api = await createInstance(config);
-			await api.slothlet.api.add("plugins", OTHER_DIR, { moduleID: "other" });
-			await api.slothlet.api.add("plugins", scratchDir, { moduleID: "callable" });
+			await api.slothlet.api.add("plugins", OTHER_DIR, { id: "other" });
+			await api.slothlet.api.add("plugins", scratchDir, { id: "callable" });
 			const held = api.plugins;
 			expect(typeof held).toBe("object");
 			// Without a default export the file does not flatten onto the mount.
@@ -224,8 +210,8 @@ for (const { config, name } of getMatrixConfigs()) {
 
 		it("is callable whichever module is added first", async () => {
 			api = await createInstance(config);
-			await api.slothlet.api.add("plugins", CALLABLE_DIR, { moduleID: "callable" });
-			await api.slothlet.api.add("plugins", OTHER_DIR, { moduleID: "other" });
+			await api.slothlet.api.add("plugins", CALLABLE_DIR, { id: "callable" });
+			await api.slothlet.api.add("plugins", OTHER_DIR, { id: "other" });
 
 			expect(typeof api.plugins).toBe("function");
 			expect(await api.plugins()).toBe("callable:main");
@@ -234,7 +220,7 @@ for (const { config, name } of getMatrixConfigs()) {
 
 		it("stays callable when a third, plain module is added afterwards", async () => {
 			await namespaceThenCallable();
-			await api.slothlet.api.add("plugins", EXT_DIR, { moduleID: "ext" });
+			await api.slothlet.api.add("plugins", EXT_DIR, { id: "ext" });
 
 			expect(typeof api.plugins).toBe("function");
 			expect(await api.plugins()).toBe("callable:main");
@@ -268,7 +254,7 @@ for (const { config, name } of getMatrixConfigs()) {
 		it("becomes callable again when the removed module is added back", async () => {
 			await namespaceThenCallable();
 			await api.slothlet.api.remove("callable");
-			await api.slothlet.api.add("plugins", CALLABLE_DIR, { moduleID: "callable" });
+			await api.slothlet.api.add("plugins", CALLABLE_DIR, { id: "callable" });
 
 			expect(typeof api.plugins).toBe("function");
 			expect(await api.plugins()).toBe("callable:main");
@@ -277,7 +263,7 @@ for (const { config, name } of getMatrixConfigs()) {
 
 		it("swapping the proxy in the parent leaves a node the path no longer leads to alone", async () => {
 			api = await createInstance(config);
-			await api.slothlet.api.add("plugins", OTHER_DIR, { moduleID: "other" });
+			await api.slothlet.api.add("plugins", OTHER_DIR, { id: "other" });
 			const gear = api.plugins.gear;
 			const gearWrapper = resolveWrapper(gear);
 			const stranger = {};
@@ -295,9 +281,9 @@ for (const { config, name } of getMatrixConfigs()) {
 
 		it("a namespace no module makes callable stays typeof object", async () => {
 			api = await createInstance(config);
-			await api.slothlet.api.add("plugins", OTHER_DIR, { moduleID: "other" });
+			await api.slothlet.api.add("plugins", OTHER_DIR, { id: "other" });
 			const held = api.plugins;
-			await api.slothlet.api.add("plugins", EXT_DIR, { moduleID: "ext" });
+			await api.slothlet.api.add("plugins", EXT_DIR, { id: "ext" });
 
 			expect(typeof api.plugins).toBe("object");
 			expect(api.plugins).toBe(held);
@@ -316,8 +302,7 @@ for (const { config, name } of getMatrixConfigs()) {
 			let api;
 
 			afterEach(async () => {
-				if (api?.shutdown) await api.shutdown();
-				api = null;
+				api = await shutdownTestApi(api);
 			});
 
 			/**
@@ -327,7 +312,7 @@ for (const { config, name } of getMatrixConfigs()) {
 			 */
 			async function addInOrder(order) {
 				api = await createInstance(config, collisionApi);
-				for (const moduleID of order) await api.slothlet.api.add("plugins", DIRS[moduleID], { moduleID });
+				for (const moduleID of order) await api.slothlet.api.add("plugins", DIRS[moduleID], { id: moduleID });
 			}
 
 			it.each([[["other", "callable"]], [["callable", "other"]]])("a namespace and a function: %j", async (order) => {
@@ -393,13 +378,12 @@ describe("UnifiedWrapper callable-impl helpers (#533)", () => {
 	let api;
 
 	afterEach(async () => {
-		if (api?.shutdown) await api.shutdown();
-		api = null;
+		api = await shutdownTestApi(api);
 	});
 
 	it("_isCallableImpl recognizes a function and a default-exported function, and nothing else", async () => {
 		api = await createInstance(getMatrixConfigs()[0].config);
-		await api.slothlet.api.add("plugins", OTHER_DIR, { moduleID: "other" });
+		await api.slothlet.api.add("plugins", OTHER_DIR, { id: "other" });
 		const UnifiedWrapper = resolveWrapper(api.plugins).constructor;
 
 		expect(UnifiedWrapper._isCallableImpl(() => {})).toBe(true);
@@ -412,7 +396,7 @@ describe("UnifiedWrapper callable-impl helpers (#533)", () => {
 
 	it("a namespace adopts a default-exported function impl and calls it", async () => {
 		api = await createInstance(getMatrixConfigs()[0].config);
-		await api.slothlet.api.add("plugins", OTHER_DIR, { moduleID: "other" });
+		await api.slothlet.api.add("plugins", OTHER_DIR, { id: "other" });
 		const wrapper = resolveWrapper(api.plugins);
 
 		expect(wrapper.___adoptCallableImpl({ default: () => "from-default" })).toBe(true);
@@ -429,10 +413,10 @@ describe("UnifiedWrapper callable-impl helpers (#533)", () => {
 
 	it("a merge loser's function is never restored as the namespace's function", async () => {
 		api = await createInstance(getMatrixConfigs()[0].config, "merge");
-		await api.slothlet.api.add("plugins", OTHER_DIR, { moduleID: "other" });
-		await api.slothlet.api.add("plugins", EXT_DIR, { moduleID: "ext" });
+		await api.slothlet.api.add("plugins", OTHER_DIR, { id: "other" });
+		await api.slothlet.api.add("plugins", EXT_DIR, { id: "ext" });
 		// Two functions recorded at the namespace under merge: the first owns it, the second loses (O08).
-		const ownership = resolveWrapper(api.plugins).slothlet.handlers.ownership;
+		const ownership = resolveWrapper(api.plugins).____slothlet.handlers.ownership;
 		const register = (moduleID, value) =>
 			ownership.register({ moduleID, apiPath: "plugins", value, source: "core", collisionMode: "merge" });
 		expect(register("winner", () => "winner").isMergeLoss).toBe(false);
@@ -448,9 +432,9 @@ describe("UnifiedWrapper callable-impl helpers (#533)", () => {
 
 	it("pinLiveEntries leaves a path with no ownership stack, and entries for other wrappers, alone", async () => {
 		api = await createInstance(getMatrixConfigs()[0].config);
-		await api.slothlet.api.add("plugins", OTHER_DIR, { moduleID: "other" });
+		await api.slothlet.api.add("plugins", OTHER_DIR, { id: "other" });
 		const wrapper = resolveWrapper(api.plugins);
-		const ownership = wrapper.slothlet.handlers.ownership;
+		const ownership = wrapper.____slothlet.handlers.ownership;
 		const before = ownership.getPathHistory("plugins").map((entry) => entry.value);
 
 		expect(() => ownership.pinLiveEntries("no.such.path", wrapper, {}, resolveWrapper)).not.toThrow();
