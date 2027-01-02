@@ -116,6 +116,8 @@
 		"HINT_LOOSE_SET_NOT_OWNED": "Un módulo cuyo apiPath es \"P\" solo puede escribir bajo \"P.*\". Para registrar código en otro espacio de nombres, llama a api.slothlet.api.add().",
 		"API_STRUCTURE_CLOSE_REFUSED": "{where} rechazado en '{path}': slothlet no permite congelar, sellar ni cerrar la estructura de la api. Congela tus propios datos en su lugar.",
 		"HINT_API_STRUCTURE_CLOSE_REFUSED": "La estructura de la api (su raíz, los espacios de nombres que slothlet construye a partir de carpetas y archivos, y api.slothlet) permanece abierta para que slothlet pueda agregar, quitar y recargar miembros. Los datos y funciones que exporta un módulo se pueden seguir congelando. Una instancia creada con api.mutations.freeze en true permite cerrarla (experimental).",
+		"RUN_CLOSE_REFUSED": "'{path}' no se puede cerrar aquí: esta ejecución tiene aislamiento completo y no puede conservar el cambio para sí misma.",
+		"HINT_RUN_CLOSE_REFUSED": "No se cambió nada. Ciérralo mediante `self` dentro de la ejecución, o ciérralo fuera de ella. Un miembro fijado con `configurable: false` no se puede conservar aquí: defínelo sin eso, o cierra todo el objeto con `Object.freeze`.",
 		"API_ROOT_CLOSED": "La raíz de la api está sellada, congelada o cerrada a nuevos miembros, por lo que {operation} no puede reconstruirla.",
 		"HINT_API_ROOT_CLOSED": "Una raíz de api cerrada conserva los miembros que tiene, como un objeto cerrado. Recarga un miembro con api.slothlet.api.reload(), o cierra los miembros que quieras fijar en lugar de la raíz.",
 		"API_NODE_CLOSED": "El miembro en {path} está congelado, sellado o cerrado a nuevos miembros, por lo que {operation} no puede montar nada por debajo.",

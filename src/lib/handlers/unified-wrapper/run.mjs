@@ -981,7 +981,7 @@ function borrowedByReader(wrapper) {
  */
 function instanceNodeOf(real) {
 	let raw = unwrapSelfView(real);
-	while (raw !== null && typeof raw === "object" && WeakMapMethods.has(RUN_VIEW_REALS, raw))
+	while (raw !== null && (typeof raw === "object" || typeof raw === "function") && WeakMapMethods.has(RUN_VIEW_REALS, raw))
 		raw = unwrapSelfView(WeakMapMethods.get(RUN_VIEW_REALS, raw));
 	return raw;
 }
@@ -4197,7 +4197,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 	 * @param {*} real - What the view reads through.
 	 * @returns {*} The node.
 	 */
-	const nodeOfView = (real) => (real === undefined ? run : (nodeWrapperOf(real) ?? real));
+	const nodeOfView = (real) => {
+		if (real === undefined) return run;
+		// A run opened in another reads through the outer run's view, a different object on every call: the node it stands for
+		// is the instance's, the same on every call.
+		const node = instanceNodeOf(real);
+		return nodeWrapperOf(node) ?? node;
+	};
 	/**
 	 * The view that closed the node at a path in the run, when the run closed that node there: every view of the node
 	 * reads it closed as that view holds it (a run opened in this one, as of its own start). A node the run put at the
