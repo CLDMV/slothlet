@@ -7,9 +7,9 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-31T18:24:30-08:00 (1798770270)
+ *	@Last modified time: 2027-01-02T00:01:52-08:00 (1798876912)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -42,6 +42,7 @@ export const rows = async () => {
 	await run("readG", () => captured.g);
 	// The stale-state rows run before the freeze row: the module must still be able to add members to its own
 	// Proxy's target, and a freeze the rows ran first would have taken that away.
+	await run("preLate", () => captured.late);
 	await run("lateJson", async () => {
 		await self.owner.addLate();
 		return JSON.stringify(captured);
