@@ -777,7 +777,8 @@ function captureNode(wrapper) {
 			}
 		}
 	}
-	return { members, extensible: open, prototype };
+	const { mode, state } = wrapper.____slothletInternal;
+	return { members, extensible: open, prototype, unloaded: mode === "lazy" && !state.materialized };
 }
 
 /**
@@ -3787,10 +3788,8 @@ function snapshotBarrier(wrapper) {
 	if (runShared.RUN_WRITE !== null && runShared.RUN_WRITE.node === wrapper) return;
 	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper)) return;
 	const internal = wrapper.____slothletInternal;
-	// An unloaded lazy node a change reaches is saved like a loaded node is (#1937, #2018): what a run that started
-	// since reads of it is its surface — the members the reload keeps there, and the nothing a node with none holds —
-	// and the change, a write, a definition or a deletion, is one the run must not see. Saved before it lands, the
-	// change reaches the node once the run's read has answered as of the run's start, as on a loaded node.
+	// An unloaded lazy node is saved with what stands on it (what a reload kept there); its load completes the version with
+	// the file's members (see `completeVersions` in helpers/run-snapshot), so a run that started before still loads it.
 	// A node of a run's own tree is saved for the runs opened in that run, which read it as of their start on it.
 	if (inRunTree(wrapper)) {
 		beforeChange(slothlet._runTreeSnapshot?.(internal.epoch) ?? null, wrapper, captureNode);

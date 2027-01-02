@@ -5996,6 +5996,9 @@ export function TrapsLayer(Base) {
 							const definedBeforeLoad = () =>
 								wrapper.____slothletInternal.mode === "lazy" &&
 								!wrapper.____slothletInternal.state.materialized &&
+								// A node a reload kept something on puts its definitions back over the file's members itself, as
+								// definitions (see ___adoptLoaded).
+								wrapper.____slothletInternal.keptWrites == null &&
 								wrapper.____slothlet.____buildDepth === 0 &&
 								!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
 								("value" in raw || "get" in raw || "set" in raw);

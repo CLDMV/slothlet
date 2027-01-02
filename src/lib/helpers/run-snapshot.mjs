@@ -568,6 +568,33 @@ export function beforeChange(domain, subject, capture) {
 }
 
 /**
+ * Give the versions saved of a node before it loaded the members its load brought: a version marked `unloaded` holds only
+ * what stood on the node when it was saved, which stays as it was; everything else is the file's.
+ * @param {Domain|null} domain - The domain that owns it.
+ * @param {object} subject - The node, loaded.
+ * @param {function(object): object} capture - Makes the content it has now.
+ * @returns {void}
+ * @internal
+ */
+export function completeVersions(domain, subject, capture) {
+	const list = domain === null ? undefined : WeakMapMethods.get(domain.versions, subject);
+	if (list === undefined) return;
+	let loaded = null;
+	for (let index = 0; index < list.length; index++) {
+		const content = list[index].content;
+		if (content.unloaded !== true) continue;
+		loaded ??= capture(subject);
+		const members = new Map();
+		for (const entry of mapEntries(loaded.members)) MapMethods.set(members, entry[0], entry[1]);
+		for (const entry of mapEntries(content.members)) MapMethods.set(members, entry[0], entry[1]);
+		content.members = members;
+		content.extensible = loaded.extensible;
+		content.prototype = loaded.prototype;
+		content.unloaded = false;
+	}
+}
+
+/**
  * Clear the versions no open run reads any more out of an object's list, in place.
  * @param {Array<{group: ReaderGroup}>} list - The list.
  * @returns {void}
