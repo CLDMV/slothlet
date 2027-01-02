@@ -1162,3 +1162,81 @@ describe.each(MODES)("a ring and a frozen object read through the way round ($mo
 		expect(await api.reader.get("b.fz.child.kid.secret")).toBe("s");
 	});
 });
+
+describe.each(MODES)("members that point back and read gating switched ($mode, $runtime)", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		await api?.shutdown?.();
+		api = null;
+	});
+
+	/**
+	 * Boot the rules fixture with its folders loaded.
+	 * @param {object[]} rules - The rules.
+	 * @param {boolean} [gated=true] - Whether reads are gated.
+	 * @returns {Promise<void>} Resolves once booted.
+	 */
+	async function start(rules, gated = true) {
+		api = await slothlet({
+			base: resolve("api_tests/api_test_2180_way_round_rules/api"),
+			mode,
+			runtime,
+			silent: true,
+			permissions: { mode: "on", policy: "allow", gating: { read: gated }, rules }
+		});
+		await api.things;
+		await api.things.b;
+		await api.things.fam;
+		await api.reader;
+	}
+
+	const deny = (target) => ({ caller: "reader.**", target: `things.b.${target}`, effect: "deny" });
+
+	it.each([
+		["fam8", 8],
+		["fam16", 16],
+		["fam40", 40],
+		["web8", 8],
+		["web16", 16]
+	])("builds no more results than %s has members and states, and ends its JSON with the circular TypeError", async (name, n) => {
+		await start([{ caller: "reader.**", target: `things.fam.${name}.**.parent.secret:read`, effect: "deny" }]);
+		const path = `fam.${name}.k0.parent`;
+		for (const walked of [await api.reader.builtWalk(path), await api.reader.liveWalk(path)]) {
+			expect(walked.objects).toBeLessThanOrEqual(4 * (n + 1));
+			expect(walked.secrets).toBe(0);
+		}
+		expect(await api.reader.json(path)).toBe("TypeError");
+	});
+
+	it("tells apart again, for a rule added later, the ways it held as one", async () => {
+		const fam = (target) => ({ caller: "reader.**", target: `things.fam.fam8.${target}`, effect: "deny" });
+		await start([fam("**.parent.secret:read")]);
+		await api.reader.keep("fam.fam8.k0.parent.k1.parent");
+		expect(await api.reader.keptGet("pub")).toBe("p");
+		api.slothlet.permissions.addRule(fam("k1.parent.pub:read"));
+		expect(await api.reader.keptGet("pub")).toBe(D);
+		expect(await api.reader.get("fam.fam8.k0.parent.k1.parent.pub")).toBe(D);
+		expect(await api.reader.get("fam.fam8.k0.parent.pub")).toBe("p");
+	});
+
+	const GATED = [deny("small.self.f1:read"), deny("fz.self.secret:read")];
+
+	it("leaves the object itself and its frozen member once read gating is switched off", async () => {
+		await start(GATED);
+		expect(await api.reader.same("b.small.self", "b.small")).toBe(false);
+		expect(await api.reader.get("b.fz.self.pub")).toBe(D);
+		api.slothlet.permissions.control.gating.read(false);
+		expect(await api.reader.same("b.small.self", "b.small")).toBe(true);
+		expect(await api.reader.get("b.fz.self.pub")).toBe("p");
+	});
+
+	it("refuses through the member and the frozen member once read gating is switched on", async () => {
+		await start(GATED, false);
+		expect(await api.reader.get("b.small.self.f1")).toBe(1);
+		expect(await api.reader.get("b.fz.self.secret")).toBe("s");
+		api.slothlet.permissions.control.gating.read(true);
+		expect(await api.reader.get("b.small.self.f1")).toBe(D);
+		expect(await api.reader.get("b.fz.self.secret")).toBe(D);
+	});
+});

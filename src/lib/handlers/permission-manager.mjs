@@ -583,6 +583,17 @@ function runtime_restsKey(rests) {
 }
 
 /**
+ * What is left of a pattern's rests after a walk down a path.
+ * @param {Array<string[]>} rests - The rests.
+ * @param {string} path - The path walked.
+ * @returns {Array<string[]>} The rests left.
+ * @private
+ */
+function runtime_restsAt(rests, path) {
+	return ArrayMethods.reduce(filterList(splitText(path, "."), Boolean), runtime_patternAfter, rests);
+}
+
+/**
  * Whether a rest list holds nothing but `**`-only or matched-whole rests: what is left of a pattern matches the path.
  * @param {Array<string[]>} rests - The rests.
  * @returns {boolean} Whether one of them does.
@@ -984,6 +995,8 @@ export class PermissionManager extends ComponentBase {
 
 	/** Per pair of paths to one object, where the rules can tell them apart (see `#wayRoundPlan`): rule facts, no caller. @type {Map<string, object[]>} @private */
 	#wayRoundCache = new Map();
+	/** What is left of the rules at a path ({@link PermissionManager#wayRoundState}), per path. */
+	#wayRoundStates = new Map();
 
 	/**
 	 * Whether who calls a target can matter to a rule, by target path (see {@link PermissionManager#callerMatters}). Cleared with the
@@ -3148,6 +3161,63 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
+	 * The rules that can tell one object reached at two paths apart, of one kind, with their patterns as the rests a walk
+	 * starts from: the read rules while reads are gated, or the write rules.
+	 *
+	 * @param {boolean} write - Whether the write rules are asked for.
+	 * @returns {Array<{id: string, rests: Array<string[]>}>} Each rule's id and rests.
+	 * @private
+	 */
+	#wayRoundRules(write) {
+		if (!write && !this.isReadGatingEnabled()) return [];
+		const taking = write
+			? filterList(mapValuesToArray(this.#writeRules), (entry) => !SetMethods.has(this.#nodeKeyRuleIds, entry.id))
+			: filterList(mapValuesToArray(this.#callRules), (entry) => this.#takesPart(entry, "read"));
+		return mapList(taking, (entry) => {
+			const pattern = write ? entry.writePathPattern : entry.pathPattern;
+			const covering = !write && entry.effect === "deny" && RegExpMethods.exec(/[*?{!]/, pattern) === null;
+			return { id: entry.id, rests: runtime_patternAlternatives(pattern, covering) };
+		});
+	}
+
+	/**
+	 * What decides the reads and writes at and beneath a path a member leads back through, as one text: what is left there
+	 * of every rule that still matches there or can further down, and the module that owns the path. Two paths with equal
+	 * texts are answered alike from there on, so a way round keeps one of them (see `wayRoundNode`). It is the state the
+	 * search of {@link PermissionManager#wayRoundRefuses} walks, taken at one path.
+	 *
+	 * @param {string} walked - The path.
+	 * @returns {string} The text.
+	 */
+	wayRoundState(walked) {
+		let rules = MapMethods.get(this.#wayRoundStates, walked);
+		if (rules === undefined) {
+			const left = [];
+			for (let w = 0; w < 2; w++) {
+				const taking = this.#wayRoundRules(w === 1);
+				for (let i = 0; i < taking.length; i++) {
+					const rests = runtime_restsAt(taking[i].rests, walked);
+					if (rests.length !== 0) listPush(left, `${w}${taking[i].id}=${runtime_restsKey(rests)}`);
+				}
+			}
+			rules = ArrayMethods.join(left, ";");
+			if (MapMethods.size(this.#wayRoundStates) >= PREFIX_CACHE_LIMIT) MapMethods.clear(this.#wayRoundStates);
+			MapMethods.set(this.#wayRoundStates, walked, rules);
+		}
+		// Ownership changes without the rules changing, so it is asked for each time.
+		const ownership = this.slothlet.handlers.ownership;
+		const exact = `${ownership.getCurrentOwner(walked)?.moduleID ?? ""},${this.#frontingOwner(ownership, walked) ?? ""}`;
+		let owner = null;
+		for (let at = walked; owner === null;) {
+			owner = this.#climbedOwner(ownership, at);
+			const cut = StringMethods.lastIndexOf(at, ".");
+			if (cut <= 0) break;
+			at = StringMethods.slice(at, 0, cut);
+		}
+		return `${rules}@${exact},${owner ?? ""}`;
+	}
+
+	/**
 	 * Where the rules can answer differently for one object reached at two paths: every kind of member beneath them that
 	 * some rule matches at one path and not at the other, with the rules matching it at each, the deciding one first. A
 	 * rule that matches the same of what lies beneath both (`things.**`, or a name found nowhere) can't tell them apart
@@ -3179,8 +3249,8 @@ export class PermissionManager extends ComponentBase {
 		const plan = [];
 		let complete = true;
 		const at = (path, beneath) => ArrayMethods.join(filterList([path, beneath], Boolean), ".");
-		const follow = (rests, path) => ArrayMethods.reduce(filterList(splitText(path, "."), Boolean), runtime_patternAfter, rests);
-		const explore = (write, rules) => {
+		const explore = (write) => {
+			const rules = this.#wayRoundRules(write);
 			const pairs = new Map();
 			const keys = new Map();
 			const step = (pair, name) => {
@@ -3197,11 +3267,8 @@ export class PermissionManager extends ComponentBase {
 			// The rules that mention each name: the only ones it can move otherwise than a name none mentions.
 			const mentions = new Map();
 			for (let i = 0; i < rules.length; i++) {
-				const { pathPattern, effect } = rules[i];
-				const pattern = write ? rules[i].writePathPattern : pathPattern;
-				const covering = !write && effect === "deny" && RegExpMethods.exec(/[*?{!]/, pattern) === null;
-				const rests = runtime_patternAlternatives(pattern, covering);
-				listPush(start, runtime_restsPair(pairs, keys, follow(rests, own), follow(rests, walked)));
+				const { rests } = rules[i];
+				listPush(start, runtime_restsPair(pairs, keys, runtime_restsAt(rests, own), runtime_restsAt(rests, walked)));
 				for (let a = 0; a < rests.length; a++)
 					for (let n = 0; n < rests[a].length; n++) {
 						if (rests[a][n] === "**") continue;
@@ -3337,15 +3404,8 @@ export class PermissionManager extends ComponentBase {
 				}
 			}
 		};
-		if (this.isReadGatingEnabled())
-			explore(
-				false,
-				filterList(mapValuesToArray(this.#callRules), (entry) => this.#takesPart(entry, "read"))
-			);
-		explore(
-			true,
-			filterList(mapValuesToArray(this.#writeRules), (entry) => !SetMethods.has(this.#nodeKeyRuleIds, entry.id))
-		);
+		explore(false);
+		explore(true);
 		const result = { entries: plan, complete };
 		if (MapMethods.size(this.#wayRoundCache) >= PREFIX_CACHE_LIMIT) MapMethods.clear(this.#wayRoundCache);
 		MapMethods.set(this.#wayRoundCache, key, result);
@@ -4184,9 +4244,8 @@ export class PermissionManager extends ComponentBase {
 
 	/**
 	 * Enable or disable read-level permission gating at runtime.
-	 * Unlike {@link enable}/{@link disable}, this does not clear the resolved cache —
-	 * the flag only controls whether property reads consult the rule set; it never
-	 * changes the allow/deny outcome of an evaluated caller→target pair.
+	 * The flag controls whether property reads consult the rule set, so what was worked
+	 * out from the rules under the other setting is dropped, as a rule change drops it.
 	 *
 	 * @param {boolean} value - True to gate terminal data-value reads, false to stop.
 	 * @returns {void}
@@ -4206,6 +4265,7 @@ export class PermissionManager extends ComponentBase {
 			});
 		}
 		this.#readGating = value;
+		this.#clearCache();
 	}
 
 	/**
@@ -5456,6 +5516,7 @@ export class PermissionManager extends ComponentBase {
 		this.#exactDenyTargets = null;
 		MapMethods.clear(this.#exactDenyPrefixes);
 		MapMethods.clear(this.#wayRoundCache);
+		MapMethods.clear(this.#wayRoundStates);
 		MapMethods.clear(this.#callerMatters);
 		MapMethods.clear(this.#allowsBeneath);
 		MapMethods.clear(this.#writeCache);

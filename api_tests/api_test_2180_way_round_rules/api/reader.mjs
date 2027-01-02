@@ -82,3 +82,60 @@ export const built = (path) => {
 	const result = at(path).toJSON();
 	return { keys: Object.keys(result).join(), ring: result.self === result };
 };
+
+/**
+ * How many objects a walk over a value meets, each counted once, and how many of them show a `secret`. The walk stops
+ * at 500.
+ * @param {object} start - The value.
+ * @returns {{objects: number, secrets: number}} The counts.
+ */
+const walk = (start) => {
+	const seen = new Set([start]);
+	let secrets = 0;
+	for (const at of seen) {
+		if (seen.size > 500) break;
+		for (const key of Object.keys(at)) {
+			if (key === "secret") secrets++;
+			else if (at[key] !== null && typeof at[key] === "object") seen.add(at[key]);
+		}
+	}
+	return { objects: seen.size, secrets };
+};
+
+/**
+ * {@link walk} over what `toJSON` builds for the value at a path below `things`.
+ * @param {string} path - The path below `things`.
+ * @returns {{objects: number, secrets: number}} The counts.
+ */
+export const builtWalk = (path) => walk(at(path).toJSON());
+
+/**
+ * {@link walk} over the value at a path below `things` itself, read one member at a time.
+ * @param {string} path - The path below `things`.
+ * @returns {{objects: number, secrets: number}} The counts.
+ */
+export const liveWalk = (path) => walk(at(path));
+
+let kept;
+
+/**
+ * Keep the value at a path below `things`.
+ * @param {string} path - The path below `things`.
+ * @returns {void}
+ */
+export const keep = (path) => {
+	kept = at(path);
+};
+
+/**
+ * A member of the value kept, or the code of what reading it threw.
+ * @param {string} key - The member.
+ * @returns {*} The member, or the code.
+ */
+export const keptGet = (key) => {
+	try {
+		return kept[key];
+	} catch (error) {
+		return error?.code ?? error?.name ?? "threw";
+	}
+};

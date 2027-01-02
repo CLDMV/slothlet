@@ -30,7 +30,7 @@ looped.self = looped;
 looped.list = [looped];
 const listed = { f0: 0, f1: 1 };
 listed.list = [listed];
-const fz = { child: { kid: { secret: "s" } } };
+const fz = { secret: "s", pub: "p", child: { kid: { secret: "s" } } };
 fz.self = fz;
 Object.freeze(fz.child.kid);
 Object.freeze(fz.child);

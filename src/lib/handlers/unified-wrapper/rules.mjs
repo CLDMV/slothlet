@@ -1616,7 +1616,7 @@ function isWayRoundTold(holder, prop, node, plain) {
 }
 
 /**
- * How many ways were walked: each is numbered, so a set of them is told by its numbers.
+ * How many ways were walked: each is numbered, so they are kept in the order they were walked.
  * @type {number}
  * @private
  */
@@ -1627,7 +1627,7 @@ let lastWay = 0;
  * @param {object} holder - The node holding the member.
  * @param {string|symbol} prop - The member.
  * @param {object} node - The node the member holds.
- * @returns {{id: number, node: object, path: string, through: object|null, steps: Map<string|symbol, object>, nodes: Map<string, object>}} The way.
+ * @returns {{id: number, node: object, path: string, through: object|null, steps: Map<string|symbol, object>}} The way.
  * @private
  */
 function wayFrom(holder, prop, node) {
@@ -1647,7 +1647,7 @@ function wayFrom(holder, prop, node) {
 function wayStep(steps, prop, node, path, through) {
 	const known = MapMethods.get(steps, prop);
 	if (known !== undefined && known.node === node) return known;
-	const way = { id: ++lastWay, node, path, through, steps: new Map(), nodes: new Map() };
+	const way = { id: ++lastWay, node, path, through, steps: new Map() };
 	MapMethods.set(steps, prop, way);
 	return way;
 }
@@ -1695,27 +1695,95 @@ function stepAt(way, node) {
 }
 
 /**
+ * The most way-round nodes kept for one node before they are made afresh.
+ * @type {number}
+ * @private
+ */
+const WAY_ROUND_NODE_LIMIT = 1024;
+
+/**
+ * One way for each state among some: ways whose paths the rules and ownership answer alike from there on
+ * (`PermissionManager#wayRoundState`) are held to by one of them.
+ * @param {object} pm - The permission manager.
+ * @param {object[]} ways - The ways.
+ * @returns {{states: string[], ways: object[]}} The states, in the order of their texts, and one way for each.
+ * @private
+ */
+function waysByState(pm, ways) {
+	const found = new Map();
+	const states = [];
+	const ordered = ArrayMethods.sort(copyList(ways), (a, b) => a.id - b.id);
+	for (let i = 0; i < ordered.length; i++) {
+		const state = pm.wayRoundState(ordered[i].path);
+		if (MapMethods.has(found, state)) continue;
+		MapMethods.set(found, state, ordered[i]);
+		listPush(states, state);
+	}
+	ArrayMethods.sort(states);
+	return { states, ways: mapList(states, (state) => MapMethods.get(found, state)) };
+}
+
+/**
+ * The ways a way-round node is held to now: one for each state among all it was reached by, told apart again once the
+ * rules change.
+ * @param {object} record - The way round.
+ * @returns {object[]} The ways.
+ * @private
+ */
+function waysOf(record) {
+	const pm = record.node.____slothlet.handlers.permissionManager;
+	const epoch = pm.ruleEpoch;
+	if (record.epoch !== epoch) {
+		record.held = waysByState(pm, setToArray(record.reached)).ways;
+		record.epoch = epoch;
+	}
+	return record.held;
+}
+
+/**
  * A node standing at a path that leads back to it (`conn.self` for `conn.self = conn`): the node itself for a call, a
  * write, and every rule of its own path, with each value read through it held to the rules of each path it was reached at
  * as well. What lies beneath it stands at its paths beneath those, and a walk that comes back to an object it already
  * passed is at the path it first had there, so going round again answers as the first time round. The same for every
- * reader: it holds no one's identity, and each read through it is decided for whoever makes it.
+ * reader: it holds no one's identity, and each read through it is decided for whoever makes it. Ways in the same state
+ * are one: the node is made for the states it is reached in, not for the ways, so there are no more of them than there
+ * are sets of states.
  * @param {object[]} reached - The ways it was reached.
  * @param {string} walked - The path walked, for the first reader that comes this way.
  * @returns {object|Function} The way round.
  * @private
  */
 function wayRoundNode(reached, walked) {
-	const ways = ArrayMethods.sort(setToArray(setFrom(reached)), (a, b) => a.id - b.id);
-	const { node, nodes } = ways[0];
-	const key = ArrayMethods.join(
-		mapList(ways, (way) => way.id),
-		","
-	);
+	const all = setFrom(reached);
+	const { node } = reached[0];
+	const pm = node.____slothlet.handlers.permissionManager;
+	const { states, ways } = waysByState(pm, setToArray(all));
+	const epoch = pm.ruleEpoch;
+	const key = `${epoch}\u0000${ArrayMethods.join(states, "\u0000")}`;
+	const nodes = (node.____slothletInternal.wayNodes ??= new Map());
 	const known = MapMethods.get(nodes, key);
-	if (known !== undefined) return known.view;
+	if (known !== undefined) {
+		// The ways are kept with the node, since rules added later may tell them apart.
+		for (let i = 0, list = setToArray(all); i < list.length; i++) {
+			if (SetMethods.has(known.reached, list[i])) continue;
+			SetMethods.add(known.reached, list[i]);
+			known.epoch = null;
+		}
+		return known.view;
+	}
 	const proxy = node.___createProxy();
-	const record = { node, proxy, ways, walked, view: null };
+	const record = {
+		node,
+		proxy,
+		reached: all,
+		held: ways,
+		epoch,
+		walked,
+		view: null,
+		get ways() {
+			return waysOf(record);
+		}
+	};
 	const callable = typeof proxy === "function";
 	const shadow = callable ? FunctionMethods.bind(function () {}, null) : Arrays.isArray(proxy) ? [] : {};
 	if (callable) {
@@ -1738,7 +1806,7 @@ function wayRoundNode(reached, walked) {
 	};
 	const redacted = (key, value, kept, listing, access = null) => {
 		const at = nodeOf(value);
-		return ArrayMethods.some(ways, (way) =>
+		return ArrayMethods.some(record.ways, (way) =>
 			isReadRedacted(node, key, kept, access, {
 				__proto__: null,
 				listing,
@@ -1796,7 +1864,7 @@ function wayRoundNode(reached, walked) {
 			// What a `toJSON` of the module's gives is held to the rules at every path.
 			if (!framework)
 				return ArrayMethods.reduce(
-					ways,
+					record.ways,
 					(given, way) => node.___redactToJSONResult(given, way.path, readers, kept),
 					WeakMapMethods.get(SERIALIZERS, own)(readers, through, kept, args)
 				);
@@ -1930,6 +1998,7 @@ function wayRoundNode(reached, walked) {
 	WeakMapMethods.set(WAY_ROUNDS, view, record);
 	registerProxy(view, node);
 	anyWayRound = true;
+	if (MapMethods.size(nodes) >= WAY_ROUND_NODE_LIMIT) MapMethods.clear(nodes);
 	MapMethods.set(nodes, key, record);
 	return view;
 }
