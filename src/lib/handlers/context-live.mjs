@@ -132,6 +132,7 @@ const {
 	runtime_ownFramePast,
 	hostStartedInRun,
 	runtime_promiseMaker,
+	runtime_instanceCodeRunning,
 	runtime_instanceLeaves,
 	stackHoldsInstanceCode,
 	supplierChainCeiling
@@ -2005,7 +2006,7 @@ export class LiveContextManager {
 	 * would be refused (#1979). The first leaf stands as the caller and the rest as its ceiling; where the instance has
 	 * no leaf, the access is refused outright, as code nobody can name's is.
 	 * @param {object} store - The store the work runs in.
-	 * @returns {{currentWrapper: object, callerWrapper: null, ceiling: object|undefined}|{currentWrapper: null, callerWrapper: null, unresolved: boolean}} The identity.
+	 * @returns {{currentWrapper: object, callerWrapper: null, ceiling: object|undefined, everyModule: boolean}|{currentWrapper: null, callerWrapper: null, unresolved: boolean}} The identity.
 	 * @private
 	 */
 	#looseIdentity(store) {
@@ -2022,7 +2023,7 @@ export class LiveContextManager {
 			listPush(held, leaf);
 		}
 		if (held.length === 0) return UNATTRIBUTED_IDENTITY;
-		return { currentWrapper: held[0], callerWrapper: null, ceiling: Reflect.apply(combineCeilings, undefined, held) };
+		return { currentWrapper: held[0], callerWrapper: null, ceiling: Reflect.apply(combineCeilings, undefined, held), everyModule: true };
 	}
 
 	/**
@@ -2853,8 +2854,9 @@ export class LiveContextManager {
 				// the job through its promise records. The host's own registrations read as none of the
 				// instance's and keep opening runs of the host's. Nothing is named and nobody's rules are
 				// carried: who the callback runs as stays as it was (#1809, #2309).
-				const handed =
-					!ambiguous && stackHoldsInstanceCode([{ family: this.#familyOf(store.instanceID), slothlet: store.slothlet ?? null, roots: [] }]);
+				// A callback set by one Node already runs for instance code is that code's too: the stack of the job
+				// shows only the host's function then.
+				const handed = !ambiguous && (this.#runningHanded || runtime_instanceCodeRunning(store.instanceID));
 				return mapList(listeners, (listener) => {
 					if (typeof listener !== "function") return listener;
 					const inner = ambiguous ? listener : setOffListener(listener, store.instanceID);

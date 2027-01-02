@@ -92,8 +92,15 @@ import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
 checkFrameworkScript();
-const { fileNodes, frameDefiner, runtime_codeWritersOnStack, runtime_frameModuleTag, runtime_loadingFileRunning, runtime_loadingHelper } =
-	framePlacementInternals("lib/helpers/capability-context");
+const {
+	fileNodes,
+	frameDefiner,
+	runtime_codeWritersOnStack,
+	runtime_frameModuleTag,
+	runtime_instanceCodeRunning,
+	runtime_loadingFileRunning,
+	runtime_loadingHelper
+} = framePlacementInternals("lib/helpers/capability-context");
 
 const { setCapabilityCheck, instanceClaimed, moduleCodeName } = instanceImportsInternals("lib/helpers/capability-context");
 
@@ -1177,7 +1184,11 @@ function assertCapability(slothlet, name, route, moduleFile = null, filename = n
 	if (!unverifiedRunnerCompile && !runnerHelperCompile) assertNamedLoads(slothlet, permissionManager, name, route, filename);
 	const contextManager = slothlet.contextManager;
 	let caller = null;
-	const identity = contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	let identity = contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	// The hold to every module of a flow nobody can name names no one for a capability where no code of the
+	// instance's is on the stack: what runs then is the loader's, a package's or Node's own, carried on a flow a
+	// file's top level started, and none of it is a module using the capability (#1979).
+	if (identity?.everyModule && !runtime_instanceCodeRunning(slothlet.instanceID)) identity = undefined;
 	if (identity?.currentWrapper) caller = identity.currentWrapper;
 	// Calls the live runtime cannot tell apart are in flight: code that is no file of the instance's (the host's, a
 	// package's, Node's own) is still not a module's; anything else could be any of them, and is refused.

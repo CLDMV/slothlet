@@ -118,7 +118,7 @@ for (const mode of ["eager", "lazy"]) {
 		 * Hand the host's function to the timer the denied way, and start `gb`'s late in the plain place, in the run
 		 * the handed function opens, or in the run it opens after an `await` of its own.
 		 * @param {string} act - The act: "read", "call" or "write".
-		 * @param {"plain"|"run"|"run-late"} place - Where the act is made.
+		 * @param {"plain"|"run"|"run-late"|"run-second"} place - Where the act is made.
 		 * @returns {Promise<*>} What the act answered.
 		 */
 		async function handed(act, place) {
@@ -133,6 +133,7 @@ for (const mode of ["eager", "lazy"]) {
 			kit.timeout(() => {
 				if (place === "plain") void late(api, act, slot);
 				else if (place === "run") void api.slothlet.context.run.self({}, (v) => void late(v, act, slot));
+				else if (place === "run-second") setTimeout(() => void api.slothlet.context.run.self({}, (v) => void late(v, act, slot)), 1);
 				else
 					void (async () => {
 						await null;
@@ -179,6 +180,10 @@ for (const mode of ["eager", "lazy"]) {
 
 		it("in the run it opens after an await of its own the read it starts is held to the hander", async () => {
 			await expectAct(handed("read", "run-late"));
+		});
+
+		it("in the run a second timer of the handed function opens the write it starts is held to the hander", async () => {
+			await expectAct(handed("write", "run-second"));
 		});
 
 		it("a run the host's own timer opens is the host's", async () => {

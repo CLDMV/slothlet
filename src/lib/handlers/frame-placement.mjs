@@ -6363,15 +6363,8 @@ function runtime_promiseMaker(instanceID, loads = null) {
 	if (sites === null) return { makers: null, host: false, cut: true };
 	const host = runtime_startedInRunBody(sites);
 	const loading = loads !== null && SetMethods.size(loads) !== 0;
-	// No frame is converted for a stack with no code of the instance's on it, told by the scripts alone (see
-	// runtime_siteClass): it names nobody new.
-	if (!loading && !runtime_sitesToPlace(instanceID, slothlet, sites)) return { makers: null, host };
-	// The first frames settle nearly every read. An answer they were cut off under can miss a module further out, so
-	// the same sites are then read whole.
-	let frames = runtime_promiseMakerFrames(runtime_structuredCapture(sites, MAKER_FRAMES));
-	if (frames.truncated) frames = runtime_promiseMakerFrames(runtime_structuredCapture(sites, sites.length + 1));
-	const found = runtime_promiseMakerFrameAt(slothlet, frames);
-	if (found === -1) {
+	const own = runtime_instanceFrames(instanceID, slothlet, sites, loading);
+	if (own === null) {
 		// No frame the placement can name: a helper file's top level, whose file no leaf or helper record names while
 		// its load runs (#1175), is instance code nobody can name all the same: the load's, held to every module.
 		if (loading && loadOnStack(loads) !== null) return { loose: true };
@@ -6379,6 +6372,7 @@ function runtime_promiseMaker(instanceID, loads = null) {
 	}
 	// The code running is the instance's: the walk from its frame names it, or answers that nobody can name it (a
 	// load's or helper's top level, evaluated or foreign code), which is the loose answer.
+	const { frames, found } = own;
 	const walk = copyList(frames, found);
 	walk.truncated = frames.truncated;
 	walk.trailingGap = frames.trailingGap;
@@ -6391,6 +6385,45 @@ function runtime_promiseMaker(instanceID, loads = null) {
 		if (!ArrayMethods.includes(makers, caller)) listPush(makers, caller);
 	}
 	return { makers, host };
+}
+
+/**
+ * The running code of an instance's own on a stack: the one answer to "is instance code on the stack" for a maker of a
+ * promise and for a registration of a callback. No frame is converted for a stack with none of it, told by the scripts
+ * alone (see {@link runtime_siteClass}).
+ * @param {string} instanceID - The instance.
+ * @param {object} slothlet - The instance.
+ * @param {ArrayLike<object>} sites - The call sites of the stack, read whole.
+ * @param {boolean} [loading=false] - A load is pending: its files are not all told by their scripts yet, so the frames
+ *   are read whatever the scripts say.
+ * @returns {{frames: Array<object>, found: number}|null} The frames and the innermost position of the instance's code,
+ *   or null when none is on the stack.
+ * @private
+ */
+function runtime_instanceFrames(instanceID, slothlet, sites, loading = false) {
+	if (!loading && !runtime_sitesToPlace(instanceID, slothlet, sites)) return null;
+	// The first frames settle nearly every read. An answer they were cut off under can miss a module further out, so
+	// the same sites are then read whole.
+	let frames = runtime_promiseMakerFrames(runtime_structuredCapture(sites, MAKER_FRAMES));
+	if (frames.truncated) frames = runtime_promiseMakerFrames(runtime_structuredCapture(sites, sites.length + 1));
+	const found = runtime_promiseMakerFrameAt(slothlet, frames);
+	return found === -1 ? null : { frames, found };
+}
+
+/**
+ * Whether instance code is running as a callback is registered, for an instance that checks permissions (see
+ * {@link runtime_instanceFrames}). Where the engine hands no call sites, the frames are read whole instead.
+ * @param {string} instanceID - The instance.
+ * @returns {boolean} True when a frame of the instance's own code is on the stack.
+ * @internal
+ */
+function runtime_instanceCodeRunning(instanceID) {
+	const reference = MapMethods.get(LIVE_INSTANCES, instanceID);
+	const slothlet = reference ? WeakRefMethods.deref(reference) : null;
+	if (!slothlet || !runtime_checksPermissions(slothlet)) return false;
+	const sites = readSitesFrom(runtime_instanceCodeRunning);
+	if (sites !== null) return runtime_instanceFrames(instanceID, slothlet, sites) !== null;
+	return runtime_promiseMakerFrameAt(slothlet, runtime_promiseMakerFrames(runtime_captureFrames(Infinity))) !== -1;
 }
 
 /**
@@ -8896,6 +8929,7 @@ export function internals(consumer) {
 		frameDefiner,
 		hostStartedInRun,
 		runtime_promiseMaker,
+		runtime_instanceCodeRunning,
 		runtime_instanceLeaves,
 		runtime_resumedCall,
 		handedCallArguments,
