@@ -385,6 +385,8 @@ declare const guarded_runtime_windowHoldsOnlyOwn: typeof runtime_windowHoldsOnly
 declare const guarded_forgetInstanceScripts: typeof forgetInstanceScripts;
 /** @type {typeof enterCall} */
 declare const guarded_enterCall: typeof enterCall;
+/** @type {typeof enterHeldFunction} */
+declare const guarded_enterHeldFunction: typeof enterHeldFunction;
 /** @type {typeof describeCall} */
 declare const guarded_describeCall: typeof describeCall;
 /** @type {typeof createFramePlacer} */
@@ -589,6 +591,19 @@ declare function forgetInstanceScripts(instanceID: string): void;
  * @internal
  */
 declare function enterCall(wrapper: object, fn: Function, thisArg: any, args: ArrayLike<any>): any;
+/**
+ * Enter a function a run held (the start's code, #1905) as the wrapper's module's own: the frames inside end at a
+ * frame of this function's, so the walk reads them as the wrapper's module's, and the script the function runs in is
+ * learned as its (see {@link runtime_learnEntered}). Unlike {@link enterCall}, the function is no wrapper's own
+ * implementation — a member of what the run held — so the wrapper names the module and the function runs under it.
+ * @param {object} wrapper - The wrapper of the node the function belongs to.
+ * @param {Function} fn - The function to run.
+ * @param {*} thisArg - Its receiver.
+ * @param {ArrayLike<*>} args - Its arguments.
+ * @returns {*} What it returned.
+ * @internal
+ */
+declare function enterHeldFunction(wrapper: object, fn: Function, thisArg: any, args: ArrayLike<any>): any;
 /**
  * How a call's wrapper is recognised in a stack frame: its file in comparable form (and its real path
  * when a symlink makes that differ), the locations its module was imported from, its mount and api path,
@@ -1112,5 +1127,5 @@ declare function runtime_loadingFileRunning(slothlet: object, importer?: string 
     moduleID: string | null;
     paths: ReadonlyArray<string> | null;
 } | null;
-export { guarded_runtime_importedLocations as runtime_importedLocations, guarded_runtime_realComparablePath as runtime_realComparablePath, guarded_runtime_entryNames as runtime_entryNames, guarded_runtime_captureFrames as runtime_captureFrames, guarded_runtime_captureBudget as runtime_captureBudget, guarded_runtime_windowHoldsOnlyOwn as runtime_windowHoldsOnlyOwn, guarded_forgetInstanceScripts as forgetInstanceScripts, guarded_enterCall as enterCall, guarded_describeCall as describeCall, guarded_createFramePlacer as createFramePlacer, guarded_stackHoldsInstanceCode as stackHoldsInstanceCode, guarded_setApiValueCheck as setApiValueCheck, guarded_setResultAttributor as setResultAttributor, guarded_attributeResult as attributeResult, guarded_setHostPrototypeCheck as setHostPrototypeCheck, guarded_setHandedOutCheck as setHandedOutCheck, guarded_setInboundOriginal as setInboundOriginal, guarded_handedLeafFunctions as handedLeafFunctions, guarded_supplierChainCeiling as supplierChainCeiling, guarded_resolveSupplier as resolveSupplier, guarded_recordInstanceOwner as recordInstanceOwner, guarded_isInstanceOwnerFile as isInstanceOwnerFile, guarded_installViteHostRegistry as installViteHostRegistry, guarded_installViteLoadedRegistry as installViteLoadedRegistry, guarded_setModuleNodeResolver as setModuleNodeResolver, guarded_createModuleLoad as createModuleLoad, guarded_loadOnStack as loadOnStack, guarded_outerCallerCeiling as outerCallerCeiling, guarded_ownReceiver as ownReceiver, guarded_frameDefiner as frameDefiner, guarded_runtime_resumedCall as runtime_resumedCall, guarded_isLeafFileFunction as isLeafFileFunction, guarded_registerLeafFile as registerLeafFile, guarded_dropLeafFileReferences as dropLeafFileReferences, guarded_releaseLeafFileRefs as releaseLeafFileRefs, guarded_runtime_acceptedRegistryPath as runtime_acceptedRegistryPath, guarded_runtime_codeWritersOnStack as runtime_codeWritersOnStack, guarded_runtime_loadingFileRunning as runtime_loadingFileRunning };
+export { guarded_runtime_importedLocations as runtime_importedLocations, guarded_runtime_realComparablePath as runtime_realComparablePath, guarded_runtime_entryNames as runtime_entryNames, guarded_runtime_captureFrames as runtime_captureFrames, guarded_runtime_captureBudget as runtime_captureBudget, guarded_runtime_windowHoldsOnlyOwn as runtime_windowHoldsOnlyOwn, guarded_forgetInstanceScripts as forgetInstanceScripts, guarded_enterCall as enterCall, guarded_enterHeldFunction as enterHeldFunction, guarded_describeCall as describeCall, guarded_createFramePlacer as createFramePlacer, guarded_stackHoldsInstanceCode as stackHoldsInstanceCode, guarded_setApiValueCheck as setApiValueCheck, guarded_setResultAttributor as setResultAttributor, guarded_attributeResult as attributeResult, guarded_setHostPrototypeCheck as setHostPrototypeCheck, guarded_setHandedOutCheck as setHandedOutCheck, guarded_setInboundOriginal as setInboundOriginal, guarded_handedLeafFunctions as handedLeafFunctions, guarded_supplierChainCeiling as supplierChainCeiling, guarded_resolveSupplier as resolveSupplier, guarded_recordInstanceOwner as recordInstanceOwner, guarded_isInstanceOwnerFile as isInstanceOwnerFile, guarded_installViteHostRegistry as installViteHostRegistry, guarded_installViteLoadedRegistry as installViteLoadedRegistry, guarded_setModuleNodeResolver as setModuleNodeResolver, guarded_createModuleLoad as createModuleLoad, guarded_loadOnStack as loadOnStack, guarded_outerCallerCeiling as outerCallerCeiling, guarded_ownReceiver as ownReceiver, guarded_frameDefiner as frameDefiner, guarded_runtime_resumedCall as runtime_resumedCall, guarded_isLeafFileFunction as isLeafFileFunction, guarded_registerLeafFile as registerLeafFile, guarded_dropLeafFileReferences as dropLeafFileReferences, guarded_releaseLeafFileRefs as releaseLeafFileRefs, guarded_runtime_acceptedRegistryPath as runtime_acceptedRegistryPath, guarded_runtime_codeWritersOnStack as runtime_codeWritersOnStack, guarded_runtime_loadingFileRunning as runtime_loadingFileRunning };
 //# sourceMappingURL=frame-placement.d.mts.map

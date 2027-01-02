@@ -275,7 +275,7 @@ export class ApiManager extends ComponentBase {
     public assertOwnedWrite(parts: string[], callerWrapper: object | null, inFlight?: {
         moduleID: string;
         prior: Map<string, any>;
-    } | null, on?: object | null, takesOverNode?: boolean): boolean;
+    } | null, on?: object | null, takesOverNode?: boolean, operation?: null): boolean;
     /**
      * Who owns what a module's write at `parts` stores: the module that owns the member already there, or, for a member
      * that does not exist yet, the writing module, which creates it, wherever the write lands: on a node of its own, or
@@ -635,6 +635,23 @@ export class ApiManager extends ComponentBase {
      * if (apiManager.tookPath(wrapper)) refuse();
      */
     public tookPath(wrapper: object): boolean;
+    /**
+     * Whether a removal took the node's own generation: a node still on the generation it was built for is marked
+     * removed, and one a reload re-pointed had its path taken after the re-point (see {@link ApiManager#tookPath}).
+     *
+     * This is the made-code predicate (#2592, #1905), and it is narrower than {@link ApiManager#isRemovedCaller} on
+     * purpose: the removed mark a generation a reload replaced carries is not a removal — the module still stands, at
+     * its path, under the generation that replaced it — so a re-pointed node is asked the removals record alone, and
+     * code the module made through that generation keeps answering through the frames.
+     *
+     * @param {object} wrapper - The node's wrapper.
+     * @returns {boolean} Whether a removal took the node's generation.
+     * @public
+     *
+     * @example
+     * if (apiManager.isRemovedGeneration(wrapper)) return { wrapper, ceiling };
+     */
+    public isRemovedGeneration(wrapper: object): boolean;
     /**
      * Retire a node whose re-point waited for its load (see `repointWhenLoaded`) when a removal took its path while the
      * load ran: the removal could neither retire the node on the tree (it was already off it, deferred by the reload's
