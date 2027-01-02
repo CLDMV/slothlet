@@ -81,6 +81,24 @@ export function refuseNamespaceClose(where, path) {
 }
 
 /**
+ * Throw SLOTHLET_NAMESPACE_READ_ONLY: `api.slothlet` and everything under it is read-only, for the host and for module
+ * code, with the permission system on or off. Only `mode: "disabled"` leaves it open: then nothing is thrown and the change
+ * goes on to the checks it met before.
+ * @param {object} slothlet - The instance the namespace belongs to.
+ * @param {"assign"|"define"|"delete"|"setPrototypeOf"|"change"} operation - The change refused.
+ * @param {string|string[]} path - The namespace path changed (`slothlet.planted`).
+ * @returns {void}
+ * @throws {SlothletError} SLOTHLET_NAMESPACE_READ_ONLY
+ * @example
+ * refuseNamespaceChange(slothlet, "assign", "slothlet.planted"); // throws unless permissions are disabled
+ */
+export function refuseNamespaceChange(slothlet, operation, path) {
+	if (!slothlet.handlers.apiManager.frameworkProtected()) return;
+	const shown = Arrays.isArray(path) ? ArrayMethods.join(path, ".") : String(path ?? "");
+	throw new SlothletError("SLOTHLET_NAMESPACE_READ_ONLY", { operation, path: shown });
+}
+
+/**
  * Whether a definition fixes the member it makes: `configurable: false`, or a new member whose descriptor leaves
  * `configurable` out (the language then makes it non-configurable).
  * @param {object} holder - What holds the member now (to tell a new member from an existing one).
