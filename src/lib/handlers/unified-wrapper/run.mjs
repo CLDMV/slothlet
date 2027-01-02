@@ -185,7 +185,6 @@ let trustedRootOwn,
 	makerOf,
 	makerInstanceID,
 	resolveWrapper,
-	enterCall,
 	enterHeldFunction,
 	viewAccessor,
 	accessorList,
@@ -550,7 +549,9 @@ function runViewAccessor(accessor, prop, half, receiver, args, attribute = true)
 	const thisArg = instance === null ? receiver : instance;
 	// An accessor is code of its own, not the view reading through a node (#936), and the code in it makes its own decision on
 	// any view it touches (#1277).
-	const run = () => runHeldHalf(accessor.wrapper, prop, half, thisArg, args, attribute);
+	// The start's instance takes the start's half, as its methods do.
+	const own = instance === null ? undefined : startCallFunction(instance, half);
+	const run = () => runHeldHalf(accessor.wrapper, prop, own === undefined ? half : own.fn, thisArg, args, attribute);
 	const answer = asUserCode(slothlet, () => (slothlet._borrowers !== 0 ? treeBorrow.outside(run) : run()));
 	return instance === null ? answer : privateCallResult(answer, instance, receiver);
 }
@@ -4627,7 +4628,7 @@ function startPrivateReceiverAt(record, path, real) {
 	const startWrapper = startValue === undefined ? null : resolveWrapper(startValue);
 	if (startWrapper === null || startValue === real || startValue === null || startValue === undefined) return null;
 	const instance = privateCallReceiver(startValue);
-	if (instance !== null) WeakMapMethods.set(START_CALL_RECEIVERS, instance, { node: held, value: startValue });
+	if (instance !== null) WeakMapMethods.set(START_CALL_RECEIVERS, instance, { node: held, live: privateCallReceiver(real) ?? real });
 	return instance;
 }
 
@@ -4644,14 +4645,20 @@ function startPrivateReceiverAt(record, path, real) {
  */
 function startCallFunction(instance, method) {
 	const start = WeakMapMethods.get(START_CALL_RECEIVERS, instance);
-	if (start === undefined || start.node === null || start.node === undefined || typeof method !== "function" || method.name === "")
-		return undefined;
-	let at = start.value;
-	while (at !== null && at !== NativeObject.prototype && (typeof at === "object" || typeof at === "function")) {
-		const described = Reflect.getOwnPropertyDescriptor(at, method.name);
-		if (described !== undefined)
-			return "value" in described && typeof described.value === "function" ? { wrapper: start.node, fn: described.value } : undefined;
-		at = Reflect.getPrototypeOf(at);
+	if (start === undefined || start.node === null || start.node === undefined || typeof method !== "function") return undefined;
+	// The member the function stands at on the live instance, as a method or as one half of an accessor: the start's is the
+	// one at the same key. Its own `name` says nothing: two members may hold functions of one name.
+	for (let at = start.live; at !== null && at !== undefined && at !== NativeObject.prototype; at = Reflect.getPrototypeOf(at)) {
+		for (let index = 0, keys = Reflect.ownKeys(at); index < keys.length; index++) {
+			const described = Reflect.getOwnPropertyDescriptor(at, keys[index]);
+			const half = ArrayMethods.find(["value", "get", "set"], (part) => described?.[part] === method);
+			if (half === undefined) continue;
+			for (let from = instance; from !== null && from !== NativeObject.prototype; from = Reflect.getPrototypeOf(from)) {
+				const was = Reflect.getOwnPropertyDescriptor(from, keys[index]);
+				if (was !== undefined) return typeof was[half] === "function" ? { wrapper: start.node, fn: was[half] } : undefined;
+			}
+			return undefined;
+		}
 	}
 	return undefined;
 }
@@ -8042,17 +8049,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							const result = throughRunView(() => {
 								instance = privateCallReceiverOf(thisArg);
 								const node = nodeAtStart();
-								// A method the run's start answers runs as its own module, as a call through the api runs a leaf
-								// (#1905): the start's function is the reloaded file's old code, whose frames the walk no longer
-								// names, so what it reads would be judged as the caller's. The start's node carries the module the
-								// code belongs to (see markHeldNode); the live function's frames still name their file.
-								const start = resolveWrapper(node);
-								const impl = start?.____slothletInternal?.impl;
-								const apply = () =>
-									start !== null && typeof impl === "function" && (start.____slothletInternal.epoch ?? 0) < 0
-										? enterCall(start, impl, instance ?? thisArg, args)
-										: Reflect.apply(node, instance ?? thisArg, args);
-								const call = () => forwardedTo(node, () => asRunCall(node, apply));
+								const call = () => forwardedTo(node, () => asRunCall(node, () => Reflect.apply(node, instance ?? thisArg, args)));
 								// With no run borrowing there is no pass to set.
 								if (slothlet._borrowers === 0) return call();
 								// The one trap this call makes on a node the run borrows answers as the node itself (see VIEW_PASS).
@@ -10115,7 +10112,6 @@ export function RunLayer(Base) {
 					runStoredViewFor,
 					runStoredAt,
 					runSelfDelegated,
-					enterHeldCall,
 					takeRunCall,
 					getterCopy: runGetterCopy,
 					snapshotBarrier,
@@ -10205,7 +10201,6 @@ export function RunLayer(Base) {
 					fileNodes = methods.uw.fileNodes;
 					outerCallerCeiling = methods.uw.outerCallerCeiling;
 					resolveWrapper = methods.uw.resolveWrapper;
-					enterCall = methods.uw.enterCall;
 					enterHeldFunction = methods.uw.enterHeldFunction;
 					trustedRootOwn = methods.uw.trustedRootOwn;
 					viewAccessor = methods.nodes.viewAccessor;

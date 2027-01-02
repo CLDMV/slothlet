@@ -4304,7 +4304,9 @@ export function MaterializeLayer(Base) {
 					// The node a reset took from here comes back, and is kept or replaced as an eager reload's is (#1446).
 					const parked = this.____slothletInternal.parked;
 					const noted = !hasOwn(this, key) && parked != null ? MapMethods.get(parked, key) : undefined;
-					const taken = noted !== undefined ? (WeakRefMethods.deref(noted) ?? null) : null;
+					let taken = noted !== undefined ? (WeakRefMethods.deref(noted) ?? null) : null;
+					// One a removal or a delete took since stays taken: the file's member is a node of its own.
+					if (taken !== null && this.____slothlet.handlers.apiManager?.tookPath?.(taken) === true) taken = null;
 					if (taken !== null) existingChild = takeBack(taken, this).____slothletInternal.proxy;
 					const reloads = reload || taken !== null;
 

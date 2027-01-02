@@ -3974,7 +3974,8 @@ export class ApiManager extends ComponentBase {
 	/**
 	 * Whether a removal took the path of a node a reload re-pointed: its own path, or one above it, removed since the node
 	 * was re-pointed, in what the calling code reads. A run reads the instance's removals made before it started, and those
-	 * made on its own tree. Such a node stays removed whatever is added at the path later (#625). A node still on a tree is
+	 * made on its own tree. Such a node stays removed whatever is added at the path later (#625). A node a
+	 * reload put back on the tree keeps the number it was re-pointed at and is asked the same way; one no reload took off is
 	 * retired by the removal itself, and is never asked about here.
 	 * @param {object} wrapper - The node's wrapper.
 	 * @returns {boolean} Whether a removal took it.
@@ -3985,7 +3986,7 @@ export class ApiManager extends ComponentBase {
 	 */
 	tookPath(wrapper) {
 		const internal = wrapper.____slothletInternal;
-		if (internal.repointed !== true) return false;
+		if (internal.repointedSeq === undefined) return false;
 		const slothlet = this.slothlet;
 		// Asked on every call of code of the node's file, so what the record of removals says of the node is kept on it
 		// until another removal is made or queued. Which of them the calling code reads is asked each time.
@@ -4004,7 +4005,7 @@ export class ApiManager extends ComponentBase {
 	 *
 	 * This is the made-code predicate (#2592, #1905), and it is narrower than {@link ApiManager#isRemovedCaller} on
 	 * purpose: the removed mark a generation a reload replaced carries is not a removal — the module still stands, at
-	 * its path, under the generation that replaced it — so a re-pointed node is asked the removals record alone, and
+	 * its path, under the generation that replaced it — so a node a reload took off is asked the removals record alone, and
 	 * code the module made through that generation keeps answering through the frames.
 	 *
 	 * @param {object} wrapper - The node's wrapper.
@@ -4017,8 +4018,19 @@ export class ApiManager extends ComponentBase {
 	isRemovedGeneration(wrapper) {
 		const internal = wrapper?.____slothletInternal;
 		if (!internal) return false;
-		if (internal.repointed === true) return this.tookPath(wrapper);
-		return internal.removed === true;
+		return this.#isGone(wrapper);
+	}
+
+	/**
+	 * Whether a removal took a node, for the calling code. A node a reload took off the tree, kept there or put back, is
+	 * asked the record of removals, which says what each run reads; any other carries the mark the removal left.
+	 * @param {object} wrapper - The node's wrapper.
+	 * @returns {boolean} Whether one did.
+	 * @private
+	 */
+	#isGone(wrapper) {
+		const internal = wrapper.____slothletInternal;
+		return internal.repointedSeq === undefined ? internal.removed === true : this.tookPath(wrapper);
 	}
 
 	/**
@@ -4211,7 +4223,7 @@ export class ApiManager extends ComponentBase {
 	isRemovedCaller(callerWrapper) {
 		// A node removed from the tree, its module still mounted elsewhere (a node of the base tree), is gone all the same.
 		if (callerWrapper?.____slothlet === this.slothlet) {
-			if (callerWrapper.____slothletInternal?.removed === true || this.tookPath(callerWrapper)) return true;
+			if (callerWrapper.____slothletInternal !== undefined && this.#isGone(callerWrapper)) return true;
 		}
 		if (callerWrapper?.____slothlet === this.slothlet && this.isRestartReplaced(callerWrapper)) return true;
 		if (!callerWrapper?.____slothletInternal?.moduleID) return false;

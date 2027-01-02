@@ -3738,6 +3738,20 @@ function runtime_madeCodeDefiner(record, far = false) {
 }
 
 /**
+ * Whether two nodes stand for the same export: one file, one module, one api path. A run's copy of a node and the
+ * instance's node are two such.
+ * @param {object} one - A leaf's wrapper.
+ * @param {object} other - Another.
+ * @returns {boolean} True when they do.
+ * @private
+ */
+function runtime_sameExport(one, other) {
+	const a = one.____slothletInternal;
+	const b = other.____slothletInternal;
+	return a.apiPath === b.apiPath && a.moduleID === b.moduleID && a.filePath === b.filePath;
+}
+
+/**
  * The answer for code of a leaf's own file running inside its call that another export of the file wrote (#726): a
  * closure a sibling leaf returned, handed back in by the caller. Its definer is that sibling, under the leaf and the
  * calls that handed code down. Null when the code is the leaf's own: written inside its export, or outside every
@@ -3762,6 +3776,9 @@ function runtime_siblingAuthor(record, frame, outer) {
 		if ((holder = runtime_leafHolding(leaves, source, further))) break;
 	}
 	if (!holder || holder === leaf) return null;
+	// The leaf's own export, on the other node that stands for it: a run reads a copy of the nodes it started with, and the
+	// instance's node for the same export of the same file is among the file's leaves beside the copy.
+	if (runtime_sameExport(holder, leaf)) return null;
 	// A leaf nested in the entered one (a member of a callable node) is the entered leaf's own code.
 	const own = String(leaf.____slothletInternal.apiPath ?? "");
 	if (StringMethods.startsWith(String(holder.____slothletInternal.apiPath ?? ""), own + ".")) return null;
@@ -8028,7 +8045,7 @@ function runtime_withoutSupplanted(slothlet, leaves) {
 	for (let index = 0; index < leaves.length; index++) {
 		const leaf = leaves[index];
 		const internal = leaf.____slothletInternal;
-		if (internal.repointed !== true || apiManager.tookPath(leaf) !== true) continue;
+		if (apiManager.tookPath(leaf) !== true) continue;
 		taken ??= new Map();
 		const held = MapMethods.get(taken, internal.apiPath);
 		if (held === undefined) MapMethods.set(taken, internal.apiPath, [leaf]);

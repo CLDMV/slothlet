@@ -109,7 +109,6 @@ const { runtime_unwrapClassInstance, runtime_classInstanceCreator, setModuleInst
 const trustedRootOwn = trustedRootInternals("lib/handlers/unified-wrapper");
 
 const {
-	enterCall,
 	enterHeldFunction,
 	fileNodes,
 	handedLeafFunctions,
@@ -1365,7 +1364,6 @@ class UnifiedWrapper extends TrapsLayer(
 			runtime_unwrapClassInstance,
 			runtime_classInstanceCreator,
 			trustedRootOwn,
-			enterCall,
 			enterHeldFunction,
 			fileNodes,
 			handedLeafFunctions,

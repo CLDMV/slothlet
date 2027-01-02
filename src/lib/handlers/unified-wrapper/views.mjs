@@ -155,7 +155,6 @@ let runtime_unwrapClassInstance,
 	snapshotBarrier,
 	runSelfAt,
 	runSelfDelegated,
-	enterHeldCall,
 	takeRunCall,
 	FRAMEWORK_MEMBER_NAMES,
 	frameworkViewOf,
@@ -2586,15 +2585,7 @@ function selfView(node, reader, from = null, access = null) {
 			apply(_, thisArg, args) {
 				refuseEnded();
 				const at = runServed();
-				if (typeof at === "function") {
-					// A member the run's `self` serves is applied through the node it belongs to, as a call made on it is:
-					// its own code runs as the node's own call, under no ceiling of the caller (#1905), whether the node
-					// holds it now or the run's start world answers with the one it held. The view stands over the value
-					// itself (`node` is it), so the entry names the member's wrapper (`inner`): without one the code runs
-					// inside the caller's call, and a write it makes is read as code that call was handed (#597).
-					const served = resolveWrapper(at) ?? at;
-					return runSelfDelegated(() => enterHeldCall(inner, served, thisArg, args));
-				}
+				if (typeof at === "function") return runSelfDelegated(() => Reflect.apply(at, thisArg, args));
 				const ownThis = inner && selfIsMethodNode(thisArg, inner) ? selfViewFor(thisArg, inner) : thisArg;
 				let result;
 				try {
@@ -5002,7 +4993,6 @@ export function ViewsLayer(Base) {
 					snapshotBarrier = methods.run.snapshotBarrier;
 					runSelfAt = methods.run.runSelfAt;
 					runSelfDelegated = methods.run.runSelfDelegated;
-					enterHeldCall = methods.run.enterHeldCall;
 					takeRunCall = methods.run.takeRunCall;
 					inherits = methods.values.inherits;
 					isArrayMember = methods.is.arrayMember;
