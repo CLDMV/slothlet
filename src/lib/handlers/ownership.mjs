@@ -1840,10 +1840,6 @@ export class OwnershipManager extends ComponentBase {
 			return { action: "delete", removedModuleId, restoreModuleId: null, wasCurrent };
 		}
 
-		// Otherwise, restore to previous owner — skip a stale merge-loss entry so a module that
-		// lost a collision earlier doesn't accidentally resurface as "current" just because
-		// whichever module beat it is the one being removed now (#372).
-		const previous = this.#currentEntry(stack);
 		// A host delete standing over the remaining current entry retired what it records (#1710): restoring to
 		// it would bring the member the host deleted back, so the path stays absent instead — the tombstone and
 		// what the delete retired stay recorded, for the adds that may stack over them later. Position decides:
@@ -1851,6 +1847,58 @@ export class OwnershipManager extends ComponentBase {
 		// delete took, so anything registered there now came after the delete and is live).
 		if (this.isHostAbsent(apiPath)) {
 			return { action: "delete", removedModuleId, restoreModuleId: null, wasCurrent };
+		}
+		// What takes the member when the live holder is the one removed (#2523). A container that arrived
+		// by replace swapped its object in; one that arrived by merge composed into the object standing
+		// before it and never displaced it — so the contributor the composition answers for is the last
+		// one that swapped, or the first contributor still standing when none did (the composed box of
+		// #2523's third scenario goes back to the module whose object the later merge joined, not to the
+		// last module added). A leaf keeps the topmost remaining entry that is on the api when one stands
+		// below the removed holder (the rollback chain core → v1 → v2 → v1 → core pins this; a merge loser
+		// stays suppressed, #372). When no standing entry is left at all — every remaining entry lost its
+		// merge, its value never reached the api — the first module still waiting takes the member, in the
+		// order the waiting contributors arrived (#2523): the container branch falls into the same hand-over
+		// the leaf branch makes. The entry that takes over registers as the one the walk reads — no longer
+		// a loss (its value is the member's now) and positioned above the rest, as a replace's
+		// re-registration positions itself (#372). The container's own hand-over reorders nothing — the
+		// members keep the order they arrived in; only the first-waiter fall-through moves the entry that
+		// takes over, exactly as it does for a leaf.
+		let previous = this.#currentEntry(stack);
+		if (wasCurrent) {
+			const removedIsContainer = removed.value !== undefined && !isLeafValue(removed.value);
+			let standing = null;
+			if (removedIsContainer) {
+				for (let i = stack.length - 1; i >= 0; i--) {
+					const entry = stack[i];
+					if (entry.shadowedBy !== undefined || entry.absent === true || entry.isMergeLoss) continue;
+					const mode = this.getPlacementMode(entry.moduleID, apiPath);
+					if (mode === "replace" || mode === "merge-replace") {
+						standing = entry;
+						break;
+					}
+				}
+				if (standing === null) {
+					for (let i = 0; i < stack.length; i++) {
+						const entry = stack[i];
+						if (entry.shadowedBy !== undefined || entry.absent === true || entry.isMergeLoss) continue;
+						standing = entry;
+						break;
+					}
+				}
+			}
+			if (standing !== null) {
+				previous = standing;
+			} else if (previous && previous.isMergeLoss) {
+				for (let i = 0; i < stack.length; i++) {
+					const entry = stack[i];
+					if (entry.shadowedBy !== undefined || entry.absent === true || !entry.isMergeLoss) continue;
+					entry.isMergeLoss = false;
+					listSplice(stack, i, 1);
+					listPush(stack, entry);
+					previous = entry;
+					break;
+				}
+			}
 		}
 		// Every remaining entry is off the api under a cross-module replace: nothing is live to restore to.
 		if (!previous) return { action: "none", removedModuleId, restoreModuleId: null, wasCurrent };
