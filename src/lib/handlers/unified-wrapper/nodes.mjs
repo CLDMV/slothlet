@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:22-08:00 (1798825342)
+ *	@Last modified time: 2027-01-01T15:43:59-08:00 (1798847039)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -172,8 +172,10 @@ function viewAccessor(node, prop) {
 	const held = Reflect.getOwnPropertyDescriptor(wrapper, prop);
 	if (held !== undefined) {
 		if ("value" in held) return null;
+		// A checking half a copy put here is the node's own too, although it stands for itself: the run runs it with its
+		// view as `this`, like any other (see ownHalf).
+		if (!ownHalf(held.get) && !ownHalf(held.set)) return null;
 		const original = originalAccessor(held);
-		if (original.get === held.get && original.set === held.set) return null;
 		return { wrapper, get: original.get, set: original.set };
 	}
 	// A class instance's own accessor is its class's: the halves the run runs are the class's own code, with the view

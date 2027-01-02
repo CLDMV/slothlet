@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:22-08:00 (1798825342)
+ *	@Last modified time: 2027-01-01T17:05:10-08:00 (1798851910)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -216,7 +216,7 @@ function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true, holder
 /**
  * Who a module's adopted half runs as (#1278): the api node, unless the read or write that reached it was made on a
  * receiver of its own — an object that inherits from the node running the half with itself as `this`, as the language
- * answers the same read of a plain object.
+ * answers the same read of a plain object. A half copied onto another node runs as that node.
  * @param {object} wrapper - The wrapper the half was adopted for.
  * @param {*} receiver - The `this` the half was invoked with.
  * @param {Function} nodeOf - The wrapper's node reader (see {@link adoptAccessor}).
@@ -225,13 +225,17 @@ function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true, holder
  */
 function runAsReceiver(wrapper, receiver, nodeOf) {
 	const node = nodeOf();
-	return receiver !== undefined &&
-		receiver !== null &&
-		receiver !== wrapper &&
-		receiver !== node &&
-		(typeof receiver === "object" || typeof receiver === "function")
-		? receiver
-		: node;
+	if (
+		receiver === undefined ||
+		receiver === null ||
+		receiver === wrapper ||
+		receiver === node ||
+		(typeof receiver !== "object" && typeof receiver !== "function")
+	)
+		return node;
+	// Another node's wrapper is that node: a half copied onto it reads `this` through the node, as the node's own do.
+	// Off the bare wrapper a number or boolean is still the node holding it, and a class instance's fields are missing.
+	return isWrapper(receiver) ? (receiver.____slothletInternal.proxy ?? receiver) : receiver;
 }
 
 /**
@@ -1427,7 +1431,6 @@ export function MaterializeLayer(Base) {
 					defineAdoptedAccessor,
 					adoptAccessor,
 					checkedAccessorHalves,
-					checkedAccessorHalf,
 					unviewedHalf,
 					shellHalves,
 					proxyHalves,
@@ -1600,10 +1603,7 @@ export function MaterializeLayer(Base) {
 			 */
 			static _copyMember(source, target, key) {
 				const descriptor = Objects.getOwnPropertyDescriptor(source, key);
-				if (
-					descriptor &&
-					(WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.get) || WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.set))
-				) {
+				if (descriptor && (ownHalf(descriptor.get) || ownHalf(descriptor.set))) {
 					defineAdoptedAccessor(target, key, originalAccessor(descriptor), true, accessorHolderOf(source, key));
 					return;
 				}

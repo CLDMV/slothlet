@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:33:13-08:00 (1798824793)
+ *	@Last modified time: 2027-01-01T15:43:59-08:00 (1798847039)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -250,6 +250,17 @@ export function deff(root, path) {
 		Object.defineProperty(at(root, path), "f", { get: getter, enumerable: true, configurable: true });
 		const held = Object.getOwnPropertyDescriptor(at(root, path), "f");
 		return (held.get === getter) + " " + rd(root, path, "f");
+	} catch (error) {
+		return refused(error);
+	}
+}
+
+/** Assign a member on an object that inherits from the view at a path, and read it back there. @param {object} root - The root. @param {string} path - The dot path. @param {string|symbol} key - The member. @param {*} value - The value to write. @returns {string} What the object reads. */
+export function inherit(root, path, key, value) {
+	try {
+		const child = Object.create(at(root, path));
+		child[key] = value;
+		return shown(child[key]);
 	} catch (error) {
 		return refused(error);
 	}
