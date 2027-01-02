@@ -6951,16 +6951,19 @@ function runtime_loadsUnder(loader, frame) {
  * asked: a reload started inside the host's `run()` loads the file with the run's tree's loader, which the file's top
  * level, running in its load's store, does not read through the instance. A file whose top level the load hook saw
  * start and not yet end counts whenever it runs, a helper a leaf first imports during a call included (see
- * {@link runtime_evaluatingTopLevelRunning}).
+ * {@link runtime_evaluatingTopLevelRunning}). When `only` is given, only that instance's loaders are asked: the asker
+ * is checking a write against the instance it is making it on, so a loading file of one instance that starts another
+ * instance and writes to it as its host is not refused by the file the first instance is still loading (#2581).
+ * @param {object|null} [only=null] - The only instance whose loaders are asked, or `null` to ask every live one.
  * @returns {boolean} True when it is.
  * @internal
  */
-function runtime_readAtLoadingTopLevel() {
+function runtime_readAtLoadingTopLevel(only = null) {
 	// No file loads anywhere: nothing's top level runs, so skip the walk over the instances and their loaders.
 	if (loadsInFlight.count === 0) return false;
 	for (let ofIndex = 0, ofList = mapValues(LIVE_INSTANCES); ofIndex < ofList.length; ofIndex++) {
 		const slothlet = WeakRefMethods.deref(ofList[ofIndex]);
-		if (!slothlet || !runtime_instanceRuns(slothlet)) continue;
+		if (!slothlet || (only !== null && slothlet !== only) || !runtime_instanceRuns(slothlet)) continue;
 		const loaders = slothlet._loaders();
 		for (let loaderIndex = 0; loaderIndex < loaders.length; loaderIndex++) {
 			const loader = loaders[loaderIndex];

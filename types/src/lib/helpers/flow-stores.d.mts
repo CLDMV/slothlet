@@ -488,13 +488,6 @@ export const SILENT_BUILD: symbol;
  */
 export const IN_BUILD: symbol;
 /**
- * The key of the instance's method that says whether the calling code is outside the builds of a full reload that is
- * under way: a change it makes is the host's, though a build is running.
- * @type {symbol}
- * @internal
- */
-export const HOST_IN_RELOAD: symbol;
-/**
  * The key of the instance's method that hands a copy build the URL the copied tree imported a file from, so the copy
  * uses the very module the tree it copies uses.
  * @type {symbol}
