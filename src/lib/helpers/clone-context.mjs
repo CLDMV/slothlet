@@ -663,6 +663,8 @@ function runtime_reveal(root) {
 			// Read as the clone algorithm reads a member, an accessor included.
 			copy[key] = walk(subject[key]);
 		}
+		// An index the array holds nothing at past its last element still counts.
+		if (isArray(subject)) copy.length = subject.length;
 		return copy;
 	};
 	const value = walk(root);

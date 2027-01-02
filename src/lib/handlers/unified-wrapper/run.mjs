@@ -5620,14 +5620,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								: atInstanceRoot
 									? rootGate(slothlet)
 									: nodeWrapperOf(real);
-						if (gate && !extract) enforceRead(gate, prop, undefined);
+						if (gate) enforceRead(gate, prop, undefined);
 						const getter = entry.descriptor.get;
 						if (typeof getter !== "function") return undefined;
 						return gate
 							? runViewAccessor({ wrapper: gate }, getter, receiver, [])
 							: treeBorrow.outside(Reflect.apply, getter, receiver, []);
 					}
-					gateShadow(prop, undefined, extract);
+					gateShadow(prop, undefined);
 					return typeof entry.descriptor.get === "function" ? Reflect.apply(entry.descriptor.get, receiver, []) : undefined;
 				}
 				const value = entry.op === "define" ? entry.descriptor.value : entry.value;
@@ -5792,19 +5792,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				// The walk takes the member without the gate and without running the module's code: through the outer
 				// view's own member read when this one reads through an outer run's view, through the node's extract read
 				// otherwise (see `extractMember`), and by descriptors on a plain value. What the walk builds, a view
-				// decides for each reader.
+				// decides for each reader. The root takes it the same way: the api the run starts from is the root node,
+				// so the node's own extract read is the one that answers, whoever the reader is.
 				if (WeakMapMethods.has(RUN_OF_VIEW, real)) {
 					const outer = WeakMapMethods.get(RUN_MEMBERS, real);
 					value = outer === undefined ? WALK_CODE : outer(prop);
 				} else {
 					const node = nodeWrapperOf(real);
 					const reader = node === null || node === undefined ? undefined : WeakMapMethods.get(EXTRACT_MEMBERS, node);
-					value =
-						reader !== undefined
-							? reader(prop)
-							: real !== null && real !== undefined && (typeof real === "object" || typeof real === "function")
-								? extractChainRead(real, prop)
-								: undefined;
+					value = reader !== undefined ? reader(prop) : extractChainRead(real, prop);
 				}
 			} else {
 				value = WeakMapMethods.has(RUN_OF_VIEW, real)
@@ -7258,11 +7254,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * run reads since this one started: the node's own serializer then answers what the view holds (#1367).
 		 * @returns {boolean} True when nothing differs.
 		 */
-		/**
-		 * Whether the run has changed nothing the view reads at this node or below it, and the instance has changed nothing a
-		 * run reads since this one started: the node's own serializer then answers what the view holds (#1367).
-		 * @returns {boolean} True when nothing differs.
-		 */
 		// The answer the node's tree gave at the instance's last count of saved changes: a tree no object of which has changed
 		// since answers the same, so it is read again only after one has.
 		let walkedAt = -1;
@@ -7328,7 +7319,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 */
 		const nestedWalkable = (real) => {
 			if (real === null || (typeof real !== "object" && typeof real !== "function")) return true;
-			let at = real;
+			// A node over a built-in with a `toJSON` of its own (a `URL`) answers it through its read alone: the value the
+			// node stands over is what says so.
+			const over = nodeWrapperOf(instanceNodeOf(real))?.____slothletInternal.impl;
+			return chainWalkable(real) && (over === null || typeof over !== "object" || chainWalkable(over));
+		};
+		const chainWalkable = (start) => {
+			// The chain is read on the plain value behind the view, never through the view's own traps: a class's prototype
+			// is gated code (its `constructor` a reader may not call), and the walk's decision runs none of it — what the
+			// gated read would refuse, the reader's own JSON answers at the member, as the reader's own walk does.
+			let at = nodeWrapperOf(instanceNodeOf(start))?.____slothletInternal.impl ?? start;
 			for (let depth = 0; depth < 64 && at !== null && (typeof at === "object" || typeof at === "function"); depth++) {
 				if (isModuleProxy(at)) return false;
 				if (Reflect.getOwnPropertyDescriptor(at, "toJSON") !== undefined) return false;
@@ -7500,21 +7500,6 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return true;
 		};
 		/**
-		 * What `JSON.stringify` calls on the view of a node inside the run (#1367): the members the view reports, as the
-		 * run reads them. The node's own serializer rebuilds the instance's impl tree, which leaves the run's writes out;
-		 * only the node's framework serializer is replaced by it - a module's own `toJSON` is the module's code and is
-		 * handed out as it is. While the run has changed nothing here the node's own serializer answers. A member this
-		 * reader may not read is left out, as the node's serializer leaves one out. The result is built again on every
-		 * call (#1441), so what one call answered a reader keeps: no result is the next reader's, the next run's or the
-		 * next call's. A member that holds a node is answered by the walk of that node's view, which runs inside this
-		 * one through its `walk` argument - a node met again inside one walk answers the result that walk built for it,
-		 * so a node that holds itself throws the circular `TypeError` plain JS throws.
-		 * @param {string|symbol} [_key] - The member the reader's JSON asked the walk for.
-		 * @param {object} [_holder] - What the reader's JSON is walking.
-		 * @param {Map<object, object>} [walk] - The results built so far in the walk this one answers inside.
-		 * @returns {string|object|undefined} What the JSON reader serializes.
-		 */
-		/**
 		 * Read a member the walk takes as data, without the gate and without running the module's code (see
 		 * `readMember`'s `extract`): the value the run holds, or WALK_CODE where reading it would run the module's code.
 		 * @param {string|symbol} prop - The member.
@@ -7550,7 +7535,15 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const takeMember = (name, codeKeys, element = false) => {
 			const got = memberFor(name);
 			if (got !== WALK_CODE) return got;
-			const made = makerRead(name, codeKeys);
+			let made;
+			try {
+				made = makerRead(name, codeKeys);
+			} catch (error) {
+				// An element the caller may not read serializes as null, whatever beneath it refused the read — a Proxy
+				// prototype's crossing among them (line 1494). A member's refusal raises, as the read of it does.
+				if (element && error?.code === "PERMISSION_DENIED") return undefined;
+				throw error;
+			}
 			return element && made === WALK_ABSENT ? undefined : made;
 		};
 		/**
@@ -7622,12 +7615,20 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return shape;
 		};
 		/**
-		 * What `JSON.stringify` calls on the view of a node inside the run: the view over the walk's shape, read as each
-		 * reader may read it — never a copy with the members the caller may not read left out. The walk takes the data
+		 * What `JSON.stringify` calls on the view of a node inside the run (#1367): the view over the walk's shape,
+		 * read as each reader may read it — never a copy with the members the caller may not read left out. The
+		 * node's own serializer rebuilds the instance's impl tree, which leaves the run's writes out; only the node's
+		 * framework serializer is replaced by it — a module's own `toJSON` is the module's code and is handed out as
+		 * it is. While the run has changed nothing here the node's own serializer answers. The walk takes the data
 		 * the run holds without reading it as anyone, and reads a getter as the module making the walk (see
-		 * `walkShape`); the view over its shape is what holds each reader to the rules, the caller included, under both
-		 * attributions (`"precise"` asks the module the view was made for as well, `"fast"` the reader alone). A walk
-		 * inside another walk, and a run that is not at an api node, answer as the walk does.
+		 * `walkShape`); the view over its shape is what holds each reader to the rules, the caller included, under
+		 * both attributions (`"precise"` asks the module the view was made for as well, `"fast"` the reader alone). A
+		 * member this reader may not read is left out, as the node's serializer leaves one out. The result is built
+		 * again on every call (#1441), so what one call answered a reader keeps: no result is the next reader's, the
+		 * next run's or the next call's. A member that holds a node is answered by the walk of that node's view,
+		 * which runs inside this one through its `walk` argument — a node met again inside one walk answers the
+		 * result that walk built for it, so a node that holds itself throws the circular `TypeError` plain JS
+		 * throws. A walk inside another walk, and a run that is not at an api node, answer as the walk does.
 		 * @param {string|symbol} [_key] - The member the reader's JSON asked the walk for; anything else it hands is
 		 *   ignored.
 		 * @returns {string|object|undefined} What the JSON reader serializes.
@@ -8350,6 +8351,7 @@ export function RunLayer(Base) {
 		class Run extends Base {
 			static {
 				Base.define("run", {
+					runViewReals: RUN_VIEW_REALS,
 					nodeVersion,
 					sameSnapshotMember,
 					runsNoModuleCode,

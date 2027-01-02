@@ -129,7 +129,9 @@ let trustedRootOwn,
 	checkpointNodeBuiltins,
 	checkpointNodePrototypes,
 	isWrapper,
-	noteInstanceSource;
+	noteInstanceSource,
+	EXTRACT_MEMBERS,
+	WALK_CODE;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
 let realClass;
 
@@ -938,6 +940,8 @@ export function MaterializeLayer(Base) {
 					snapshotBarrier = methods.run.snapshotBarrier;
 					hasOwn = methods.has.own;
 					permissionsOn = methods.views.permissionsOn;
+					EXTRACT_MEMBERS = methods.views.EXTRACT_MEMBERS;
+					WALK_CODE = methods.views.WALK_CODE;
 					membrane = methods.membrane.membrane;
 					PENDING_CHANGES = methods.waiting.PENDING_CHANGES;
 					dropRefusedChanges = methods.waiting.dropRefusedChanges;
@@ -1240,6 +1244,14 @@ export function MaterializeLayer(Base) {
 					// An array keeps the older rule: a wrapper-own key beside its elements is a cache the copy already
 					// answers, not a member of the node's own.
 					const extractFullImpl_layerHeld = Arrays.isArray(impl) ? null : setFrom(layerHeldKeys(extractFullImpl_layer));
+					// A walk taking the node's data (the caller handed its gated member read) reads each member the
+					// way every walk inside a run does: through the node's extract read, with no gate made and none of
+					// the module's code run (see `extractMember`). A read that would run code answers WALK_CODE and is
+					// decided by the gated read the walk makes as its module, withheld when the reader is refused it —
+					// never by a read that runs it bare, whose refusal (the call the member's run is held to) would
+					// refuse the whole serialization where one member's answer is meant to be left out.
+					const extractFullImpl_extract =
+						readMember && EXTRACT_MEMBERS !== undefined ? WeakMapMethods.get(EXTRACT_MEMBERS, wrapper) : undefined;
 					for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
 						if (
@@ -1249,6 +1261,18 @@ export function MaterializeLayer(Base) {
 								: Reflect.getOwnPropertyDescriptor(extractFullImpl_layer, key))
 						)
 							continue;
+						if (extractFullImpl_extract !== undefined) {
+							const extracted = extractFullImpl_extract(key);
+							const gated = extracted === WALK_CODE ? readMember(wrapper, key) : { value: extracted };
+							if (gated.withheld) continue;
+							const extractFullImpl_layerChildW = resolveWrapper(gated.value);
+							holdMember(
+								extractFullImpl_layer,
+								key,
+								extractFullImpl_layerChildW ? UnifiedWrapper._extractFullImpl(extractFullImpl_layerChildW, readMember) : gated.value
+							);
+							continue;
+						}
 						const extractFullImpl_layerChildW = resolveWrapper(wrapper[key]);
 						holdMember(
 							extractFullImpl_layer,

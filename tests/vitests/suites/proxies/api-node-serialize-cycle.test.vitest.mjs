@@ -858,14 +858,14 @@ describe.each(matrix)(
 			expect(await api.moda.count()).toBe(before);
 		});
 
-		it("lists a getter a deny on its own path's call leaves alone, and runs it for a walk that reads it", async () => {
+		it("leaves a getter out of the listing when a deny refuses the call of its own path", async () => {
 			await build([deny("moda.**", "owner.counted.g:call")]);
-			// The call is decided at the holder's own path, so a deny on the getter's own path covers the getter alone:
-			// the member is listed, and what it answers is decided fresh when the walk runs it (#1994).
+			// PERMISSIONS.md 320: a getter is listed only to a caller whose rules allow both the read and the call of
+			// its path — a level with the read and not the call leaves it out, and the listing runs nothing of it.
 			const before = await api.moda.count();
-			expect(await api.moda.keys("owner.counted")).toEqual(["pub", "hidden", "g"]);
-			expect(await api.moda.json("owner.counted")).toBe('{"pub":1,"hidden":"H","g":"G"}');
-			expect(await api.moda.count()).toBe(before + 1);
+			expect(await api.moda.keys("owner.counted")).toEqual(["pub", "hidden"]);
+			expect(await api.moda.json("owner.counted")).toBe('{"pub":1,"hidden":"H"}');
+			expect(await api.moda.count()).toBe(before);
 		});
 
 		it("leaves a getter of a class's prototype out for a reader the rules refuse the call of its holder", async () => {
@@ -1089,7 +1089,7 @@ describe.each(matrix)(
 		it("refuses the writes beneath a deny at the holder's own path the same leaf sits under", async () => {
 			await build([deny("owner.**", "owner.pxnode:write")]);
 			// The holder is a plain object the tree holds as data, so its own :write deny reaches what it holds —
-			// the carve-out is the proxy-fronting leaf's alone.
+			// only a proxy-fronting leaf keeps its members' writes to its own path's rules.
 			expect(await api.owner.writeBeneath()).toEqual({
 				leaf: { threw: "PERMISSION_DENIED" },
 				holder: { threw: "PERMISSION_DENIED" },
@@ -1099,8 +1099,8 @@ describe.each(matrix)(
 
 		it("leaves a function's members' writes alone a :write deny at the function's own path names", async () => {
 			await build([deny("owner.**", "owner.writeBack:write")]);
-			// The node the ruling treats the Proxy like: a member created on the function lands, the deny at the
-			// function's own path covers the function alone.
+			// A function's members' writes follow the function's own path's rules, as a Proxy's do: a member created
+			// on the function lands, and the deny at the function's own path covers the function alone.
 			expect(await api.owner.writeBeneath()).toEqual({ leaf: 3, holder: 1, fn: "t" });
 		});
 
@@ -1169,7 +1169,7 @@ describe.each(matrix)(
 );
 
 describe.each(matrix)(
-	"the members of a module's own Proxy decide each by its own path (B1) > $mode / $runtime / $attribution",
+	"the members of a module's own Proxy decide each by its own path > $mode / $runtime / $attribution",
 	({ mode, runtime, attribution }) => {
 		let api;
 

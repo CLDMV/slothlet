@@ -189,7 +189,9 @@ let trustedRootOwn,
 	definesOnInstance,
 	liveReceiver,
 	runStoredViewFor,
-	runSelfDelegated;
+	runSelfDelegated,
+	frameworkViewTargets,
+	runViewReals;
 /** The proxy registry's accessors (see `Values.#proxyRegistry`), set when the class is defined. */
 let registeredWrapper, isRegisteredProxy, registerProxy;
 let isClassInstance;
@@ -2291,6 +2293,10 @@ function isModuleStandIn(value) {
 function isModuleProxy(value) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function") || !util.types.isProxy(value)) return false;
 	if (isSlothletValue(value) || isFrameworkInternal(value)) return false;
+	// A view the framework made of a member of its own namespace — a reader's view of one (see `frameworkViewOf`) or a
+	// run's own view of one or of a node (see `makeFrameworkView` and the run's views) — is slothlet's own membrane: its
+	// traps are the framework's checks, never a module's code, so it is no module's own Proxy however its target reads.
+	if (WeakMapMethods.has(frameworkViewTargets, value) || WeakMapMethods.has(runViewReals, value)) return false;
 	if (isCompositionLayer(value)) return isModuleProxy(layerUnderlying(value));
 	return true;
 }
@@ -2346,12 +2352,12 @@ function moduleProxyRoute(impl, prop, depth = 0) {
  * forget what the shape stands for.
  * @param {string} path - The api path of the node the shape stands for.
  * @param {Set<string>} code - The keys the walk read as code.
- * @param {*} impl - The impl of the node the shape stands for.
+ * @param {*} stands - What the shape stands for: a node's impl, or a value or view a walk went through.
  * @returns {{path: string, code: Set<string>, proxy: boolean}} The entry.
  * @private
  */
-function moduleProxyShapeEntry(path, code, impl) {
-	return { path, code, proxy: moduleProxyRoute(impl, null) !== null };
+function moduleProxyShapeEntry(path, code, stands) {
+	return { path, code, proxy: moduleProxyMember(stands) };
 }
 
 /**
@@ -3074,11 +3080,9 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	)
 		return false;
 	if (!readGateDecision(wrapper, targetPath, undefined, kept, access).allowed) return true;
-	// A `:call` deny decides running code, never the listing: a getter whose call is refused at the holder's own path
-	// is listed and left unrun by the listing (#1400), and a deny on the getter's own path covers the call of it
-	// alone — the member stays listed, and the walk decides its answer for the read of its path and the call of the
-	// object that holds it (#1994). The read decision above is what leaves an accessor out of a listing.
-	return false;
+	// Reading a getter runs it, which is a call of the module's code: it is listed only to a caller that may also call
+	// its path, as running it is refused otherwise (a rule level with the read and not the call, such as `:write`).
+	return isAccessor && !readGateDecision(wrapper, targetPath, undefined, kept, access, null, "call").allowed;
 }
 
 /**
@@ -4384,6 +4388,7 @@ export function ValuesLayer(Base) {
 					moduleProxy: isModuleProxy,
 					moduleProxyRoute,
 					moduleProxyShapeEntry,
+					nodeAbove: (wrapper, value) => shownNodeFor(memberShownContext(wrapper), value),
 					builtinFunction: isBuiltinFunction,
 					slotObject: isSlotObject,
 					nativeIterator: isNativeIterator,
@@ -4437,6 +4442,8 @@ export function ValuesLayer(Base) {
 					snapshotBarrier = methods.run.snapshotBarrier;
 					runStoredViewFor = methods.run.runStoredViewFor;
 					runSelfDelegated = methods.run.runSelfDelegated;
+					frameworkViewTargets = methods.rules.FRAMEWORK_VIEW_TARGETS;
+					runViewReals = methods.run.runViewReals;
 					realClass = registered;
 					moduleKey = methods.module.key;
 					moduleObjectOf = methods.module.objectOf;
