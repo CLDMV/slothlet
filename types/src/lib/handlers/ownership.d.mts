@@ -13,6 +13,32 @@
  */
 export function beneathMarkOf(entry: object): string;
 /**
+ * The members a bookkeeping walk lists at a node: the ones the node's shell holds beside the ones the module's own
+ * value holds, read with no gate and none of the module's code run. A walk never lists through the wrapper's gated
+ * listing: a listing with no attributed caller is refused outright on a module-private member (#508), and a closed
+ * node's fixed member may only be described with its value or refused with a throw (#603) — so enumerating
+ * the wrapper crashed the open on a module that freezes what it exports (#2688), and the same walk at an
+ * `api.add()` crashed the composition the same way. A node with no object or function impl of its own (a lazy
+ * folder before its load, a node fronting a module's own Proxy) lists through the wrapper's own listing, whose scan
+ * names and queues answer there.
+ * @param {object} api - The node being walked (its wrapper proxy).
+ * @param {object|null} inner - The wrapper behind it (from `resolveWrapper`), or null for a value no node fronts.
+ * @returns {Array<string>} The member keys, the shell's then the impl's, without repeats.
+ * @internal
+ */
+export function walkListedMembers(api: object, inner: object | null): Array<string>;
+/**
+ * The descriptor a bookkeeping walk reads for a member it listed: the shell's own, or the module's own value's when
+ * the shell holds none — read with no gate, as the listing is. The revert walks keep to the enumerable members, so a
+ * descriptor the walk cannot read as enumerable (a getter with no stored member to revert) is passed by by the caller.
+ * @param {object} api - The node being walked (its wrapper proxy).
+ * @param {object|null} inner - The wrapper behind it (from `resolveWrapper`), or null for a value no node fronts.
+ * @param {string} key - The member key.
+ * @returns {object|undefined} The member's descriptor, or undefined when neither side holds one.
+ * @internal
+ */
+export function walkMemberDescriptor(api: object, inner: object | null, key: string): object | undefined;
+/**
  * The `source` of an ownership entry the registry records for a member module code created at runtime (see
  * `ApiManager#recordCreated`), and of the record a full-isolation run keeps for one its `self` created (see
  * `#runKept`). The one spelling of the word: every reader of it reads this constant.
