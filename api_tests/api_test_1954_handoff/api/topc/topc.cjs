@@ -7,15 +7,15 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-02T00:23:52-08:00 (1798878232)
+ *	@Last modified time: 2027-01-02T01:50:22-08:00 (1798883422)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview Fixture (#1954, #2762): the same top-level binds in a CommonJS file, whose load carries no instance
- * tag — the code's own top level is told by whose load is running, not by a tag.
+ * @fileoverview Fixture (#1954, #2762): the same top-level binds in a CommonJS file, whose location carries no
+ * instance tag: whose copy runs is told by the scope that loaded it.
  * @module api_test_1954_handoff.topc
  */
 

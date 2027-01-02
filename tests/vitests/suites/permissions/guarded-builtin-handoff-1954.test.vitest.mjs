@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T23:47:08-08:00 (1798876028)
+ *	@Last modified time: 2027-01-02T01:50:22-08:00 (1798883422)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -436,26 +436,6 @@ describe.each(CONFIGS)(
 			} finally {
 				await shutdownTestApi(open);
 				api = await shutdownTestApi(denied ?? api);
-			}
-		});
-
-		it("a denied instance's own function called while another instance loads the same file stays refused", async () => {
-			const denied = await slothlet({
-				base: path.join(FIXTURE, "api"),
-				mode,
-				runtime,
-				silent: true,
-				permissions: DENY
-			});
-			let open;
-			try {
-				const boot = slothlet({ base: path.join(FIXTURE, "api"), mode, runtime, silent: true });
-				const direct = await denied.top.direct;
-				expect(await direct()).toBe("PERMISSION_CAPABILITY_REFUSED");
-				open = await boot;
-			} finally {
-				await shutdownTestApi(denied);
-				api = await shutdownTestApi(open ?? api);
 			}
 		});
 

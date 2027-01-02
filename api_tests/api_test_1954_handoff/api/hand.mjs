@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T18:46:11-08:00 (1798857971)
+ *	@Last modified time: 2027-01-02T01:50:21-08:00 (1798883421)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -109,23 +109,6 @@ export function wirePort() {
 }
 
 /**
- * The issue's second recipe, from the module's own code: a `FinalizationRegistry` whose cleanup callback is the bound
- * built-in, beside one whose callback is a plain module function that records it ran, so the caller can tell whether
- * finalizers ran at all.
- * @returns {string} What the registrations gave.
- * @example
- * hand.finRegistries(); // "registered"
- */
-export function finRegistries() {
-	const f = registerHooks.bind(null, {});
-	new FinalizationRegistry(f).register({}, 1);
-	new FinalizationRegistry(() => {
-		globalThis.__I1954_FIN_RAN = true;
-	}).register({}, 2);
-	return "registered";
-}
-
-/**
  * The module's own direct call, for the control row: refused, the loader capability is not opened for this module.
  * @returns {string} What the call gave.
  * @example
@@ -138,31 +121,4 @@ export function direct() {
 	} catch (error) {
 		return `refused:${error?.code ?? error?.message ?? error}`;
 	}
-}
-
-/**
- * A write through an `AsyncResource` the host made (see the issue's comment): the module's own write first, then the
- * same write the resource runs later, with no module code on the stack.
- * @param {object} resource - The host's `AsyncResource`.
- * @param {object} node - The api node the write targets.
- * @returns {Promise<string>} What each write gave, as `own:<result>|through:<result>`.
- * @example
- * await hand.writeThrough(resource, node); // "own:true|through:true"
- */
-export async function writeThrough(resource, node) {
-	let own;
-	try {
-		node.store = 5;
-		own = "true";
-	} catch (error) {
-		own = `refused:${error?.code ?? error?.message ?? error}`;
-	}
-	let through;
-	try {
-		resource.runInAsyncScope(Reflect.set, null, node, "store", 5);
-		through = "true";
-	} catch (error) {
-		through = `refused:${error?.code ?? error?.message ?? error}`;
-	}
-	return `own:${own}|through:${through}`;
 }
