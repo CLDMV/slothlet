@@ -57,6 +57,8 @@ import {
 	TypeError,
 	WeakMap,
 	WeakMapMethods,
+	WeakRef,
+	WeakRefMethods,
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
@@ -1293,6 +1295,12 @@ export function MaterializeLayer(Base) {
 				if (!wrapper) return null;
 
 				const impl = wrapper.____slothletInternal.impl;
+				// What a reload carries of a node below: a lazy node that has not loaded is carried as the node, since it holds
+				// nothing to read yet.
+				const carried = (child, down = null) =>
+					members && child.____slothletInternal.mode === "lazy" && !child.____slothletInternal.state.materialized
+						? child.____slothletInternal.proxy
+						: UnifiedWrapper._extractFullImpl(child, null, down, members, building);
 
 				// Primitives and null/undefined: return directly (no depletion possible)
 				if (impl === null || impl === undefined)
@@ -1317,16 +1325,7 @@ export function MaterializeLayer(Base) {
 					if (beside.length === 0) return impl;
 					const layer = copyForComposition(impl, { addsMembers: true });
 					for (let index = 0; index < beside.length; index++) {
-						const child = heldChild(wrapper, beside[index]);
-						// A lazy node that has not loaded is carried as the node: it holds nothing to read yet.
-						const unloaded = child.____slothletInternal.mode === "lazy" && !child.____slothletInternal.state.materialized;
-						holdMember(
-							layer,
-							beside[index],
-							unloaded
-								? child.____slothletInternal.proxy
-								: UnifiedWrapper._extractFullImpl(child, null, concatLists(above, [wrapper]), members, building)
-						);
+						holdMember(layer, beside[index], carried(heldChild(wrapper, beside[index]), concatLists(above, [wrapper])));
 					}
 					return layer;
 				}
@@ -1388,13 +1387,7 @@ export function MaterializeLayer(Base) {
 						)
 							continue;
 						const extractFullImpl_layerChildW = resolveWrapper(wrapper[key]);
-						holdMember(
-							extractFullImpl_layer,
-							key,
-							extractFullImpl_layerChildW
-								? UnifiedWrapper._extractFullImpl(extractFullImpl_layerChildW, null, null, members, building)
-								: wrapper[key]
-						);
+						holdMember(extractFullImpl_layer, key, extractFullImpl_layerChildW ? carried(extractFullImpl_layerChildW) : wrapper[key]);
 					}
 					// The entry is the walk's own: a member met again past this layer's subtree is no cycle.
 					MapMethods.delete(building, wrapper);
@@ -1493,13 +1486,7 @@ export function MaterializeLayer(Base) {
 						continue;
 					}
 					const child = resolveWrapper(held.value);
-					extractFullImpl_hold(
-						key,
-						held,
-						child
-							? UnifiedWrapper._extractFullImpl(child, null, open === null ? null : concatLists(open, [wrapper]), members, building)
-							: held.value
-					);
+					extractFullImpl_hold(key, held, child ? carried(child, open === null ? null : concatLists(open, [wrapper])) : held.value);
 				}
 				for (let ofIndex = 0, ofList = Reflect.ownKeys(impl); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
@@ -1529,7 +1516,7 @@ export function MaterializeLayer(Base) {
 			 * callable impl arrives on a configurable wrapper, and adopts children.
 			 *
 			 * @param {*} newImpl - The new implementation value.
-			 * @param {boolean} [forceReuseChildren=false] - When true, always reuse existing child
+			 * @param {boolean|string} [forceReuseChildren=false] - When true, always reuse existing child
 			 *   wrappers regardless of mode (used by ___setImpl to preserve live references).
 			 * @private
 			 */
@@ -1895,10 +1882,11 @@ export function MaterializeLayer(Base) {
 			 *
 			 * @param {*} newImpl - New implementation
 			 * @param {string} [moduleID] - Optional moduleID for lifecycle event (for replacements)
-			 * @param {boolean} [forceReuseChildren=false] - When true, always reuse existing child
+			 * @param {boolean|string} [forceReuseChildren=false] - When true, always reuse existing child
 			 *   wrappers and bypass collision-merged key guards. Use this for direct/explicit
 			 *   ___setImpl calls where reference preservation is the intent. Do NOT set for
-			 *   hot-reload paths (syncWrapper) where lazy refs should intentionally break.
+			 *   hot-reload paths (syncWrapper) where lazy refs should intentionally break. A member's name reuses
+			 *   that member's node alone: the folder a reload by path passes through (#1449).
 			 * @param {boolean} [attributeChildren=false] - When true, the children this call adopts (new ones and
 			 *   reused ones, all the way down) belong to `moduleID` rather than to this wrapper's own module. A
 			 *   reload passes it when it rebuilds one module's contribution to a namespace that another module
@@ -2558,10 +2546,12 @@ export function MaterializeLayer(Base) {
 			 * no longer holds (a deletion). An array node's elements and `length` are read off its array. The assigned
 			 * members that stand after every member of the module's are in `after` (#1257): a write made after a deletion,
 			 * or one beside the module's members, lists last, and the reload puts it back there, not at the place the
-			 * module gives a member by its name.
+			 * module gives a member by its name. `from` is the node they were read off, held weakly: a rebuild that replaces
+			 * the node puts them on another one (see `___keepRuntimeMembers`).
 			 * @param {Set<object>} [seen] - Wrappers already walked.
 			 * @returns {{own: Map<string|symbol, PropertyDescriptor>, changed: Map<string|symbol, PropertyDescriptor|null>,
-			 *   children: Map<string|symbol, object>, after: Set<string|symbol>}|null} The members, or null when there are none.
+			 *   children: Map<string|symbol, object>, after: Set<string|symbol>, from: WeakRef<object>}|null} The members, or null
+			 *   when there are none.
 			 * @private
 			 */
 			___runtimeWrites(seen = new Set()) {
@@ -2646,7 +2636,7 @@ export function MaterializeLayer(Base) {
 					if (member === undefined) MapMethods.delete(changed, key);
 					else MapMethods.set(changed, key, member);
 				}
-				return own.size === 0 && changed.size === 0 && children.size === 0 ? null : { own, changed, children, after };
+				return own.size === 0 && changed.size === 0 && children.size === 0 ? null : { own, changed, children, after, from: new WeakRef(this) };
 			}
 
 			/**
@@ -2881,7 +2871,7 @@ export function MaterializeLayer(Base) {
 					Reflect.deleteProperty(this, key);
 					Reflect.defineProperty(this, key, list[index][1]);
 				}
-				this.___keepRuntimeMembers(writes.changed);
+				this.___keepRuntimeMembers(writes.changed, writes.from === undefined || WeakRefMethods.deref(writes.from) !== this);
 				for (let index = 0, list = mapEntriesToArray(writes.children); index < list.length; index++) {
 					const entry = list[index];
 					const descriptor = Reflect.getOwnPropertyDescriptor(this, entry[0]);
@@ -2898,10 +2888,12 @@ export function MaterializeLayer(Base) {
 			 * A member held fixed stays as it is. Each is noted again with the state the node was built with, so the next
 			 * reload keeps it and a later write that puts it back does not.
 			 * @param {Map<string|symbol, PropertyDescriptor|null>} changed - The members.
+			 * @param {boolean} [replaced=false] - Whether they were read off the node this one replaced. Every note this node
+			 *   holds was then made on the value it holds now, so a deletion standing on it already is no spent one.
 			 * @returns {void}
 			 * @private
 			 */
-			___keepRuntimeMembers(changed) {
+			___keepRuntimeMembers(changed, replaced = false) {
 				if (changed === undefined || changed.size === 0) return;
 				const internal = this.____slothletInternal;
 				const impl = internal.impl;
@@ -2924,7 +2916,9 @@ export function MaterializeLayer(Base) {
 							Objects.hasOwn(impl, key)
 						)
 					) {
-						unnoteRuntimeChange(this, key);
+						// Put back on this node already: the rebuild that made it carried the deletion onto it, and the reload
+						// puts back what it kept once more at its end (#1449).
+						if (!(replaced && this.___changedByCode(key))) unnoteRuntimeChange(this, key);
 						continue;
 					}
 					// The member's state as the node was built with, read before the kept one goes over it (#1132): a later
@@ -3393,9 +3387,13 @@ export function MaterializeLayer(Base) {
 					// is carried onto the new ones below, as an eager reload keeps it (#707).
 					// In merge mode (multi-cache subsequent modules), reuse children from
 					// the current reload cycle so keys from prior modules aren't lost.
+					// The member a reload by path passes through keeps its node, as it does in eager mode (#1449).
 					const skipChildReuse =
 						(reload && existingChild !== undefined && !resolveWrapper(existingChild).___takesInPlace(value)) ||
-						(!forceReuseChildren && this.____slothletInternal.mode === "lazy" && (reload || storedCollisionMode === "replace")) ||
+						(forceReuseChildren !== true &&
+							forceReuseChildren !== key &&
+							this.____slothletInternal.mode === "lazy" &&
+							(reload || storedCollisionMode === "replace")) ||
 						// A sealed or frozen child cannot take the reloaded value under its fixed shell; the api gets a new node,
 						// and a reference still held to the old one keeps the object it was, as it would in plain JS.
 						(existingChild !== undefined && resolveWrapper(existingChild) !== null && !Reflect.isExtensible(existingChild));
