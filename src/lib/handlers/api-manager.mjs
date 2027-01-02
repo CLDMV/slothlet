@@ -2624,10 +2624,26 @@ export class ApiManager extends ComponentBase {
 		// A node removed from the tree, its module still mounted elsewhere (a node of the base tree), is gone all the same.
 		if (callerWrapper?.____slothletInternal?.removed === true && callerWrapper.____slothlet === this.slothlet) return true;
 		if (callerWrapper?.____slothlet === this.slothlet && this.isRestartReplaced(callerWrapper)) return true;
+		// A file's top level, as the file loads: its module may not be registered yet, and is not gone (#1716).
+		if (callerWrapper?.____slothletInternal?.loading?.() === true) return false;
+		// Nor is it once the load, or its module's mount, failed: a module that never was mounted was not removed.
+		if (typeof callerWrapper?.____slothletInternal?.loading === "function" && this.#neverMounted(callerWrapper)) return false;
 		if (!callerWrapper?.____slothletInternal?.moduleID) return false;
 		// Code of another instance is not this instance's to judge: this instance holds no record of its module.
 		if (callerWrapper.____slothlet !== this.slothlet) return false;
 		return this.#ownedRoot(callerWrapper) === null;
+	}
+
+	/**
+	 * Whether a caller's module is the id's own still, and nothing is mounted under it: its mount failed, or has not ended.
+	 * @param {object} callerWrapper - The caller.
+	 * @returns {boolean} True when it never was mounted.
+	 * @private
+	 */
+	#neverMounted(callerWrapper) {
+		const { moduleID, incarnation } = callerWrapper.____slothletInternal;
+		if (!moduleID || incarnation === undefined || incarnation !== this.incarnationOf(moduleID)) return false;
+		return this.slothlet.handlers?.ownership?.getModuleEndpoint?.(moduleID) == null;
 	}
 
 	/**

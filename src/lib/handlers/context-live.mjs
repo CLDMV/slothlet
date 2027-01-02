@@ -124,6 +124,7 @@ const {
 	ownReceiver,
 	runningOutsideFlow,
 	runtime_captureFrames,
+	runtime_loadingFileCalling,
 	runtime_orphanDefiner,
 	runtime_frameInstanceTag,
 	runtime_captureBudget,
@@ -1038,6 +1039,26 @@ export class LiveContextManager {
 	#countingGeneration = null;
 
 	/**
+	 * The record of the load each promise was made in, while a load is pending with permissions on: one made by the load,
+	 * by the loading file's code or code it called, or in a reaction of such a promise (see
+	 * {@link LiveContextManager#loadFlow}).
+	 * @type {WeakMap<object, object>}
+	 */
+	#loadPromises = new WeakMap();
+
+	/**
+	 * The record of the load whose flow is running now, or null (see {@link LiveContextManager#loadPromises}).
+	 * @type {object|null}
+	 */
+	#runningLoad = null;
+
+	/**
+	 * The call each pending load was asked for in, by the load's record: the flow of the load's own code still names it.
+	 * @type {Map<object, object>}
+	 */
+	#loadStarters = new Map();
+
+	/**
 	 * The active-instance field as it was when each running promise job began, put back when the job ends.
 	 * @type {Array<string|null>}
 	 */
@@ -1172,6 +1193,48 @@ export class LiveContextManager {
 	}
 
 	/**
+	 * Which file's load started the flow running now, by the load's record: the promise whose reaction is running was made
+	 * by the load, by the loading file's code or code it called, or in a reaction of such a promise. The async runtime reads
+	 * it from the flow's store. `asked` says the call the flow names is the one the load was asked for in, not one the
+	 * load's code made; `starter` is the call of the load's code that started the flow, when one did.
+	 * @returns {{record: object, asked: boolean, starter: {wrapper: object, ceiling?: object|ReadonlyArray<object>|null}|null}|null|undefined} The load's record, null in a flow no load started, or
+	 *   undefined where the engine has no promise hooks (a browser).
+	 * @internal
+	 * @example
+	 * contextManager.loadFlow(); // null in the host's own flow, whichever file awaits its promise
+	 */
+	loadFlow() {
+		if (!this.#carriesAwaits) return undefined;
+		const record = this.#runningLoad;
+		if (record === null) return null;
+		const starter = this.#runningStarter;
+		const asked = starter !== null && MapMethods.get(this.#loadStarters, record) === starter;
+		return { record, asked, starter: asked ? null : starter };
+	}
+
+	/**
+	 * The record of the load whose code is running, of any instance with a load pending: the one whose flow runs, or the one
+	 * whose file's code the stack shows (see `runtime_loadingFileCalling`), a timer's callback say.
+	 * @returns {object|null} The record, or null.
+	 * @private
+	 */
+	#loadRunning() {
+		if (this.#runningLoad !== null) return this.#runningLoad;
+		const seen = new Set();
+		for (const loading of setValues(this.#loads)) {
+			const slothlet = loading.slothlet;
+			if (slothlet === null || SetMethods.has(seen, slothlet)) continue;
+			SetMethods.add(seen, slothlet);
+			const load = runtime_loadingFileCalling(slothlet);
+			if (load === null) continue;
+			// A helper file's own code runs for the files importing it.
+			const by = load.importedBy === undefined ? [load] : load.importedBy;
+			for (let i = 0; i < by.length; i++) if (by[i].record) return by[i].record;
+		}
+		return null;
+	}
+
+	/**
 	 * Count a live instance, installing the engine's promise hooks for the first (Node; a browser has none). Each promise
 	 * records the flow it was made in, the store the active-instance field names then, and each of its jobs runs in that
 	 * flow: a `run()` / `scope()` waiting at an `await` picks up in its own store whichever flow was entered last, and
@@ -1195,6 +1258,10 @@ export class LiveContextManager {
 				// synchronously is also that call's; one made in a reaction of a flow a call started is that flow's.
 				// Anything else (the host's own, with no call running) records no starter.
 				init(promise) {
+					if (manager.#flowStarterInstances !== 0 && SetMethods.size(manager.#loads) !== 0) {
+						const load = manager.#loadRunning();
+						if (load !== null) WeakMapMethods.set(manager.#loadPromises, promise, load);
+					}
 					// Inside a resource scope whose code has read nothing yet, the scope is told now, as a read would tell it
 					// (see settleScope): the maker's own code keeps the pin, so its promise carries the maker's flow past an
 					// `await`; anyone else's code takes the pin back out, and its promise carries the flow the resource was
@@ -1316,6 +1383,8 @@ export class LiveContextManager {
 				},
 				// Reactions run one at a time from the microtask queue, never inside one another.
 				before(promise) {
+					manager.#runningLoad =
+						SetMethods.size(manager.#loads) === 0 ? null : (WeakMapMethods.get(manager.#loadPromises, promise) ?? null);
 					manager.#jobReopened[manager.#jobDepth] = null;
 					manager.#jobHost[manager.#jobDepth] = null;
 					manager.#jobOuter[manager.#jobDepth++] = manager.#activeID;
@@ -1353,6 +1422,7 @@ export class LiveContextManager {
 					}
 				},
 				after() {
+					manager.#runningLoad = null;
 					manager.#runningStarter = null;
 					manager.#runningHost = false;
 					manager.#runningHostFamily = null;
@@ -3481,18 +3551,29 @@ export class LiveContextManager {
 		// here, so the first promise of it is counted (the run-watcher keeps them on while the record holds work, and
 		// the record's own end stops them again) (#1041).
 		this.#countRunWork(true);
+		const record = loading[GENERATION_RECORD];
+		// The loader's own work is no file's, whichever load's flow asked for it: the file's begins with its code.
+		const outside = this.#runningLoad;
+		this.#runningLoad = null;
 		let result;
 		try {
 			result = fn();
 		} catch (error) {
 			SetMethods.delete(this.#loads, loading);
 			throw error;
+		} finally {
+			this.#runningLoad = outside;
 		}
 		if (!util.types.isPromise(result)) {
 			SetMethods.delete(this.#loads, loading);
 			return result;
 		}
-		const done = () => SetMethods.delete(this.#loads, loading);
+		const starter = this.#promiseFlow.of(result)?.starter;
+		if (starter) MapMethods.set(this.#loadStarters, record, starter);
+		const done = () => {
+			SetMethods.delete(this.#loads, loading);
+			MapMethods.delete(this.#loadStarters, record);
+		};
 		nativeThen(result, done, done);
 		return result;
 	}

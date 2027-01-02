@@ -24,6 +24,7 @@
  * @module @cldmv/slothlet/processors/loader
  * @internal
  */
+import { GENERATION_RECORD } from "#helpers/flow-stores";
 import { segmentsOf } from "#helpers/segments";
 import { ownThen } from "#helpers/promise-context";
 import { ComponentBase } from "#factories/component-base";
@@ -98,7 +99,7 @@ const {
 	noteModuleRoot,
 	refuseLeafEdge
 } = instanceImportsInternals("lib/processors/loader");
-const { createModuleLoad } = framePlacementInternals("lib/processors/loader");
+const { createModuleLoad, runtime_frameInstanceTag, runtime_frameReloadStamp } = framePlacementInternals("lib/processors/loader");
 
 /**
  * Whether a file or folder name is hidden from the api scan by default: it starts with `.` or `__`
@@ -610,7 +611,8 @@ export class Loader extends ComponentBase {
 			moduleID: moduleID ?? null,
 			paths: paths ? Objects.freeze(copyList(paths)) : null,
 			stamp: cacheBust ? String(cacheBust) : null,
-			url: null
+			url: null,
+			record: null
 		};
 		SetMethods.add(this.#loadingFiles, entry);
 		// Every file's load is noted, an add()'s and an eager reload's too, not only a lazy node's: a teardown waits for it (#2351).
@@ -625,8 +627,9 @@ export class Loader extends ComponentBase {
 
 	/**
 	 * The files this loader is loading now (see {@link Loader#loadModule}), each with the reload stamp its URL carries
-	 * (`stamp`, null for a URL with none) and the URL it imports (`url`, null until the load builds it).
-	 * @type {Set<{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null, stamp: string|null, url: string|null}>}
+	 * (`stamp`, null for a URL with none), the URL it imports (`url`, null until the load builds it) and the record the
+	 * flows its code starts carry (`record`, see `GENERATION_RECORD` in `helpers/flow-stores`).
+	 * @type {Set<{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null, stamp: string|null, url: string|null, record: object|null}>}
 	 * @private
 	 */
 	#loadingFiles = new Set();
@@ -646,14 +649,14 @@ export class Loader extends ComponentBase {
 	 */
 	loadingFile(path, mount = null, location = null) {
 		let found = null;
-		const stamp = location === null ? undefined : regExpStamp(location);
+		const stamp = location === null || runtime_frameInstanceTag(location) === null ? undefined : runtime_frameReloadStamp(location);
 		for (const entry of setValues(this.#loadingFiles)) {
 			// A TypeScript file runs from its compiled copy, not its source: its code's location names the copy the URL imports.
 			if (entry.path !== path && (entry.url === null || toComparablePath(entry.url) !== path)) continue;
 			if (mount !== null && entry.moduleID !== mount) continue;
 			// A copy that has not named its URL yet has not started evaluating: no frame with a location is its top level.
 			if (location !== null && entry.url === null) continue;
-			if (stamp !== undefined && (entry.url === null || regExpStamp(entry.url) !== stamp)) continue;
+			if (stamp !== undefined && entry.stamp !== stamp) continue;
 			if (found) return null;
 			found = entry;
 		}
@@ -669,6 +672,31 @@ export class Loader extends ComponentBase {
 	 */
 	isLoading() {
 		return SetMethods.size(this.#loadingFiles) > 0;
+	}
+
+	/**
+	 * Whether one of this loader's loads still runs (see {@link Loader#loadingFile}).
+	 * @param {object} entry - The load.
+	 * @returns {boolean} True until it ends.
+	 * @public
+	 * @example
+	 * loader.runsLoad(loader.loadingFile("/app/api/sync.mjs")); // true while sync.mjs loads
+	 */
+	runsLoad(entry) {
+		return SetMethods.has(this.#loadingFiles, entry);
+	}
+
+	/**
+	 * The load whose code started a flow, by the record the flow carries, while the load runs.
+	 * @param {object} record - The record (see `loadFlow` of the context managers).
+	 * @returns {object|null} The load, or null when it has ended or is another instance's.
+	 * @public
+	 * @example
+	 * loader.loadOfRecord(contextManager.loadFlow().record); // { path, moduleID, paths, … }
+	 */
+	loadOfRecord(record) {
+		for (const entry of setValues(this.#loadingFiles)) if (entry.record === record) return entry;
+		return null;
 	}
 
 	/**
@@ -725,9 +753,9 @@ export class Loader extends ComponentBase {
 		// A copy's file imported under the stamp of a reload the copied tree came after takes that stamp in its URL (see #loadModuleFile):
 		// the load records the stamp its import carries.
 		const copiedStamp = copyFrom?.reloadStampOf?.(filePath, moduleID ?? null) ?? null;
-		return contextManager.runModuleLoad(createModuleLoad(this.slothlet, filePath, moduleID, cacheBust ?? copiedStamp), () =>
-			this.#loadModuleFile(filePath, instanceID, moduleID, cacheBust, copyFrom, load)
-		);
+		const loading = createModuleLoad(this.slothlet, filePath, moduleID, cacheBust ?? copiedStamp);
+		if (load !== null) load.record = loading[GENERATION_RECORD];
+		return contextManager.runModuleLoad(loading, () => this.#loadModuleFile(filePath, instanceID, moduleID, cacheBust, copyFrom, load));
 	}
 
 	/**
@@ -1998,16 +2026,4 @@ export class Loader extends ComponentBase {
 
 		return exports;
 	}
-}
-
-/**
- * The reload stamp a module URL carries, null for the file's first load, and undefined for a location that names no
- * instance copy (a plain path, which says nothing of which load it belongs to).
- * @param {string} location - A module URL or a frame's location.
- * @returns {string|null|undefined} The stamp.
- * @private
- */
-function regExpStamp(location) {
-	if (!RegExpMethods.exec(/[?&]slothlet_instance=/, location)) return undefined;
-	return RegExpMethods.exec(/[?&]_reload=([^&#:)\s]+)/, location)?.[1] ?? null;
 }
