@@ -473,6 +473,53 @@ function runtime_patternReaches(pattern, target, beneath = false) {
 }
 
 /**
+ * Whether a pattern can match a path the data at `target` holds, each object met once per place in the pattern, so data
+ * that leads back to itself comes to an end. It errs toward yes, as {@link runtime_patternReaches} does.
+ * @param {string} pattern - The pattern.
+ * @param {string[]} target - The segments of the path the data is at.
+ * @param {{data: object, held: Map<object, Array<[string, object|null]>>}} beneath - The data, and what each of its
+ *   objects holds.
+ * @returns {boolean} Whether it can.
+ * @private
+ */
+function runtime_patternReachesIn(pattern, target, { data, held }) {
+	if (StringMethods.startsWith(pattern, "!") && !StringMethods.startsWith(pattern, "!(")) return true;
+	return ArrayMethods.some(expandBraces(pattern), (alternative) => {
+		const segments = splitText(alternative, ".");
+		const open = (at) => StringMethods.includes(segments[at], "**");
+		// The places in the pattern a path can stand at after one more name: a `**` segment stands for any number of them.
+		const step = (places, name) => {
+			const next = new Set();
+			for (let index = 0; index < places.length; index++) {
+				let at = places[index];
+				for (; at < segments.length && open(at); at++) SetMethods.add(next, at);
+				if (at < segments.length && runtime_segmentMatches(segments[at], name)) SetMethods.add(next, at + 1);
+			}
+			return setToArray(next);
+		};
+		const ends = (at) => at === segments.length || (open(at) && ends(at + 1));
+		let places = [0];
+		for (let index = 0; index < target.length; index++) places = step(places, target[index]);
+		const seen = new Map();
+		const pending = [[data, places]];
+		while (pending.length !== 0) {
+			const [object, from] = ArrayMethods.pop(pending);
+			const met = MapMethods.get(seen, object) ?? new Set();
+			MapMethods.set(seen, object, met);
+			const fresh = filterList(from, (at) => !SetMethods.has(met, at));
+			if (fresh.length === 0) continue;
+			for (let index = 0; index < fresh.length; index++) SetMethods.add(met, fresh[index]);
+			for (let index = 0, members = MapMethods.get(held, object); index < members.length; index++) {
+				const next = step(fresh, members[index][0]);
+				if (ArrayMethods.some(next, ends)) return true;
+				if (members[index][1] !== null) listPush(pending, [members[index][1], next]);
+			}
+		}
+		return false;
+	});
+}
+
+/**
  * Whether a write pattern matches the path `target` and every path beneath it (#667): one of its alternatives ends in
  * `.**` (or is `**`), and what comes before matches the path or a path above it. It answers yes only when sure.
  * @param {string} pattern - The write pattern, without `:write`.
@@ -2949,16 +2996,18 @@ export class PermissionManager extends ComponentBase {
 	 *
 	 * @param {string} callerPath - Api path of the module reading.
 	 * @param {string} targetPath - Api path of the subtree's root (`""` for the api root).
+	 * @param {{data: object, held: Map<object, Array<[string, object|null]>>}|null} [beneath=null] - The data at the path,
+	 *   when it is known: a rule that matches none of the paths it holds refuses nothing there.
 	 * @returns {boolean} True when some read could be refused; false while the system is off.
 	 * @example
 	 * pm.readMayRefuseBeneath("reader.at", "zz"); // true under { caller: "reader.**", target: "zz.tag", effect: "deny" }
 	 */
-	readMayRefuseBeneath(callerPath, targetPath) {
+	readMayRefuseBeneath(callerPath, targetPath, beneath = null) {
 		if (!this.#enabled) return false;
 		if (this.#defaultPolicy !== "allow") return true;
 		const cacheKey = `${callerPath}\u0000${targetPath}`;
 		const cached = MapMethods.get(this.#readSubtreeCache, cacheKey);
-		if (cached !== undefined) return cached;
+		if (cached === false || (cached === true && beneath === null)) return cached;
 		const target = filterList(splitText(targetPath, "."), Boolean);
 		let refuses = false;
 		for (const entry of mapValues(this.#callRules)) {
@@ -2966,11 +3015,12 @@ export class PermissionManager extends ComponentBase {
 			if (entry.effect !== "deny" && entry.condition == null && entry.requires == null) continue;
 			if (!this.#getCompiledPattern(entry.caller)(callerPath)) continue;
 			if (runtime_patternReaches(entry.pathPattern, target)) {
+				if (beneath !== null && !runtime_patternReachesIn(entry.pathPattern, target, beneath)) continue;
 				refuses = true;
 				break;
 			}
 		}
-		MapMethods.set(this.#readSubtreeCache, cacheKey, refuses);
+		if (beneath === null) MapMethods.set(this.#readSubtreeCache, cacheKey, refuses);
 		return refuses;
 	}
 

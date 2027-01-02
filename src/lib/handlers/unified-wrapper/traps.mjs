@@ -379,6 +379,7 @@ let reservedKeysOwn,
 	readGateDecision,
 	readsNothingBeneath,
 	serializesItself,
+	nothingRefusedBeneath,
 	PENDING_INVARIANT_READ,
 	HAS_INSTANCE_BY_IMPL,
 	selfHasInstance,
@@ -510,45 +511,42 @@ function holdsFixed(wrapper, target, prop) {
  * `JSON.stringify` reads each element through the node, gated as the value it reads at that moment, as
  * `JSON.stringify` of the array member does (#603 review).
  *
+ * The walk and its copies are {@link ___redactCopy}'s; this decides what happens to a member of a node's snapshot.
+ *
  * @param {object} wrapper - Wrapper the snapshot was extracted from.
  * @param {*} data - Extracted snapshot; never changed.
  * @param {string} basePath - Api path corresponding to `data`.
  * @param {object} node - The api node corresponding to `data`.
- * @param {WeakSet<object>} seen - The objects on the current path: an object the snapshot holds at two
- *   keys is redacted at each, and a cycle still stops.
- * @param {{currentWrapper: object, context: object}} [callerOverride] - The reader to redact for, when it is not
- *   the one reading now (a module serializing a node it kept, see {@link capturedView}).
- * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making (see
- *   {@link resolveEnforcedCaller}), for the reader reading now.
+ * @param {object} walk - The walk this member is part of (see {@link ___redactWalk}).
  * @returns {*} `data`, or a copy of it with what the reader may not read left out.
  * @private
  */
-function redactSerialized(wrapper, data, basePath, node, seen, callerOverride, kept = null) {
-	if (!data || typeof data !== "object" || Arrays.isArray(data) || WeakSetMethods.has(seen, data)) return data;
-	WeakSetMethods.add(seen, data);
-	let copy = null;
-	// The copy keeps the object's prototype, so a `toJSON` it inherits still serializes it.
-	const own = () => (copy ??= Objects.assign(Objects.create(Objects.getPrototypeOf(data)), data));
-	for (let ofIndex = 0, ofList = Objects.keys(data); ofIndex < ofList.length; ofIndex++) {
-		const key = ofList[ofIndex];
-		const value = data[key];
+function redactSerialized(wrapper, data, basePath, node, walk) {
+	if (!data || typeof data !== "object" || Arrays.isArray(data)) return data;
+	return wrapper.___redactCopy(data, walk, (key, value, own) => {
 		const targetPath = `${basePath}.${key}`;
 		if (isTerminalData(value)) {
-			if (!readGateDecision(wrapper, targetPath, callerOverride, kept).allowed) delete own()[key];
-		} else if (value !== null && typeof value === "object" && readsNothingBeneath(wrapper, targetPath, callerOverride, kept, null, value)) {
+			if (!walk.refused((reader) => !readGateDecision(wrapper, targetPath, reader, walk.kept).allowed)) return;
+			delete own()[key];
+		} else if (
+			value !== null &&
+			typeof value === "object" &&
+			walk.refused((reader) => readsNothingBeneath(wrapper, targetPath, reader, walk.kept, null, value))
+		) {
 			// An object member the rules leave the reader nothing of is left out, as a value it may not read is.
 			delete own()[key];
 		} else if (Arrays.isArray(value)) {
 			own()[key] = node[key];
 		} else if (serializesItself(value)) {
-			own()[key] = wrapper.___serializedHolder(value, targetPath, callerOverride, kept);
+			own()[key] = wrapper.___serializedHolder(value, targetPath, walk);
 		} else {
-			const redacted = redactSerialized(wrapper, value, targetPath, node[key], seen, callerOverride, kept);
-			if (redacted !== value) own()[key] = redacted;
+			// A function is no object to walk: the copy holds it as the original does, so JSON.stringify leaves it out.
+			if (typeof value !== "object") return;
+			const beneath = node[key];
+			return wrapper.___redactMember(own, key, value, walk, (on) => redactSerialized(wrapper, value, targetPath, beneath, on));
 		}
-	}
-	WeakSetMethods.delete(seen, data);
-	return copy ?? data;
+		walk.redactions++;
+	});
 }
 
 /**
@@ -1945,6 +1943,7 @@ export function TrapsLayer(Base) {
 					readGateDecision = methods.read.gateDecision;
 					readsNothingBeneath = methods.rules.readsNothingBeneath;
 					serializesItself = methods.values.serializesItself;
+					nothingRefusedBeneath = methods.values.nothingRefusedBeneath;
 					PENDING_INVARIANT_READ = methods.views.PENDING_INVARIANT_READ;
 					HAS_INSTANCE_BY_IMPL = methods.views.HAS_INSTANCE_BY_IMPL;
 					selfHasInstance = methods.self.hasInstance;
@@ -2659,7 +2658,8 @@ export function TrapsLayer(Base) {
 									throw error;
 								}
 							};
-							const data = UnifiedWrapper._extractFullImpl(wrapper, readMember);
+							const building = new Map();
+							const data = UnifiedWrapper._extractFullImpl(wrapper, readMember, null, false, building);
 							// _extractFullImpl re-adds reload-only metadata (____childFilePaths — absolute file
 							// paths — for lazy folder leaves) that must never leak into serialization output.
 							if (data && typeof data === "object") {
@@ -2670,12 +2670,10 @@ export function TrapsLayer(Base) {
 							// gate on getTrap. Strip leaves this caller may not read before handing it over.
 							const pm = wrapper.____slothlet.handlers?.permissionManager;
 							if (pm && pm.isEnabled() && pm.isReadGatingEnabled()) {
-								let redacted = data;
-								for (let r = 0; r < readers.length; r++) {
-									const reader = readers[r];
-									redacted = redactSerialized(wrapper, redacted, wrapperInternal.apiPath, node, new WeakSet(), reader, kept);
-								}
-								return redacted;
+								if (!data || typeof data !== "object" || Arrays.isArray(data)) return data;
+								const path = wrapperInternal.apiPath;
+								const walk = wrapper.___redactWalk(readers, kept, path, building.ring ?? { built: null });
+								return nothingRefusedBeneath(wrapper, data, walk) ? data : redactSerialized(wrapper, data, path, node, walk);
 							}
 							return data;
 						};
