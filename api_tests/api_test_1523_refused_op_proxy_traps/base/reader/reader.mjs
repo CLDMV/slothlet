@@ -15,10 +15,34 @@
 
 import { self } from "@cldmv/slothlet/runtime";
 let captured = null;
+let tableNodes = null;
 /** Captures the node once, as the issue's reader does. @returns {string} What was captured. */
 export const capture = () => {
 	captured = self.owner.p;
 	return typeof captured;
+};
+/** Captures the plain objects and the Proxies the serialization table reads. @returns {void} Nothing. */
+export const captureTable = () => {
+	tableNodes = { d: self.owner.d, dT: self.owner.dT, px: self.owner.px, pxT: self.owner.pxT };
+};
+/**
+ * Serializes each captured node once, clearing the trap log before each, so every log
+ * attributes to its own serialization.
+ * @returns {Promise<object>} One record per node: the answer and the traps that ran.
+ */
+export const tableRows = async () => {
+	const out = {};
+	for (const [name, node] of Object.entries(tableNodes)) {
+		await self.owner.clearLog();
+		let answer;
+		try {
+			answer = String(JSON.stringify(node));
+		} catch (error) {
+			answer = `REFUSED:${String(error.code ?? error.message)}`;
+		}
+		out[name] = { answer, traps: await self.owner.trapLog() };
+	}
+	return out;
 };
 /**
  * Runs each operation on the captured node, clearing the trap log before each, so every log

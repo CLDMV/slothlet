@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T22:32:12-08:00 (1798871532)
+ *	@Last modified time: 2027-01-02T01:00:20-08:00 (1798880420)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1685,14 +1685,17 @@ function refuseClosedProxyMember(wrapper, prop, kept) {
 	}
 	const memberPath = memberPathOf(wrapper, prop);
 	// A member ask is decided by the kinds the rules leave at its path, before anything is asked of the Proxy
-	// (#1523): the machinery runs the Proxy's traps to answer it, and a path the rules leave neither read nor
-	// call at refuses here, with none of the module's traps run. A path the rules leave a kind at — only a call,
-	// say, with the read denied — reads as the member reads on the plain object: the state's word answers a
-	// member the Proxy does not hold, and one it holds is consulted and gated after as it was. `then` is not
-	// asked here: an await of the node settles with it when the Proxy holds no `then` of its own (DECISION 2).
+	// (#1523): a path the rules leave neither read nor call at refuses here, with none of the module's traps run.
+	// `then` is not asked: an await of the node settles with it when the Proxy holds no `then` of its own.
 	if (prop !== "then") {
 		const open = moduleProxyTrapsOpen(wrapper, memberPath, kept);
-		if (!open.allowed) throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: open.caller, target: segmentsOf(memberPath) });
+		if (!open.allowed) {
+			// `toJSON` decides the whole serialization, so it has an answer of its own when the traps may not run:
+			// the settled state refuses one it holds with none of the module's code run, and one it does not hold
+			// is left out as on a plain object, the members decided each at their own path (#1523).
+			if (prop !== "toJSON" || settledProxyMember(impl, "toJSON") === true)
+				throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: open.caller, target: segmentsOf(memberPath) });
+		}
 	}
 	// A module's own Proxy over a function is the node's callable itself (#632): the conversion reads the
 	// language makes of it — `String`'s `Symbol.toPrimitive` and `toString`, `valueOf`, `JSON.stringify`'s

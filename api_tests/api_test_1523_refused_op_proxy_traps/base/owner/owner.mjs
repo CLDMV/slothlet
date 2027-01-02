@@ -7,9 +7,9 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-31T18:24:30-08:00 (1798770270)
+ *	@Last modified time: 2027-01-02T01:00:21-08:00 (1798880421)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -77,6 +77,14 @@ const target = {
 	}
 };
 export const p = new Proxy(target, trap);
+/** A plain object beside the Proxy's shape, with no `toJSON`. */
+export const d = { a: 1, b: "B" };
+/** A plain object beside the Proxy's shape, with its own `toJSON`. */
+export const dT = { a: 1, b: "B", toJSON: () => "T" };
+/** The module's own Proxy over the plain shape, with no `toJSON`. */
+export const px = new Proxy({ a: 1, b: "B" }, trap);
+/** The module's own Proxy over the plain shape, with a `toJSON`. */
+export const pxT = new Proxy({ a: 1, b: "B", toJSON: () => "T" }, trap);
 /** The module adds members to its own Proxy's target itself, with none of the stand-in's asks in between. @returns {void} Nothing. */
 export const addLate = () => {
 	target.toJSON = () => "J2";

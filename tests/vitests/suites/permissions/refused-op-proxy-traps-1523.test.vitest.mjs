@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T22:32:13-08:00 (1798871533)
+ *	@Last modified time: 2027-01-02T01:00:21-08:00 (1798880421)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -18,7 +18,8 @@
  * and a caller denied a member of a parent runs none of that member's traps when it reads it (#1540's refusal rows).
  *
  * Fixture: `api_tests/api_test_1523_refused_op_proxy_traps`. The owner module exports its own Proxy with a
- * trap-recording forwarding handler; the reader module is denied the node. Every operation clears the trap log first,
+ * trap-recording forwarding handler; the reader module is denied the node. The plain objects and the Proxies the
+ * serialization table reads (`d`, `dT`, `px`, `pxT`) sit beside it. Every operation clears the trap log first,
  * so each log attributes to its own operation. The two rows the tip already answers (a refused member read and a
  * refused `Object.freeze` under the plain deny) are pinned as regression controls.
  */
@@ -134,19 +135,16 @@ describe.each(CONFIGS)("a refused operation on a module's own Proxy runs none of
 		}
 	});
 
-	it("a member the module adds to its own Proxy's target after the state was made is refused with none of its traps", async () => {
+	it("a serialization of the Proxy whose late toJSON the state does not hold answers without it", async () => {
 		await load(LATE);
 		await api.reader.capture();
 		const rows = await api.reader.rows();
-		// The member's path alone is denied, with no kind left at it: the machinery would run the Proxy's traps to
-		// answer the ask, and the rules leave the path neither read nor call, so every member ask — the late
-		// `toJSON` the serialization probes, the late `late` the read reads — is refused before anything is asked
-		// of the Proxy. A member whose path the rules leave a kind at is not refused here: a reader denied only
-		// the read of it reads a member the Proxy does not hold as `undefined`, and a member the module adds to
-		// its own target after the state was made reads for a reader allowed to read it (the next row).
-		expect(refusalOf(rows.lateJson.answer), "the member-denied serialization is refused").toBe("PERMISSION_DENIED");
-		expect(rows.lateJson.traps, "the member-denied serialization runs no traps").toEqual([]);
-		expect(rows.lateJson.answer, "the late toJSON is left out of the serialization").not.toContain("J2");
+		// The settled state does not hold the `toJSON` the module added after it was made, so the serialization is
+		// not refused and the late `toJSON` is not run: the members the reader may read are walked, and the denied
+		// `late` is left out as it is today.
+		expect(refusalOf(rows.lateJson.answer), "the member-denied serialization is not refused").toBeNull();
+		expect(rows.lateJson.answer, "the late toJSON is not run").not.toContain("J2");
+		expect(rows.lateJson.answer, "the members the reader may read are there").toContain('"s":"v"');
 		expect(refusalOf(rows.readLate.answer), "the stale member read is refused").toBe("PERMISSION_DENIED");
 		expect(rows.readLate.traps, "the stale member read runs no traps").toEqual([]);
 		expect(rows.thenAwait.answer, "the awaited node settles, nothing of the module's asked").toBe("object");
@@ -183,3 +181,67 @@ describe.each(CONFIGS)("a refused operation on a module's own Proxy runs none of
 		expect(refusalOf(rows.callFn.answer), "the call is refused").toBe("PERMISSION_DENIED");
 	});
 });
+
+describe.each(CONFIGS)(
+	"the serialization of a module's own Proxy answers as the plain object's — $mode / $runtime",
+	({ mode, runtime }) => {
+		let api;
+
+		afterEach(async () => {
+			if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+			api = null;
+		});
+
+		/**
+		 * Boot the fixture with one rule set and serialize the four table nodes.
+		 * @param {Array<object>} rules - The rules.
+		 * @returns {Promise<object>} One record per node: the answer and the traps that ran.
+		 */
+		async function table(rules) {
+			if (api?.slothlet?.shutdown) await api.slothlet.shutdown();
+			api = await slothlet({
+				base: BASE,
+				mode,
+				runtime,
+				silent: true,
+				permissions: { mode: "on", policy: "allow", rules }
+			});
+			await api.owner;
+			await api.reader;
+			await api.reader.captureTable();
+			return api.reader.tableRows();
+		}
+
+		it.each([
+			["a deny on every member's call", ["owner.d.**:call", "owner.px.**:call"], { d: "{}", px: "{}" }, true],
+			["a deny on every member's read", ["owner.d.**:read", "owner.px.**:read"], { d: "{}", px: "{}" }, true],
+			["a deny on every member", ["owner.d.**", "owner.px.**"], { d: "{}", px: "{}" }, true],
+			[
+				"a deny on every member and its call with a held toJSON",
+				["owner.dT.**", "owner.dT.**:call", "owner.pxT.**", "owner.pxT.**:call"],
+				{ dT: "REFUSED", pxT: "REFUSED" },
+				false
+			],
+			[
+				"a deny on a toJSON the node does not hold",
+				["owner.d.toJSON", "owner.px.toJSON"],
+				{ d: '{"a":1,"b":"B"}', px: '{"a":1,"b":"B"}' },
+				false
+			],
+			["a deny on a held toJSON's read", ["owner.dT.toJSON", "owner.pxT.toJSON"], { dT: "REFUSED", pxT: "REFUSED" }, false],
+			["a deny on a held toJSON's call", ["owner.dT.toJSON:call", "owner.pxT.toJSON:call"], { dT: "REFUSED", pxT: "REFUSED" }, false],
+			["a deny on one member", ["owner.d.a", "owner.px.a"], { d: '{"b":"B"}', px: '{"b":"B"}' }, false]
+		])("%s answers the plain object's text on the Proxy too", { timeout: 60_000 }, async (name, targets, expected, noToJSONTraps) => {
+			const rows = await table(targets.map((target) => ({ caller: "reader.**", target, effect: "deny" })));
+			for (const [node, text] of Object.entries(expected)) {
+				expect(refusalOf(rows[node].answer), `${node} answers ${text}`).toBe(text === "REFUSED" ? "PERMISSION_DENIED" : null);
+				if (text !== "REFUSED") expect(rows[node].answer, `${node} serializes as the plain object's`).toBe(text);
+			}
+			if (noToJSONTraps)
+				expect(
+					rows.px.traps.some((entry) => entry.includes("toJSON")),
+					"the serialization asks the Proxy nothing for toJSON"
+				).toBe(false);
+		});
+	}
+);

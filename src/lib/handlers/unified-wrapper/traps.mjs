@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T22:32:13-08:00 (1798871533)
+ *	@Last modified time: 2027-01-02T01:00:20-08:00 (1798880420)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2652,10 +2652,9 @@ export function TrapsLayer(Base) {
 								// module's code (#1523). A reader the rules deny the node — its read, or its call (a
 								// module's own Proxy over a function is the node's callable itself, #632) — is answered
 								// without the ask: the node stays thenable to it, as when nothing is inherited, and the
-								// await settles with the node, nothing of the module's run for it (DECISION 2 pending:
-								// whether it may refuse instead). Only where the membrane keeps a settled state for the
-								// Proxy: without one, nothing has asked the Proxy as the module yet, and the consult
-								// below answers as it did.
+								// await settles with the node, nothing of the module's run for it. Only where the
+								// membrane keeps a settled state for the Proxy: without one, nothing has asked the
+								// Proxy as the module yet, and the consult below answers as it did.
 								if (!extract && settledProxyMember(thenImpl, "then") !== null) {
 									const nodePath = String(wrapper.____slothletInternal?.apiPath ?? "");
 									const held = readGateDecision(wrapper, nodePath, undefined, kept, null, null, "call", true, "none");
@@ -2667,8 +2666,8 @@ export function TrapsLayer(Base) {
 									// A reader the rules deny the member's `then` read is answered without the ask of the
 									// Proxy the consult below makes — its traps are the module's code (#1523). The state
 									// says the Proxy holds no `then` of its own, so the await settles with the node, as
-									// the node-denied readers above do (DECISION 2): nothing of the module's runs to
-									// learn whether one was added since, and nothing the rules deny is handed out.
+									// the node-denied readers above do: nothing of the module's runs to learn whether
+									// one was added since, and nothing the rules deny is handed out.
 									const thenGate = readGateDecision(
 										wrapper,
 										memberPathOf(wrapper, "then"),
