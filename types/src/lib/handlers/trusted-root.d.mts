@@ -26,6 +26,41 @@ export function ceilingMembers(ceiling: object | ReadonlyArray<object> | null | 
  */
 export function combineCeilings(...parts: (object | ReadonlyArray<object> | null | undefined)[]): object | ReadonlyArray<object> | null;
 /**
+ * One ceiling holding every call of the ceilings given but one: the ceiling an identity runs under, without the
+ * identity's own call (#597). Where a ceiling was taken apart into its members and rebuilt, the hold's mark on
+ * its members was lost (see {@link heldCeiling}); going through the builder keeps it.
+ *
+ * @param {object|null|undefined} wrapper - The call to leave out.
+ * @param {Array<(object|ReadonlyArray<object>|null|undefined)>} parts - Calls and ceilings.
+ * @returns {object|ReadonlyArray<object>|null} The combined ceiling.
+ * @internal
+ *
+ * @example
+ * ceilingWithout(reader, [readerCeiling, live?.currentWrapper]); // every call but the reader's own
+ */
+export function ceilingWithout(wrapper: object | null | undefined, parts: Array<(object | ReadonlyArray<object> | null | undefined)>): object | ReadonlyArray<object> | null;
+/**
+ * A ceiling marking every call given as one the live runtime's hold added (#2744): work no call waits for is held
+ * to every loaded node of the instance, and the hold's nodes are asked as modules their rules name — but only the
+ * ones the hold itself added. A member that got there as code that ran as well loses the mark: a ceiling member is
+ * marked, never a call that ran. The mark sits on the frozen chain itself.
+ *
+ * @param {ReadonlyArray<object>} wrappers - The calls the hold adds.
+ * @returns {object|ReadonlyArray<object>|null} The marked ceiling.
+ * @internal
+ */
+export function heldCeiling(wrappers: ReadonlyArray<object>): object | ReadonlyArray<object> | null;
+/**
+ * Whether a ceiling's member is one the hold added: only the hold's own nodes are asked as modules their rules
+ * name, and only they can be told so (#2744).
+ *
+ * @param {object|ReadonlyArray<object>|null} ceiling - The ceiling the member was asked from.
+ * @param {object} member - The call.
+ * @returns {boolean} True when the hold added it.
+ * @internal
+ */
+export function isHeldMember(ceiling: object | ReadonlyArray<object> | null, member: object): boolean;
+/**
  * The ceiling an identity runs under, without the identity's own call: the calls that have to allow what its
  * `currentWrapper` does as well (#597). Empty for the host and for an identity with no ceiling.
  *
