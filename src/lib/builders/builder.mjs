@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:30:36-08:00 (1795869036)
+ *	@Last modified time: 2026-12-22T14:29:12-08:00 (1797978552)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -112,13 +112,17 @@ export class Builder extends ComponentBase {
 			syntheticExports = null,
 			syntheticName = "synthetic",
 			rootUnwrap = false,
-			noBase = false
+			noBase = false,
+			// A scan made before the build (#2139): the lazy merge's pre-build walk scans the add's
+			// folder to find the existing nodes to load, and hands the scan here so the build does not
+			// scan the same folder twice. The no-base and synthetic builds below still set their own.
+			preloadedStructure: preloadedStructureOption = null
 		} = options;
 
 		// Synthetic / in-memory build (#117): build the API from supplied exports rather than a
 		// directory. A single synthetic "file" carries the `{ default?, ...named }` exports and
 		// flows through the same flatten + wrap pipeline a real file would. `dir` is not required.
-		let preloadedStructure = null;
+		let preloadedStructure = preloadedStructureOption;
 		let effectiveDir = dir;
 		// Gate on presence (`!= null`), not truthiness: a present-but-falsy syntheticExports (e.g. ""
 		// or 0) signals synthetic intent and must hit the structured synthetic validation below, not

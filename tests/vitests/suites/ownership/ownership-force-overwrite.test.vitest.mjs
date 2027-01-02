@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-11-28T04:32:10-08:00 (1795869130)
+ *	@Last modified time: 2026-12-25T07:46:42-08:00 (1798213602)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -257,5 +257,92 @@ describe("OwnershipManager placement modes (#524)", () => {
 
 		expect(ownership.getPathOwnership("ns.leaf")).toEqual(new Set(["original"]));
 		expect(ownership.getPathOwnership("ns")).toBeNull();
+	});
+
+	it("a claimed entry's re-land does not survive a reload's restore of a path another module owns (#2196)", () => {
+		const ownership = new OwnershipManager(makeMock());
+		const aLeaf = function () {};
+		// b lands after a and owns the path. a's rebuild then claims the leaf (its entry takes a fresh
+		// number), and the reload's restore puts the paths the rebuilt module did not own back: b stays
+		// the owner, so the claim's number must not outlive the restore.
+		ownership.register({ moduleID: "a", apiPath: "p.leaf", value: aLeaf, collisionMode: "replace" });
+		ownership.register({ moduleID: "b", apiPath: "p.leaf", value: function () {}, collisionMode: "replace" });
+		expect(ownership.getCurrentOwner("p.leaf").moduleID).toBe("b");
+
+		const snapshot = ownership.snapshotStacks(".");
+		ownership.registerSubtree({ leaf: aLeaf }, "a", "p", { collisionMode: "replace" });
+		expect(ownership.getCurrentOwner("p.leaf").moduleID).toBe("a");
+
+		ownership.restoreStacks(snapshot, new Set(["a"]));
+		expect(ownership.getCurrentOwner("p.leaf").moduleID).toBe("b");
+	});
+
+	it("a re-landed mount-placed container still defers a later container merge (#2196)", () => {
+		const ownership = new OwnershipManager(makeMock());
+		const aNs = { leaf: function () {} };
+		// a's container is placed by its mount; b's container merge loses to it (a competitor another
+		// mount placed). a's content is then re-landed by a claim — the fresh number must not strip the
+		// mount-placed classification, or c's container merge takes the path over that b just lost to.
+		ownership.beginMountPlacement("a", "ns");
+		ownership.setModuleEndpoint("a", "ns");
+		ownership.register({ moduleID: "a", apiPath: "ns", value: aNs, collisionMode: "merge" });
+		ownership.endMountPlacement("a");
+		ownership.register({ moduleID: "b", apiPath: "ns", value: { leaf: function () {} }, collisionMode: "merge" });
+		expect(ownership.getCurrentOwner("ns").moduleID).toBe("a");
+
+		ownership.registerSubtree(aNs, "a", "ns", { collisionMode: "replace" });
+		ownership.register({ moduleID: "c", apiPath: "ns", value: { leaf: function () {} }, collisionMode: "merge" });
+		expect(ownership.getCurrentOwner("ns").moduleID).toBe("a");
+	});
+
+	it("a claim while another placement is open does not leak past its window (#2196)", () => {
+		const ownership = new OwnershipManager(makeMock());
+		const aLeaf = function () {};
+		// a's mount opens (its number is taken first); b's opens after it; a's rebuild claims the shared
+		// leaf while b's placement is open. The claim must not lift a's entry past b's bound, or b's
+		// registration misses a in its landed-before window and — once a's settle puts a back on its own
+		// number — b (unflagged, newer) answers as the owner of content a's claim made live.
+		ownership.beginMountPlacement("a", "");
+		ownership.register({ moduleID: "a", apiPath: "p.leaf", value: aLeaf, collisionMode: "merge" });
+		ownership.beginMountPlacement("b", "");
+		ownership.registerSubtree({ leaf: aLeaf }, "a", "p", { collisionMode: "replace" });
+		ownership.register({ moduleID: "b", apiPath: "p.leaf", value: function () {}, collisionMode: "merge" });
+		ownership.endMountPlacement("a");
+		expect(ownership.getCurrentOwner("p.leaf").moduleID).toBe("a");
+		ownership.endMountPlacement("b");
+		expect(ownership.getCurrentOwner("p.leaf").moduleID).toBe("a");
+	});
+
+	it("a restore does not strip a number a concurrent settle assigned in its window (#2196)", () => {
+		const ownership = new OwnershipManager(makeMock());
+		// x's add is under way and its build registers before the placement opens, so the entry carries
+		// no number; the snapshot is taken; x's placement then opens and settles the build entry on the
+		// mount's number inside the window. The restore must leave that number: it is the entry's own
+		// landing, not a re-land to strip.
+		ownership.armMountRecord("x");
+		ownership.register({ moduleID: "x", apiPath: "w.leaf", value: function () {}, collisionMode: "merge" });
+		const snapshot = ownership.snapshotStacks(".");
+		ownership.beginMountPlacement("x", "w");
+		ownership.setModuleEndpoint("x", "w");
+		ownership.endMountPlacement("x");
+		ownership.restoreStacks(snapshot, new Set(["y"]));
+		const history = ownership.getPathHistory("w.leaf");
+		expect(history[history.length - 1].placed).toBe(0);
+	});
+
+	it("a re-landed base-load container is a competitor a later container merge loses to (#2196)", () => {
+		const ownership = new OwnershipManager(makeMock());
+		const aNs = { leaf: function () {} };
+		// a's container is base-loaded: no mount places it, so b's container merge onto the base takes
+		// the path over (the base is the fallback, never a competitor). a's content is then re-landed by
+		// a claim — a re-land is itself a live placement claim, so the base-load exemption stops
+		// applying and c's container merge loses to it, as b's lost to the mount-placed one.
+		ownership.register({ moduleID: "a", apiPath: "ns", value: aNs, collisionMode: "merge" });
+		ownership.register({ moduleID: "b", apiPath: "ns", value: { leaf: function () {} }, collisionMode: "merge" });
+		expect(ownership.getCurrentOwner("ns").moduleID).toBe("b");
+
+		ownership.registerSubtree(aNs, "a", "ns", { collisionMode: "replace" });
+		ownership.register({ moduleID: "c", apiPath: "ns", value: { leaf: function () {} }, collisionMode: "merge" });
+		expect(ownership.getCurrentOwner("ns").moduleID).toBe("a");
 	});
 });

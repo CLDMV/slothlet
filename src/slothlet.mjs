@@ -1533,6 +1533,14 @@ class Slothlet {
 						exportPath: data.exportPath ?? null,
 						memberExportPaths: data.memberExportPaths ?? null
 					});
+					// So does what it records while a reload places its rebuild: the build before is no longer what it
+					// contributes (#2196). A removal putting content back leaves the record it reads from as it is.
+					if (data.rebuilt === true)
+						ownership.recordContribution(
+							data.moduleID,
+							data.apiPath,
+							resolveWrapper(currentOwner.value) ? (data.____wrapperRef?.____slothletInternal?.proxy ?? currentOwner.value) : implValue
+						);
 				}
 				// #398: surface the PUBLIC, post-placement impl:changed — only when this contribution is
 				// the placed owner of the path (a change to a shadowed/merge-lost contribution is not a

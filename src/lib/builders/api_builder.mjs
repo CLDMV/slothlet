@@ -1949,6 +1949,10 @@ export class ApiBuilder extends ComponentBase {
 						// checks are that module's (#625).
 						const writer = selfModuleReader(slothlet);
 						const writerCeilings = selfModuleCeilings(slothlet, writer);
+						// The mount rank, taken here at the entry before the first await: concurrent adds then hold
+						// numbers in the order they were called, whatever order their builds land (#2139). The add
+						// arms its record with it; a number an add that refuses never spends is just skipped.
+						const mountRank = slothlet.handlers.ownership?.takeMountRank?.();
 						// A run() / scope() changes a tree of its own, and a copy still reading this tree gets one before it changes.
 						await treeWrite(slothlet);
 						const build = () =>
@@ -1958,7 +1962,8 @@ export class ApiBuilder extends ComponentBase {
 								options: effectiveOptions,
 								versionConfig: versionConfig || null,
 								writer,
-								writerCeilings
+								writerCeilings,
+								mountRank
 							});
 						const addResult = await runtime_buildAsNoModule(slothlet, build, resolvedFolder);
 						// Stackable lifecycle routines (#341): a runtime mount can introduce new contributors
@@ -2516,6 +2521,10 @@ export class ApiBuilder extends ComponentBase {
 						}
 						// The calling module, read before any await (#625): see ModuleManager#addModule.
 						const writer = selfModuleReader(slothlet);
+						// The mount rank of a single-module mount, taken here at the entry before the first await so
+						// concurrent module adds hold numbers in the order they were called (#2139). A batch or a
+						// discover run mounts many: each mount takes its own at its own add, so none is taken here.
+						const mountRank = Arrays.isArray(target) || target === undefined ? undefined : slothlet.handlers.ownership?.takeMountRank?.();
 						// A run() / scope() changes a tree of its own, and a copy still reading this tree gets one before it changes.
 						await treeWrite(slothlet);
 						const manager = slothlet.handlers.moduleManager;
@@ -2541,7 +2550,7 @@ export class ApiBuilder extends ComponentBase {
 							return manager.addModules(ordered, { collision, failure, concurrency }, writer);
 						}
 						if (Arrays.isArray(target)) return manager.addModules(target, options, writer);
-						return manager.addModule(target, options, writer);
+						return manager.addModule(target, options, writer, mountRank);
 					}),
 
 					/**

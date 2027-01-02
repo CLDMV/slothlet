@@ -185,6 +185,8 @@ await api.slothlet.api.remove(apiPath, id); // scoped: only module id's nodes un
 | moduleID           | `"core-plugins"`            | Removes **all** paths owned by that moduleID (anywhere) and rolls ownership back to the previous owner                                                                                                                                                                                                          |
 | apiPath + moduleID | `"plugins", "core-plugins"` | **Scoped:** removes only the nodes the module owns **at or under** `apiPath`, leaving other modules and that module's other mounts untouched                                                                                                                                                                    |
 
+The current owner of a path a namespace and a function share is, under `merge-replace` as under `merge`, the module whose function stands there (see [O09](API-RULES/API-COLLISION-CONDITIONS.md#o09-namespace-vs-callable--callable-wins)): `remove(apiPath)` takes that module's entry off and the namespace's module keeps the members.
+
 ```javascript
 // Remove a namespace by path (whole subtree)
 await api.slothlet.api.remove("plugins.tools");
@@ -225,6 +227,8 @@ await api.slothlet.api.reload(pathOrModuleID, options);
 | Base module | `null` / `undefined` / `""` / `"."` | Reloads all initially-loaded `base` modules                |
 | API path    | `"plugins"`                         | Reloads all caches that contribute to or include that path |
 | moduleID    | `"core-plugins"`                    | Reloads that single cache entry                            |
+
+A reload leaves a top-level key that two modules merged at as the merge left it when one of the two holds a string, number, boolean, bigint, symbol, null or undefined there: whichever of the two modules is reloaded, by its moduleID or by the path, the value that kept the key is still the key's value, and a module whose file now exports one of those values in place of a namespace holds the key with it. A function that kept the key over an object, a null or a namespace stays the key's owner.
 
 An add of a single file reloads by its moduleID or its path like any other: the file is read again and its exports stay where the add mounted them.
 
