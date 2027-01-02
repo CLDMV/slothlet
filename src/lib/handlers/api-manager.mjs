@@ -51,6 +51,7 @@ import {
 import { isFrameworkInternal, isFrameworkRoutineMarker, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { dataMemberOf, isFrameworkName, memberKeys } from "#helpers/reserved-keys";
 import { builtinCopy, CURRENT, isLanguagePrototype, versionAt } from "#helpers/run-snapshot";
+import { isCompositionLayer, layerUnderlying } from "#helpers/composition";
 import { MODULE_ID_SEPARATOR, MODULE_MANIFEST } from "#handlers/metadata";
 
 // Node-only static imports resolved via top-level await so `node:*` never
@@ -7600,7 +7601,8 @@ export class ApiManager extends ComponentBase {
 				frameworkWrite(target, () => {
 					target[key] = value;
 				});
-			} catch {
+			} catch (e) {
+				if (globalThis.__T) console.log("   C threw", key, e.code, e.message);
 				return;
 			}
 			// What the build writes over what the modules built is the tree's state as the run read it (see
@@ -7680,6 +7682,19 @@ export class ApiManager extends ComponentBase {
 			if (value === null || (typeof value !== "object" && typeof value !== "function")) return false;
 			const wrapper = resolveWrapper(value);
 			return wrapper !== null && !wrapper.____slothletInternal?.userAssigned;
+		};
+		const mountedInto = (fromValue, toValue, path) => {
+			const from = fromValue !== null && (typeof fromValue === "object" || typeof fromValue === "function") ? resolveWrapper(fromValue) : null;
+			if (from === null || from.____slothletInternal.userAssigned !== true) return false;
+			const to = isTreeNode(toValue) ? resolveWrapper(toValue) : null;
+			const I = from.____slothletInternal;
+			if (globalThis.__T)
+				console.log(`   T ${path} from[mod=${I.moduleID} layer=${isCompositionLayer(I.impl)} ${typeof I.impl} same=${to !== null && layerUnderlying(I.impl) === layerUnderlying(to.____slothletInternal.impl)}] to[${to === null ? "none" : `mod=${to.____slothletInternal.moduleID} layer=${isCompositionLayer(to.____slothletInternal.impl)} ${typeof to.____slothletInternal.impl}`}] owner=${fromOwnership?.getCurrentOwner?.(path)?.moduleID} hist=${JSON.stringify((fromOwnership?.getPathHistory?.(path) ?? []).map((e) => [e.moduleID, e.source]))}`);
+			const V = globalThis.__V ?? Number(process.env.V2017 ?? 0);
+			if (V === 0 || to === null || writtenNode(toValue)) return false;
+			const same = isCompositionLayer(I.impl) && isCompositionLayer(to.____slothletInternal.impl) && layerUnderlying(I.impl) === layerUnderlying(to.____slothletInternal.impl);
+			if (V === 1) return same;
+			return same || fromOwnership?.getCurrentOwner?.(path)?.moduleID === to.____slothletInternal.moduleID;
 		};
 		// A node no module mounted (an object or function the host set on the api, held as a node) is a runtime write: the
 		// copy, built from the modules, has none of its own there, and takes what was written.
@@ -7834,6 +7849,10 @@ export class ApiManager extends ComponentBase {
 					carryMember(toProxy, key, held, undefined, memberPath);
 					continue;
 				}
+				if (mountedInto(fromValue, toWrapper[key], memberPath)) {
+					await walk(resolveWrapper(fromValue), resolveWrapper(toWrapper[key]), memberPath);
+					continue;
+				}
 				if (isTreeNode(fromValue)) {
 					const toValue = toWrapper[key];
 					if (ownBuiltin(toProxy, key, toValue, memberPath)) continue;
@@ -7842,11 +7861,14 @@ export class ApiManager extends ComponentBase {
 						write(toProxy, key, writtenValue(resolveWrapper(fromValue)), memberPath);
 					continue;
 				}
-				if (Objects.hasOwn(toWrapper, key) && Objects.is(toWrapper[key], fromValue)) {
+				const isNode = Number(globalThis.__V ?? process.env.V2017 ?? 0) > 0 && fromValue !== null && (typeof fromValue === "object" || typeof fromValue === "function") && resolveWrapper(fromValue) !== null;
+				if (!isNode && Objects.hasOwn(toWrapper, key) && Objects.is(toWrapper[key], fromValue)) {
 					ownBuiltin(toProxy, key, fromValue, memberPath);
 					continue;
 				}
+				if (globalThis.__T) console.log("   C carry", memberPath, typeof fromValue, "has", Objects.hasOwn(toWrapper, key), "is", Objects.is(toWrapper[key], fromValue), JSON.stringify(Reflect.getOwnPropertyDescriptor(toWrapper, key)), "held", JSON.stringify(held));
 				if (!ownBuiltin(toProxy, key, fromValue, memberPath)) carryMember(toProxy, key, held, carryValue(fromValue), memberPath);
+				if (globalThis.__T) console.log("   C after", Objects.hasOwn(toWrapper, key), JSON.stringify(Reflect.getOwnPropertyDescriptor(toWrapper, key)));
 			}
 		};
 		const toTarget = this.slothlet.boundApi ?? toRoot;
@@ -7876,6 +7898,10 @@ export class ApiManager extends ComponentBase {
 			}
 			if (isAccessor(held)) {
 				carryMember(toTarget, key, held, undefined, memberPath);
+				continue;
+			}
+			if (mountedInto(fromValue, toRoot[key], memberPath)) {
+				await walk(resolveWrapper(fromValue), resolveWrapper(toRoot[key]), memberPath);
 				continue;
 			}
 			if (isTreeNode(fromValue)) {
