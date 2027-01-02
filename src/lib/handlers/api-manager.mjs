@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:19-08:00 (1798825339)
+ *	@Last modified time: 2027-01-02T02:12:10-08:00 (1798884730)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2383,8 +2383,14 @@ export class ApiManager extends ComponentBase {
 		if (Arrays.isArray(internal.impl)) return true;
 		const at = ArrayMethods.join(copyList(parts, 0, parts.length - 1), ".");
 		// The node of an object code assigned keeps that mark when a module's replace takes its place: what stands is the
-		// module's then, not the object.
-		if (!(internal.userAssigned === true && this.#replaceStandsAt(at)) && dataReadOptions(this.slothlet, raw).dataMember(at)) return true;
+		// module's then, not the object. A carry layer is not a held value either: the function stands there, and the
+		// object's members are carried on it.
+		if (
+			!isCarryLayer(internal.impl) &&
+			!(internal.userAssigned === true && this.#replaceStandsAt(at)) &&
+			dataReadOptions(this.slothlet, raw).dataMember(at)
+		)
+			return true;
 		if (!internal.isCallable) return false;
 		// A function is a leaf, unless what holds it is a value itself: then it is part of that value.
 		if (!functions)

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-02T00:14:03-08:00 (1798877643)
+ *	@Last modified time: 2027-01-02T02:12:11-08:00 (1798884731)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,9 +22,11 @@
  * (`own`, the incoming `helper`) stay callable and the path itself stays refused to call.
  *
  * Fixture (written at run time): `api/tree/space.mjs`, so `tree` is a namespace the host can write `slot` onto;
- * `api/r/probe.mjs`, the caller module whose leaves ask the reads, writes, listings, descriptors, prints and calls;
+ * `api/r/r.mjs`, the caller module whose leaves ask the reads, writes, listings, descriptors, prints and calls;
  * and the incoming module in its four source shapes (file with a default function, file with named exports, folder,
- * inline members map), plus a bare function file for the no-members row.
+ * inline members map), plus a bare function file for the no-members row. `f-folder-sub` is the folder source that
+ * also brings `sub/conf.mjs` — the subfolder a module brings below the carried object — and `sub-mount/conf.mjs` is
+ * the module mounted beneath the object for the mounted-below rows.
  */
 import path from "node:path";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -41,6 +43,10 @@ const DENY_WITH_ALLOW_X = [
 ];
 const DENY_READ = [{ caller: "r.**", target: "tree.slot:read", effect: "deny" }];
 const DENY_CALL = [{ caller: "r.**", target: "tree.slot:call", effect: "deny" }];
+const DENY_WITH_ALLOW_SUB = [
+	{ caller: "r.**", target: "tree.slot", effect: "deny" },
+	{ caller: "r.**", target: "tree.slot.sub.**", effect: "allow" }
+];
 
 /** The caller module's leaves, written to `r/probe.mjs` for every fixture. */
 const PROBE =
@@ -138,11 +144,30 @@ const PROBE =
 		"\t} catch (error) {",
 		"\t\treturn code(error);",
 		"\t}",
+		"}",
+		"",
+		"let kept = null;",
+		"",
+		"export function keep(dotted) {",
+		"\ttry {",
+		"\t\tkept = walk(dotted);",
+		'\t\treturn "ok";',
+		"\t} catch (error) {",
+		"\t\treturn code(error);",
+		"\t}",
+		"}",
+		"",
+		"export function readKept() {",
+		"\ttry {",
+		"\t\treturn kept.a;",
+		"\t} catch (error) {",
+		"\t\treturn code(error);",
+		"\t}",
 		"}"
 	].join("\n") + "\n";
 
 /**
- * The host's object with the function member `own` the design sets on `tree.slot`.
+ * The host's object with the function member `own` set on `tree.slot`.
  * @returns {object} The object.
  */
 function hostObject() {
@@ -162,8 +187,12 @@ describe.each(getMatrixConfigs())("an exact deny keeps covering the data after a
 	let fNamedFile = null;
 	/** The folder with an index default and `helper` and `version` files. @type {string|null} */
 	let fFolder = null;
+	/** The folder like `fFolder` that also brings `sub/conf.mjs`, for the subfolder rows. @type {string|null} */
+	let fFolderWithSub = null;
 	/** The file whose default function holds no members. @type {string|null} */
 	let bareFile = null;
+	/** The folder mounted beneath the object for the mounted-below rows. @type {string|null} */
+	let fSubMount = null;
 	/** The api of the row. @type {object|null} */
 	let api = null;
 
@@ -173,10 +202,14 @@ describe.each(getMatrixConfigs())("an exact deny keeps covering the data after a
 		fDefaultFile = path.join(root, "f-default.mjs");
 		fNamedFile = path.join(root, "f-named.mjs");
 		fFolder = path.join(root, "f-folder");
+		fFolderWithSub = path.join(root, "f-folder-sub");
 		bareFile = path.join(root, "bare.mjs");
+		fSubMount = path.join(root, "sub-mount");
 		mkdirSync(path.join(base, "tree"), { recursive: true });
 		mkdirSync(path.join(base, "r"), { recursive: true });
 		mkdirSync(fFolder, { recursive: true });
+		mkdirSync(path.join(fFolderWithSub, "sub"), { recursive: true });
+		mkdirSync(fSubMount, { recursive: true });
 		writeFileSync(path.join(base, "tree", "space.mjs"), 'export function anchor() {\n\treturn "anchor";\n}\n');
 		writeFileSync(path.join(base, "r", "r.mjs"), PROBE);
 		writeFileSync(
@@ -187,6 +220,9 @@ describe.each(getMatrixConfigs())("an exact deny keeps covering the data after a
 		writeFileSync(path.join(fFolder, "index.mjs"), 'export default function slot() {\n\treturn "slot";\n}\n');
 		writeFileSync(path.join(fFolder, "helper.mjs"), 'export function helper() {\n\treturn "helper";\n}\n');
 		writeFileSync(path.join(fFolder, "version.mjs"), "export const version = 1;\n");
+		writeFileSync(path.join(fFolderWithSub, "index.mjs"), 'export default function slot() {\n\treturn "slot";\n}\n');
+		writeFileSync(path.join(fFolderWithSub, "sub", "conf.mjs"), 'export const v = 1;\nexport const go = () => "go";\n');
+		writeFileSync(path.join(fSubMount, "conf.mjs"), 'export const v = 1;\nexport const go = () => "go";\n');
 		writeFileSync(bareFile, 'export default function bare() {\n\treturn "bare";\n}\n');
 	});
 
@@ -211,9 +247,11 @@ describe.each(getMatrixConfigs())("an exact deny keeps covering the data after a
 	 *   unawaited).
 	 * @param {boolean} [setup.add=true] - Whether the add runs at all; the without-add controls leave the app's
 	 *   object standing there alone.
+	 * @param {boolean} [setup.host=true] - Whether the host writes the object onto `tree.slot`; the F-first row adds
+	 *   over nothing and lets the host write after the add.
 	 * @returns {Promise<object>} The api.
 	 */
-	async function make(rules = DENY, { source = fDefaultFile, id = "F", awaitSlot = true, add = true } = {}) {
+	async function make(rules = DENY, { source = fDefaultFile, id = "F", awaitSlot = true, add = true, host = true } = {}) {
 		api = await slothlet({
 			...config,
 			base,
@@ -226,20 +264,34 @@ describe.each(getMatrixConfigs())("an exact deny keeps covering the data after a
 			}
 		});
 		await api.tree;
-		api.tree.slot = hostObject();
+		if (host) api.tree.slot = hostObject();
 		if (add) await api.slothlet.api.add("tree.slot", source, { id, collision: { mode: "merge-replace" } });
 		if (awaitSlot) await api.tree.slot;
 		return api;
 	}
 
 	/**
-	 * Ask the reads the design's first row asks.
+	 * Read a carried member, one below it and one of the incoming function's.
 	 * @param {object} instance - The api.
 	 * @returns {Promise<Array<*|string>>} The answers.
 	 */
 	async function reads(instance) {
 		return Promise.all([instance.r.read("tree.slot.x"), instance.r.read("tree.slot.o.a"), instance.r.read("tree.slot.version")]);
 	}
+
+	/**
+	 * Await one of the caller module's answers, reporting the value or the error code it was refused with: a refusal a
+	 * lazy read surfaces at the await of its answer, not inside the leaf that made it.
+	 * @param {Promise<*>} answered - The leaf call's promise.
+	 * @returns {Promise<*|string>} The value or the code.
+	 */
+	const answeredCode = async (answered) => {
+		try {
+			return await answered;
+		} catch (error) {
+			return error?.code ?? String(error);
+		}
+	};
 
 	it("reads of the carried data and of the incoming data member are refused", async () => {
 		const instance = await make();
@@ -271,20 +323,20 @@ describe.each(getMatrixConfigs())("an exact deny keeps covering the data after a
 		expect(printed).not.toContain("version");
 	});
 
-	it("the functions under the path still run, and the data under them is not the deny's", async () => {
+	it("the functions under the path still run, and the data on them is refused", async () => {
 		const instance = await make();
 		expect(await instance.r.callMember("tree.slot.own")).toBe("own");
 		expect(await instance.r.callMember("tree.slot.helper")).toBe("helper");
 		// The deny covers the data at the path, `own.k` with it: with the app's object there alone, without the add,
-		// next refuses the same read the same way (see the control below).
+		// the same read is refused (see the control below).
 		expect(await instance.r.read("tree.slot.own.k")).toBe("PERMISSION_DENIED");
 	});
 
 	it("without the add the deny already refuses the data under own", async () => {
 		const instance = await make(DENY, { add: false });
 		expect(await instance.r.read("tree.slot.own.k")).toBe("PERMISSION_DENIED");
-		// The same holds for the write of a covered member: with the app's object there alone, the :read take-away
-		// refuses it the way it does after the add (see the read-level deny row).
+		// The same holds for the write of a covered member: with the app's object there alone, the write is refused
+		// as it is after the add (see the read-level deny row).
 		expect(await instance.r.write("tree.slot.x", 9)).toBe("PERMISSION_DENIED");
 		expect(instance.tree.slot.x).toBe(1);
 	});
@@ -326,7 +378,7 @@ describe.each(getMatrixConfigs())("an exact deny keeps covering the data after a
 		expect(seen).toEqual([["PERMISSION_DENIED", "PERMISSION_DENIED", "PERMISSION_DENIED"], "own", ["helper", "own"], "helper"]);
 	});
 
-	it("a file with named exports incoming is covered the same way", async () => {
+	it("a file with named exports leaves the object in place, and its data stays refused", async () => {
 		const instance = await make(DENY, { source: fNamedFile });
 		expect(await reads(instance)).toEqual(["PERMISSION_DENIED", "PERMISSION_DENIED", "PERMISSION_DENIED"]);
 		expect(await instance.r.callMember("tree.slot.own")).toBe("own");
@@ -344,6 +396,39 @@ describe.each(getMatrixConfigs())("an exact deny keeps covering the data after a
 		expect(await instance.r.list("tree.slot")).toEqual(["helper", "own"]);
 		expect(await instance.r.call("tree.slot")).toBe("PERMISSION_DENIED");
 		expect(await instance.r.callMember("tree.slot.helper")).toBe("helper");
+	});
+
+	it("data the module brings in a subfolder is covered too, and the subfolder's functions run", async () => {
+		const instance = await make(DENY, { source: fFolderWithSub });
+		expect(await answeredCode(instance.r.read("tree.slot.sub.conf.v"))).toBe("PERMISSION_DENIED");
+		expect(await answeredCode(instance.r.callMember("tree.slot.sub.conf.go"))).toBe("go");
+	});
+
+	it("data a module mounted beneath the object brings is covered the same way", async () => {
+		const instance = await make(DENY, { add: false });
+		await api.slothlet.api.add("tree.slot.sub", fSubMount, { id: "SUB" });
+		await api.tree.slot.sub;
+		expect(await instance.r.read("tree.slot.sub.conf.v")).toBe("PERMISSION_DENIED");
+		expect(await instance.r.callMember("tree.slot.sub.conf.go")).toBe("go");
+	});
+
+	it("an allow on the subfolder opens the data the module brings there", async () => {
+		const instance = await make(DENY_WITH_ALLOW_SUB, { source: fFolderWithSub });
+		expect(await answeredCode(instance.r.read("tree.slot.sub.conf.v"))).toBe(1);
+		expect(await answeredCode(instance.r.callMember("tree.slot.sub.conf.go"))).toBe("go");
+	});
+
+	it("the host writing over the added function leaves nothing of the module's data standing", async () => {
+		const instance = await make(DENY, { source: fFolderWithSub, host: false });
+		api.tree.slot = { x: 1 };
+		// The host's write replaces the layer, the module's data with it: r's read of the object the host wrote is
+		// refused by the deny, and the module's subfolder is not there to read or call any more.
+		expect(await answeredCode(instance.r.read("tree.slot.x"))).toBe("PERMISSION_DENIED");
+		expect(await answeredCode(instance.r.read("tree.slot.sub.conf.v"))).toBe("TypeError");
+		expect(await answeredCode(instance.r.callMember("tree.slot.sub.conf.go"))).toBe("TypeError");
+		// The host reads the same: its member back, nothing of the module's below it.
+		expect(instance.tree.slot.x).toBe(1);
+		expect(instance.tree.slot.sub).toBeUndefined();
 	});
 
 	it("an inline members map incoming is covered the same way", async () => {
@@ -404,11 +489,13 @@ describe.each(getMatrixConfigs())("an exact deny keeps covering the data after a
 	});
 
 	it("the kept object stays refused", async () => {
-		const instance = await make();
-		const kept = api.tree.slot.o;
-		expect(kept.a).toBe(1);
-		expect(await instance.r.read("tree.slot.o.a")).toBe("PERMISSION_DENIED");
-		expect(instance.tree.slot.o.a).toBe(1);
+		const instance = await make(DENY, { add: false });
+		expect(await instance.r.keep("tree.slot.o")).toBe("ok");
+		await api.slothlet.api.add("tree.slot", fDefaultFile, { id: "F", collision: { mode: "merge-replace" } });
+		await api.tree.slot;
+		// The object r kept before the add is the object the layer carries: a member of it reads as a read of the
+		// path's data, refused.
+		expect(await instance.r.readKept()).toBe("PERMISSION_DENIED");
 	});
 
 	it("with no rule everything the deny takes stays open", async () => {

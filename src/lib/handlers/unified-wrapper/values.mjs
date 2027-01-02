@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-02T00:09:25-08:00 (1798877365)
+ *	@Last modified time: 2027-01-02T02:12:11-08:00 (1798884731)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1705,7 +1705,7 @@ function answerNodesBelow(wrapper, found = new Set()) {
 }
 
 /**
- * Whether the path is an object member of a module's data: the node standing there is one (see {@link isDataMemberNode}),
+ * Whether the path is an object member of a module's data: the node standing there is one (see {@link coversMembers}),
  * or it lies beneath an object the host assigned to the api after it was built, whatever flags its own construction
  * left on it, or no node stands there yet (a member of assigned data is built when it is first read).
  * @param {object} slothlet - The instance.
@@ -1892,7 +1892,8 @@ function holdsAssignedData(wrapper) {
  * How many objects of data stand one below another down to a node, itself included, so how far above its members a path
  * is still inside data: kept on each node of assigned data as it is made, for when those paths hold nothing any more.
  * @param {object} wrapper - The node's wrapper.
- * @returns {number} The count; 0 for a folder's, a file's or a function's own node — a function is no level of data,
+ * @returns {number} The count; 0 for a folder's, a file's or a function's own node (a function carrying a host
+ *   object's members counts as that object) — a function is no level of data,
  *   assigned or not, so the member of a function the host assigned lies under no level of data and an exact deny on the
  *   function's path covers it no more after the function is gone than while it stands (#1807).
  * @private
@@ -1921,10 +1922,8 @@ function dataLevels(wrapper) {
  * @private
  *
  * @example
- * // owner.mjs: export const config = { nested: { a: 1 } };
- * coversMembers(nodeOf("owner.config.nested")); // true
- * // after a merge-replace add put a function over owner.config:
- * coversMembers(nodeOf("owner.config")); // true: the layer carries the object's members
+ * // the host wrote api.tree.slot = { x: 1 }, and a merge-replace add put a function over it:
+ * coversMembers(nodeOf("tree.slot")); // true: the layer carries the object's members
  */
 function coversMembers(wrapper) {
 	return isDataMemberNode(wrapper) || (wrapper !== null && isCarryLayer(wrapper.____slothletInternal.impl));
