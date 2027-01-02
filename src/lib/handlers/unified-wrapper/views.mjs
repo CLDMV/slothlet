@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:23-08:00 (1798825343)
+ *	@Last modified time: 2027-01-02T04:33:25-08:00 (1798893205)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -204,6 +204,7 @@ let runtime_unwrapClassInstance,
 	resolveWrapper,
 	registerProxy,
 	nodesShared,
+	prototypeRecordOf,
 	recordPrototypePath,
 	rulesShared,
 	hostRunDefiner,
@@ -341,10 +342,38 @@ const SELF_VIEW_READERS = new WeakMap();
 /**
  * The node each live-identity value (a class instance, an EventEmitter) was called on as `this`, kept
  * when the wrapper hands the value itself to a method as its receiver (#590, #340), so the value coming
- * back through `self` is held to the node's rule ({@link selfView}).
- * @type {WeakMap<object, object>}
+ * back through `self` is held to the node's rule ({@link selfView}). Kept by value, then by instance.
+ * @type {WeakMap<object, WeakMap<object, object>>}
  */
 const SELF_INSTANCE_NODES = new WeakMap();
+
+/**
+ * The live-identity node an instance noted for the value, or undefined: the value was called on as `this` by the
+ * instance's own code, and `self` reads it back held to that instance's rules. Two instances holding the same value
+ * note their own nodes, so neither answers with the other's (#2733).
+ * @param {object|undefined} slothlet - The instance the read runs in.
+ * @param {*} value - The value coming back through `self`.
+ * @returns {object|undefined} The instance's node for the value, or undefined.
+ * @private
+ */
+function instanceNodeOf(slothlet, value) {
+	const nodes = WeakMapMethods.get(SELF_INSTANCE_NODES, value);
+	return nodes === undefined || !slothlet ? undefined : WeakMapMethods.get(nodes, slothlet);
+}
+
+/**
+ * Note that the instance's own code called the value as `this` on its node (see {@link SELF_INSTANCE_NODES}).
+ * @param {object} slothlet - The instance the call ran in.
+ * @param {*} value - The value the call was made on.
+ * @param {object} node - The node the instance's code called it on.
+ * @returns {void}
+ * @private
+ */
+function noteInstanceNode(slothlet, value, node) {
+	let nodes = WeakMapMethods.get(SELF_INSTANCE_NODES, value);
+	if (nodes === undefined) WeakMapMethods.set(SELF_INSTANCE_NODES, value, (nodes = new WeakMap()));
+	WeakMapMethods.set(nodes, slothlet, node);
+}
 
 /**
  * Reader of a node read through `self` by host code: a host `run()` / `scope()` callback, which owns the
@@ -649,7 +678,7 @@ function selfViewResult(result, reader, slothlet = null, from = null) {
 }
 
 /**
- * The member views {@link selfMemberView} built: per value, per reader, per api path.
+ * The member views {@link selfMemberView} built: per value, per reader, per instance, per api path.
  * @type {WeakMap<object, WeakMap<object, Map<string, object>>>}
  * @private
  */
@@ -904,11 +933,38 @@ function regexpSearchMatcher(value) {
 }
 
 /**
- * The data views {@link selfDataView} built: per value, per reader, per api path.
+ * The data views {@link selfDataView} built: per value, per reader, per instance, per api path.
  * @type {WeakMap<object, WeakMap<object, Map<string, object>>>}
  * @private
  */
 const SELF_DATA_VIEW_CACHE = new WeakMap();
+
+/**
+ * A reader of an instance other than the one the view is kept for, keyed per instance and per reader: a reader the
+ * process shares (the host's, the prototype handle's, the running reader) stands for whoever is asking, so a view
+ * kept for one instance must not answer for another (#2733). The key object is shared per instance and reader, and
+ * is dropped with both.
+ * @type {WeakMap<object, WeakMap<object, object>>}
+ * @private
+ */
+const INSTANCE_READERS = new WeakMap();
+
+/**
+ * The key a view's reader slot is kept under: the reader itself when it is a module of the instance (its identity is
+ * the instance's own), and one key object per instance and reader otherwise (see {@link INSTANCE_READERS}).
+ * @param {object|undefined} slothlet - The instance the view is kept for.
+ * @param {object|undefined} reader - The reader the view is kept for.
+ * @returns {object|undefined} The key.
+ * @private
+ */
+function viewKey(slothlet, reader) {
+	if (!slothlet || reader?.____slothlet === slothlet) return reader;
+	let keys = WeakMapMethods.get(INSTANCE_READERS, slothlet);
+	if (keys === undefined) WeakMapMethods.set(INSTANCE_READERS, slothlet, (keys = new WeakMap()));
+	let key = WeakMapMethods.get(keys, reader);
+	if (key === undefined) WeakMapMethods.set(keys, reader, (key = { __proto__: null }));
+	return key;
+}
 
 /**
  * Whether the engine's method `name` of the data object `value` only reads it: on its kind's list, or every
@@ -1017,10 +1073,11 @@ function selfDataView(value, reader, slothlet, parts, through, forced = false) {
 		byReader = new WeakMap();
 		WeakMapMethods.set(SELF_DATA_VIEW_CACHE, value, byReader);
 	}
-	let byPath = WeakMapMethods.get(byReader, reader);
+	const readerKey = viewKey(slothlet, reader);
+	let byPath = WeakMapMethods.get(byReader, readerKey);
 	if (!byPath) {
 		byPath = new Map();
-		WeakMapMethods.set(byReader, reader, byPath);
+		WeakMapMethods.set(byReader, readerKey, byPath);
 	}
 	const pathKey = ArrayMethods.join(parts, ".");
 	const cached = MapMethods.get(byPath, pathKey);
@@ -1689,10 +1746,11 @@ function selfMemberView(value, reader, slothlet, parts, through) {
 		byReader = new WeakMap();
 		WeakMapMethods.set(SELF_MEMBER_VIEW_CACHE, value, byReader);
 	}
-	let byPath = WeakMapMethods.get(byReader, reader);
+	const readerKey = viewKey(slothlet, reader);
+	let byPath = WeakMapMethods.get(byReader, readerKey);
 	if (!byPath) {
 		byPath = new Map();
-		WeakMapMethods.set(byReader, reader, byPath);
+		WeakMapMethods.set(byReader, readerKey, byPath);
 	}
 	// A prototype's handle with no path of its own (see prototypeHandleFor) is kept apart from every path.
 	const pathKey = parts === null ? "\u0000every site" : ArrayMethods.join(parts, ".");
@@ -2221,9 +2279,10 @@ function selfView(node, reader, from = null, access = null) {
 		handed === undefined
 			? undefined
 			: memberRecord === undefined
-				? WeakMapMethods.get(PROTOTYPE_PATHS, handed)
+				? prototypeRecordOf(reader?.____slothlet ?? from?.____slothlet, handed)
 				: knownPrototype(memberRecord.slothlet, handed);
-	if (handedPrototype !== undefined) return prototypeHandedTo(handed, reader ?? selfReader(handedPrototype.slothlet, access));
+	if (handedPrototype !== undefined)
+		return prototypeHandedTo(handed, reader ?? selfReader(handedPrototype.slothlet, access), handedPrototype.slothlet);
 	// A member view handed to another reader is that reader's view of the same value at the same path.
 	if (memberRecord) {
 		if (reader === undefined || reader === memberRecord.reader) return node;
@@ -2238,7 +2297,7 @@ function selfView(node, reader, from = null, access = null) {
 	if (WeakSetMethods.has(GUARD_VIEWS, node)) node = WeakMapMethods.get(capturedViewTargets, node);
 	// A live-identity instance a method got as its receiver stands for the node it was called on.
 	// The async runtime hands such a value back in a context-preserving Proxy: the same value.
-	node = WeakMapMethods.get(SELF_INSTANCE_NODES, runtime_unwrapClassInstance(node)) ?? node;
+	node = instanceNodeOf(reader?.____slothlet ?? from?.____slothlet, runtime_unwrapClassInstance(node)) ?? node;
 	// A version dispatcher is no node of its own: it routes every access to the versioned node it resolves to.
 	const dispatch = versionDispatcherRecord(node);
 	const inner = dispatch ? null : (resolveWrapper(node) ?? WeakMapMethods.get(capturedViewChildren, node) ?? null);
@@ -2318,12 +2377,12 @@ function selfView(node, reader, from = null, access = null) {
 		// the path it is read at now, whichever name the class was read under first; an instance's prototype, the handle its
 		// class's `prototype` is.
 		const prototype = behindMemberView(value);
-		if (prop === "prototype" && WeakMapMethods.has(PROTOTYPE_PATHS, prototype)) {
+		if (prop === "prototype" && prototypeRecordOf(slothlet, prototype) !== undefined) {
 			const parts = memberParts(prop);
 			if (readerHoldsPrototype(slothlet, reader, prototype, parts)) return prototype;
 			return prototypeHandleAt(slothlet, prototype, { parts });
 		}
-		if (prop === null && WeakMapMethods.has(PROTOTYPE_PATHS, prototype))
+		if (prop === null && prototypeRecordOf(slothlet, prototype) !== undefined)
 			return prototypeForHolder(slothlet, reader, prototypeHandleOf(slothlet, prototype));
 		// A plain value the node holds (a class's prototype, a method of it) is held to the node's path (#625).
 		return selfMemberOf(value, reader, slothlet, memberParts(prop), prop);
@@ -3503,8 +3562,9 @@ function atClassSite(slothlet, shown) {
  * Every api path each prototype of a module's has been read at (#667): a class's `prototype` under each name the class
  * is exported as, an instance's prototype at its class's `prototype`, or an instance's own prototype at the instance's
  * path when its class cannot be told. A read is decided at the path it is made at; a holder handing the object on
- * hands it as reading it at each of them would ({@link prototypeHandedTo}).
- * @type {WeakMap<object, {slothlet: object, sites: Map<string, {parts: string[], key: string, prop: string|null}>}>}
+ * hands it as reading it at each of them would ({@link prototypeHandedTo}). The entry is the record of the instance that
+ * recorded the prototype first; `others` holds every other instance's own, by instance.
+ * @type {WeakMap<object, {slothlet: object, sites: Map<string, {parts: string[], key: string, prop: string|null}>, others: WeakMap<object, object>|null}>}
  * @private
  */
 const PROTOTYPE_PATHS = new WeakMap();
@@ -4876,7 +4936,8 @@ export function ViewsLayer(Base) {
 				Base.define("views", {
 					SELF_VIEW_NODES,
 					SELF_VIEW_READERS,
-					SELF_INSTANCE_NODES,
+					instanceNodeOf,
+					noteInstanceNode,
 					HOST_READER,
 					PROTOTYPE_HANDLE_READER,
 					RUN_VIEWS,
@@ -4917,6 +4978,7 @@ export function ViewsLayer(Base) {
 					HAS_INSTANCE_BY_IMPL,
 					FUNCTION_HAS_INSTANCE,
 					dataView: selfDataView,
+					viewKey,
 					dataHandout,
 					dataHandoutAt,
 					dataNodeHandout,
@@ -5051,6 +5113,7 @@ export function ViewsLayer(Base) {
 					versionDispatcherRecord = methods.uw.versionDispatcherRecord;
 					registerProxy = methods.values.registerProxy;
 					nodesShared = methods.nodes.nodesShared;
+					prototypeRecordOf = methods.nodes.prototypeRecordOf;
 					recordPrototypePath = methods.nodes.recordPrototypePath;
 					rulesShared = methods.rules.rulesShared;
 					hostRunDefiner = methods.rules.hostRunDefiner;
@@ -5144,7 +5207,7 @@ export function ViewsLayer(Base) {
 				// so the echo answers it as it would with no run open — a run's window outliving its work does not take
 				// the host's answer away. A handback that is one of a run's views keeps the gate whoever the caller is.
 				if ((!callerIsHost || throughRunView) && anyRunOpen()) return undefined;
-				const echo = WeakMapMethods.get(SELF_INSTANCE_NODES, at);
+				const echo = instanceNodeOf(this.____slothlet, at);
 				if (echo !== undefined && this.___echoIsOwnNode(echo)) return echo;
 				// The wrapper instance an accessor run on the wrapper answers as (`this` is the wrapper, no proxy): the
 				// value it fronts is the instance the echo was registered for. Held to the node the call was made on,
@@ -5152,7 +5215,7 @@ export function ViewsLayer(Base) {
 				const wrapper = resolveWrapper(at);
 				const held = wrapper === null || wrapper === at ? undefined : wrapper.____slothletInternal?.impl;
 				if (held === undefined || held === null) return undefined;
-				const heldEcho = WeakMapMethods.get(SELF_INSTANCE_NODES, runtime_unwrapClassInstance(held));
+				const heldEcho = instanceNodeOf(this.____slothlet, runtime_unwrapClassInstance(held));
 				if (heldEcho !== undefined && this.___echoIsOwnNode(heldEcho)) return heldEcho;
 				return undefined;
 			}

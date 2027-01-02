@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T15:43:59-08:00 (1798847039)
+ *	@Last modified time: 2027-01-02T04:33:25-08:00 (1798893205)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2063,6 +2063,20 @@ function prototypeSiteOf(wrapper, prop) {
 }
 
 /**
+ * An instance's own record of a prototype of a module's (see {@link PROTOTYPE_PATHS}), or `undefined` when it has none.
+ * With no instance given, the record of the instance that recorded the prototype first.
+ * @param {object|null|undefined} slothlet - The instance.
+ * @param {object} prototype - The prototype.
+ * @returns {{slothlet: object, sites: Map<string, {parts: string[], key: string, prop: string|null}>, others: WeakMap<object, object>|null}|undefined} The record.
+ * @private
+ */
+function prototypeRecordOf(slothlet, prototype) {
+	const first = WeakMapMethods.get(PROTOTYPE_PATHS, prototype);
+	if (first === undefined || !slothlet || first.slothlet === slothlet) return first;
+	return first.others === null ? undefined : WeakMapMethods.get(first.others, slothlet);
+}
+
+/**
  * Record a path a prototype of a module's is read at (see {@link PROTOTYPE_PATHS}).
  * @param {object} slothlet - The instance.
  * @param {object} prototype - The prototype.
@@ -2072,10 +2086,15 @@ function prototypeSiteOf(wrapper, prop) {
  */
 function recordPrototypePath(slothlet, prototype, site) {
 	if (!slothlet || prototype === null || typeof prototype !== "object") return;
-	let record = WeakMapMethods.get(PROTOTYPE_PATHS, prototype);
+	let record = prototypeRecordOf(slothlet, prototype);
 	if (record == null ? undefined : MapMethods.has(record.sites, site.key)) return;
 	if (WeakSetMethods.has(INTRINSICS, engineOf(prototype)) || isSharedValue(prototype)) return;
-	if (record === undefined) WeakMapMethods.set(PROTOTYPE_PATHS, prototype, (record = { slothlet, sites: new Map() }));
+	if (record === undefined) {
+		record = { slothlet, sites: new Map(), others: null };
+		const first = WeakMapMethods.get(PROTOTYPE_PATHS, prototype);
+		if (first === undefined) WeakMapMethods.set(PROTOTYPE_PATHS, prototype, record);
+		else WeakMapMethods.set((first.others ??= new WeakMap()), slothlet, record);
+	}
 	MapMethods.set(record.sites, site.key, site);
 }
 
@@ -2653,6 +2672,7 @@ export function NodesLayer(Base) {
 					STAND_IN_UNLOADED,
 					constructorReadMayRefuse,
 					CLASS_INSTANCES,
+					prototypeRecordOf,
 					FUNCTION_NODE_SETS,
 					recordPrototypePath,
 					WITHHELD_PROTOTYPES,

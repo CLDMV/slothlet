@@ -239,7 +239,7 @@ let reservedKeysOwn,
 	FRAMEWORK_WRITES,
 	SELF_VIEW_NODES,
 	isUnchangingDefinition,
-	SELF_INSTANCE_NODES,
+	noteInstanceNode,
 	unwrapSelfView,
 	selfModuleReader,
 	selfModuleCeilings,
@@ -737,7 +737,7 @@ function liveReceiver(thisArg, methodNode) {
 	// open (see helpers/run-snapshot).
 	if (thisArgIsOwnIdentity && anyRunOpen()) snapshotBarrier(thisArgWrapper);
 	// The value stands for its node when it comes back through `self` (#625).
-	if (thisArgIsOwnIdentity) WeakMapMethods.set(SELF_INSTANCE_NODES, thisArgImpl, unwrapSelfView(thisArg));
+	if (thisArgIsOwnIdentity) noteInstanceNode(thisArgWrapper.____slothlet, thisArgImpl, unwrapSelfView(thisArg));
 	return effective;
 }
 
@@ -2112,7 +2112,7 @@ export function TrapsLayer(Base) {
 					isRunViewReceiver = methods.run.isRunViewReceiver;
 					privateCallReceiverOf = methods.run.privateCallReceiverOf;
 					privateCallResult = methods.run.privateCallResult;
-					SELF_INSTANCE_NODES = methods.views.SELF_INSTANCE_NODES;
+					noteInstanceNode = methods.views.noteInstanceNode;
 					SELF_VIEW_NODES = methods.views.SELF_VIEW_NODES;
 					SERIALIZERS = methods.views.SERIALIZERS;
 					FRAMEWORK_SERIALIZERS = methods.views.FRAMEWORK_SERIALIZERS;
