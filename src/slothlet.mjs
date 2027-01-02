@@ -2651,8 +2651,8 @@ class Slothlet {
 
 	/**
 	 * Make the copy fields accessors that read through {@link Slothlet#readField}, holding the instance's own values in
-	 * {@link Slothlet#fields}. Done only while a reload builds or a run keeps a copy the instance no longer has; otherwise
-	 * they are plain fields, read at no extra cost.
+	 * {@link Slothlet#fields}. Done only while a reload builds, a tree is built for a copy, or a run keeps a copy the
+	 * instance no longer has; otherwise they are plain fields, read at no extra cost.
 	 * @returns {void}
 	 * @private
 	 */
@@ -2678,13 +2678,15 @@ class Slothlet {
 
 	/**
 	 * Make the copy fields plain fields again once nothing needs them read through {@link Slothlet#readField}: no reload
-	 * window open and no run keeping a copy the instance no longer has.
+	 * window open, no tree being built for a copy and no run keeping a copy the instance no longer has.
 	 * @returns {void}
 	 * @private
 	 */
 	#settleCopyFields() {
 		const fields = this.#fields;
 		if (fields === null || this.#heldCopies !== 0) return;
+		// While a tree is built for a copy, the build's writes must go to its own set, not to the instance.
+		if (this._treeCopies !== 0) return;
 		if (this.#reloadWindow !== null && !this.#reloadWindow.closed) return;
 		this.#fields = null;
 		countReadThrough(-1);
@@ -3578,7 +3580,8 @@ class Slothlet {
 				outer,
 				holder.removalHorizon
 			);
-			if (holder.torn === true) {
+			// The holder was let go while its tree was built: nobody would release the tree again, so it goes now.
+			if (!SetMethods.has(this.#held, holder)) {
 				this.#retireTree(next);
 				return;
 			}
@@ -3604,6 +3607,8 @@ class Slothlet {
 			// The tree built is in place, and code that ran as it was built may have read a front of it: their cached
 			// answers are of the tree as it stood mid-build, so none is kept past the build (see `pathPlace`).
 			this._bumpFrontEpoch();
+			// Last: a teardown during the build left the fields reading through, and an unwanted tree is retired by now.
+			this.#settleCopyFields();
 			holder.treeBusy = null;
 			release();
 		}
