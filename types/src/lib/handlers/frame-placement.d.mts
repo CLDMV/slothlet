@@ -965,12 +965,14 @@ declare function ownReceiver(parent: {
  * @param {string|null} [running=null] - The instance whose flow is running, when something names one (see the
  *   context managers' `runningInstanceID`): a file several running instances load untold apart is then that one's.
  * @param {Iterable<object>|null} [stack=null] - The stack, when already read (see {@link readNearStack}).
- * @returns {{wrapper: object, callers: Array<object>}|{leaves: Array<object>, callers: Array<object>}|{unplaced: true, shared?: true, foreign?: true}|null} The
+ * @param {boolean} [withCallers=true] - Whether to work out the definer's `callers`, for a caller that reads them.
+ * @returns {{wrapper: object, callers: Array<object>}|{leaves: Array<object>, callers: Array<object>}|{unplaced: true, shared?: true, foreign?: true, copy?: string|null}|null} The
  *   definer. `shared` marks code of a file more than one running instance holds, with nothing naming which; `foreign`
- *   code at an instance's file running in a script that is not the file's (see {@link isForeignScript}).
+ *   code at an instance's file running in a script that is not the file's (see {@link isForeignScript}). `copy` is the
+ *   instance whose copy of the file the code runs in, when the frame names one (see {@link runtime_copyInstance}).
  * @internal
  */
-declare function frameDefiner(running?: string | null, stack?: Iterable<object> | null): {
+declare function frameDefiner(running?: string | null, stack?: Iterable<object> | null, withCallers?: boolean): {
     wrapper: object;
     callers: Array<object>;
 } | {
@@ -980,6 +982,7 @@ declare function frameDefiner(running?: string | null, stack?: Iterable<object> 
     unplaced: true;
     shared?: true;
     foreign?: true;
+    copy?: string | null;
 } | null;
 /**
  * The waiting call of a tie that the frames place (#1639): among the tie's waiting calls, the one whose leaf a frame
