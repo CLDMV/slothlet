@@ -1428,6 +1428,7 @@ class UnifiedWrapper extends TrapsLayer(
 	 * @param {{parent: object, key: PropertyKey, byIndex: boolean, sourceValue: *}|null} [options.__position=null] - Internal:
 	 *   set by ___createChildWrapper for a child whose path follows an array position; applied before the constructor
 	 *   adopts members, so the child's own members are built under the position-following path too.
+	 * @param {object} [options.__codeNode] - Internal: the node this node's code runs as, when that is not the node itself.
 	 * @param {boolean} [options.__unindexed=false] - Internal: the node stands for what a getter answered, or lies below
 	 *   one, so it is not indexed at its file nor recorded as its function's node.
 	 *
@@ -1476,6 +1477,7 @@ class UnifiedWrapper extends TrapsLayer(
 			// Set by ___createChildWrapper for a node standing for what a getter answered, and every node below one: the node
 			// is not indexed at its file nor recorded as its function's node (see answerNode in unified-wrapper/values).
 			__unindexed = false,
+			__codeNode = undefined,
 			// `{ value }` for a node built from a file whose module value is `null` or `undefined` (#792): a read of
 			// the node answers that value (see holdsNullish). initialImpl alone cannot say which it was.
 			nullishDefault = null
@@ -1500,6 +1502,8 @@ class UnifiedWrapper extends TrapsLayer(
 		internal.mode = mode;
 		internal.apiPath = apiPath;
 		if (__unindexed) internal.unindexed = true;
+		// Set before the children are adopted below, so each of them finds it on the node above it.
+		if (__codeNode !== undefined) internal.codeNode = __codeNode;
 		if (__position) {
 			internal.sourceValue = __position.sourceValue;
 			followPosition(internal, __position.parent, __position.key, __position.byIndex);

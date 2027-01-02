@@ -119,6 +119,7 @@ let trustedRootOwn,
 	defineProxyInspect,
 	UnifiedWrapper,
 	isClassInstance,
+	codeHolderOf,
 	resolveWrapper,
 	registerProxy,
 	captureFile,
@@ -945,6 +946,7 @@ export function MaterializeLayer(Base) {
 				Base.define("materialize", { defineAdoptedAccessor, adoptAccessor, adoptArrayIntegrity, syncArrayIntegrity, checkpointLoaded });
 				Base.define("impl", { toAdopt: implToAdopt });
 				Base.linkLayer(this, (methods, registered) => {
+					codeHolderOf = methods.code.holderOf;
 					noteInstanceSource = methods.rules.noteInstanceSource;
 					realClass = registered;
 					UnifiedWrapper = registered;
@@ -3335,6 +3337,8 @@ export function MaterializeLayer(Base) {
 						}
 						wrapped = existingChild;
 					} else if (!skipChildReuse && existingChild && resolveWrapper(existingChild) !== null) {
+						// What it is a member of may have changed kind with the new value (an instance for a plain object).
+						resolveWrapper(existingChild).____slothletInternal.codeNode = codeHolderOf(this, key);
 						// Reuse existing wrapper - update its implementation to maintain live binding
 						// CRITICAL: If value is one of our wrapper proxies, extract its raw ____impl instead
 						// of passing the proxy to ___setImpl - doing so causes infinite recursion in getTrap.
@@ -4088,7 +4092,8 @@ export function MaterializeLayer(Base) {
 						__position: position,
 						// A node standing for what a getter answered is not indexed at its file, nor is any node below it (see
 						// answerNode in values).
-						__unindexed: this.____slothletInternal.unindexed === true || this.____slothlet.____unindexedBuild > 0
+						__unindexed: this.____slothletInternal.unindexed === true || this.____slothlet.____unindexedBuild > 0,
+						__codeNode: codeHolderOf(this, key)
 					});
 				} finally {
 					if (trackCycle) {
