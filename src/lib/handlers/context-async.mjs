@@ -133,6 +133,7 @@ function currentJobResource() {
 }
 const { buildCapturedFlowStore } = trustedRootOwn;
 const {
+	runtime_loadingIdentity,
 	attributeResult,
 	enterCall,
 	handedCallArguments,
@@ -2425,7 +2426,7 @@ export class AsyncContextManager {
 		live("currentWrapper", () => loading.wrapper());
 		live("record", () => loading.record());
 		// The instance's api and context as they are when read: neither is built yet while the first files load.
-		live("self", () => (loading.wrapper() ? current()?.self : undefined));
+		live("self", () => (loading.wrapper() || runtime_loadingIdentity(loading.slothlet) ? current()?.self : undefined));
 		live("context", () => current()?.context ?? held?.context);
 		// The instance as the spread found it, weakly: Node keeps this store for as long as the process runs, and an instance
 		// dropped without shutting down must be collected (see holdInstanceWeakly).
@@ -2841,7 +2842,11 @@ export class AsyncContextManager {
 		const record = this.#recordOf(store);
 		if (!record) {
 			// The store of a file's load (#726) while the file's module cannot be found: its code is no one's.
-			if (store.moduleLoad && !store.currentWrapper) return { currentWrapper: null, unresolved: true };
+			if (store.moduleLoad && !store.currentWrapper) {
+				const loading = runtime_loadingIdentity(store.slothlet ?? store.moduleLoad.slothlet);
+				if (loading === null) return { currentWrapper: null, unresolved: true };
+				return { currentWrapper: loading.wrapper, ceiling: loading.ceiling };
+			}
 			// Code that entered a flow by itself, which no single leaf stands for: no one's either.
 			if (store[OUTSIDE_FLOW] === true) return { currentWrapper: null, unresolved: true, unaccounted: true };
 			return { currentWrapper: store.currentWrapper, ceiling: store.currentCeiling ?? undefined };

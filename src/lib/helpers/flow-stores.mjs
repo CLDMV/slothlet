@@ -218,6 +218,30 @@ export const SILENT_BUILD = Symbol("slothlet.silentBuild");
 export const IN_BUILD = Symbol("slothlet.inBuild");
 
 /**
+ * The key of the instance's method that runs one of the framework's own operations in a run (an add, a remove, a reload)
+ * in a flow that says so, for as long as the operation lasts (see {@link IN_OPERATION}).
+ * @type {symbol}
+ * @internal
+ */
+export const RUN_OPERATION = Symbol("slothlet.runOperation");
+
+/**
+ * The key of the instance's method that says whether the calling code is part of one of the framework's own operations in
+ * a run: the run's other code, which goes on while the operation waits for a file, is not.
+ * @type {symbol}
+ * @internal
+ */
+export const IN_OPERATION = Symbol("slothlet.inOperation");
+
+/**
+ * The key of the instance's method that runs the host's code an operation calls (a lifecycle subscriber) as the host's
+ * code it is, outside the operation.
+ * @type {symbol}
+ * @internal
+ */
+export const OUTSIDE_OPERATION = Symbol("slothlet.outsideOperation");
+
+/**
  * The key of the instance's method that hands a copy build the URL the copied tree imported a file from, so the copy
  * uses the very module the tree it copies uses.
  * @type {symbol}

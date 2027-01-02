@@ -64,7 +64,7 @@ import {
 import { internals as instanceImportsInternals } from "#helpers/instance-imports";
 const unifiedWrapperOwn = unifiedWrapperInternals("lib/builders/modes-processor");
 const { setInstanceSelfKind, defaultExportLooksCallable } = instanceImportsInternals("lib/builders/modes-processor");
-const { resolveWrapper, frameworkWrite } = unifiedWrapperOwn;
+const { resolveWrapper, buildWrite } = unifiedWrapperOwn;
 /**
  * The generic file names a folder's ONLY file goes under the folder as: the file is the folder's
  * module, not a member of it, exactly as a file named like the folder is (see the single-file
@@ -852,7 +852,7 @@ export class ModesProcessor extends ComponentBase {
 		};
 		let rootDefaultFunction = null;
 		const rootContributors = []; // Track all root-level default exports for multi-detection
-		// The build's own writes to the level are the framework's (see `frameworkWrite`): a node the build writes into is
+		// The build's own writes to the level are the framework's (see `buildWrite`): a node the build writes into is
 		// one an earlier build made, and a write the build makes there is no change of the tree's to keep across a reload
 		// (#1292). Marked per write, not by the instance's build depth, so a write another maker makes while a build is
 		// suspended is still the tree's own change.
@@ -863,7 +863,7 @@ export class ModesProcessor extends ComponentBase {
 				? api
 				: populateDirectly
 					? api
-					: frameworkWrite(api, () => (api[categoryName] = readApiMember(api, categoryName) || {}));
+					: buildWrite(api, () => (api[categoryName] = readApiMember(api, categoryName) || {}));
 
 		// The prefix a nested directory inherits is this level's own path.
 		const childPathPrefix = levelPath;
@@ -908,7 +908,7 @@ export class ModesProcessor extends ComponentBase {
 					moduleID: moduleID || categoryName,
 					sourceFolder
 				});
-				frameworkWrite(api, () => {
+				buildWrite(api, () => {
 					api[categoryName] = wrapper.___createProxy();
 				});
 
@@ -1295,18 +1295,20 @@ export class ModesProcessor extends ComponentBase {
 										if (modes_case1ExistingW && this.#accessorToCarry(modes_case1ExistingW, existingKey)) {
 											unifiedWrapperOwn.UnifiedWrapper._copyMember(modes_case1ExistingW, wrapper, existingKey);
 										} else {
-											modes_case1Proxy[existingKey] = modes_case1Existing[existingKey];
+											buildWrite(modes_case1Proxy, () => {
+												modes_case1Proxy[existingKey] = modes_case1Existing[existingKey];
+											});
 										}
 									}
 								}
-								frameworkWrite(api, () => {
+								buildWrite(api, () => {
 									api[categoryName] = modes_case1Proxy;
 								});
 								targetApi = api[categoryName];
 							} else {
 								// shouldWrap is false only for a lazy level populated directly (a direct processFiles() call): the
 								// level then holds the module's own object, as Case 2 below holds the module's own value.
-								frameworkWrite(api, () => {
+								buildWrite(api, () => {
 									api[categoryName] = exportedValue;
 								});
 								targetApi = api[categoryName];
@@ -1418,7 +1420,9 @@ export class ModesProcessor extends ComponentBase {
 								// Own-member test: `in` walks Function.prototype on this callable slot, so an export named
 								// `call` / `bind` / `toString` would read as already present and never be added.
 								if (!Objects.hasOwn(existingCategory, namedKey)) {
-									existingCategory[namedKey] = mod[namedKey];
+									buildWrite(existingCategory, () => {
+										existingCategory[namedKey] = mod[namedKey];
+									});
 								}
 							}
 							// The losing function's own members (`fn.tag = …`, a getter, `fn.me = fn`) merge the same way: they
@@ -1482,7 +1486,7 @@ export class ModesProcessor extends ComponentBase {
 							// The node is kept from ___createProxy(), not read back from the slot: a parent node answers a
 							// child holding a primitive with the value, which is no node and no WeakMap key (#795).
 							const modes_case2Proxy = wrapper.___createProxy();
-							frameworkWrite(api, () => {
+							buildWrite(api, () => {
 								api[categoryName] = modes_case2Proxy;
 							});
 							WeakMapMethods.set(this.#folderModuleValues, modes_case2Proxy, callableModule);
@@ -1492,7 +1496,7 @@ export class ModesProcessor extends ComponentBase {
 							// shouldWrap is false only for a lazy level populated directly, which the eager and lazy builds
 							// never ask for (their populateDirectly calls are eager); a direct processFiles() call can. The
 							// level then holds the module's own value.
-							frameworkWrite(api, () => {
+							buildWrite(api, () => {
 								api[categoryName] = moduleContent;
 							});
 							targetApi = api[categoryName];
@@ -1941,13 +1945,15 @@ export class ModesProcessor extends ComponentBase {
 							// answer it (#590). Defined only where the folder has no member of that name yet; a name
 							// already taken goes through the collision rules below.
 							if (member.accessor && !Objects.hasOwn(targetApi, key)) {
-								Objects.defineProperty(targetApi, key, {
-									__proto__: null,
-									get: member.accessor.get,
-									set: member.accessor.set,
-									enumerable: true,
-									configurable: true
-								});
+								buildWrite(targetApi, () =>
+									Objects.defineProperty(targetApi, key, {
+										__proto__: null,
+										get: member.accessor.get,
+										set: member.accessor.set,
+										enumerable: true,
+										configurable: true
+									})
+								);
 								SetMethods.add(modes_addapiAssigned, key);
 								continue;
 							}

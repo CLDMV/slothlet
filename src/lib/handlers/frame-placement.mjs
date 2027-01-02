@@ -5564,6 +5564,57 @@ function runtime_loadingFileRunning(slothlet, importer = null) {
 }
 
 /**
+ * Makes the leaf a file's code runs as while no node stands for the file yet (see {@link runtime_loadingIdentity}): set
+ * by the wrapper's file, which holds the class.
+ * @type {Function|null}
+ * @private
+ */
+let makeLoadingLeaf = null;
+
+/**
+ * Give this file what makes a loading file's leaf (see {@link runtime_loadingIdentity}).
+ * @param {function(object, string, string|null, string): object} make - The instance, api path, module and file.
+ * @returns {void}
+ * @internal
+ */
+function setLoadingLeafMaker(make) {
+	makeLoadingLeaf = make;
+}
+
+/**
+ * The leaves made for a file that is loading, by its load.
+ * @type {WeakMap<object, Array<object>>}
+ * @private
+ */
+const LOADING_LEAVES = new WeakMap();
+
+/**
+ * Who a file's own top-level code is while the file loads, told by the frames: the file's module where a node stands
+ * for the file already (a reload), else a leaf at the path the file will have, so its rules and its module decide what
+ * the code may do, as they do for a function of the file. Where the path is one of two until the exports are known, or
+ * a helper file runs for every file importing it, each of them has to be allowed.
+ * @param {object} slothlet - The instance.
+ * @returns {{wrapper: object, ceiling: object|undefined}|null} The identity, or null when the code running is not a
+ *   loading file's own.
+ * @internal
+ */
+function runtime_loadingIdentity(slothlet) {
+	const loader = slothlet?.processors?.loader;
+	if (makeLoadingLeaf === null || typeof loader?.isLoading !== "function" || !loader.isLoading()) return null;
+	const load = runtime_loadingFileRunning(slothlet);
+	if (load === null || !load.paths?.length) return null;
+	const built = runtime_leavesAtFile(slothlet, load.path, null, load.moduleID || null);
+	const module = built.length ? runtime_fileModuleOf(built) : [];
+	if (module.length === 1) return { wrapper: module[0], ceiling: undefined };
+	let leaves = WeakMapMethods.get(LOADING_LEAVES, load);
+	if (leaves === undefined) {
+		leaves = mapList(load.paths, (path) => makeLoadingLeaf(slothlet, path, load.moduleID, load.path));
+		WeakMapMethods.set(LOADING_LEAVES, load, leaves);
+	}
+	return { wrapper: leaves[0], ceiling: leaves.length > 1 ? Reflect.apply(combineCeilings, undefined, copyList(leaves, 1)) : undefined };
+}
+
+/**
  * A helper file of an instance's being evaluated for the first time, during the load of a file that imports it: the
  * paths of every api file importing it, directly or through other helpers, as the import record has them (#742). An
  * importing file still loading answers its load's paths (see `Loader#loadingFile`), one already built its module path.
@@ -7289,6 +7340,8 @@ export function internals(consumer) {
 		runtime_frameInstanceTag,
 		runtime_loadingFileRunning,
 		runtime_loadingHelper,
+		runtime_loadingIdentity,
+		setLoadingLeafMaker,
 		setApiValueCheck,
 		setHandedOutCheck,
 		setHandedArguments,

@@ -265,6 +265,7 @@ export class OwnershipManager extends ComponentBase {
 		/** @type {Map<string, Array<object>>} */
 		this.pathToModule = new Map(); // apiPath → Array<{moduleID, source, timestamp, value}>
 		this._unregisteredModules = new Set(); // moduleIDs that have been explicitly unregistered
+		this.pendingMounts = new Map(); // moduleID → where an add in flight is mounting it
 		this.moduleEndpoints = new Map(); // moduleID → mount endpoint (e.g. ".", "lib.config")
 		/** @type {Map<string, Set<string>>} */
 		this.moduleMounts = new Map(); // moduleID → every live mount endpoint (a host may mount one id at several paths, #625)

@@ -880,13 +880,7 @@ function followModuleObject(wrapper, target, prop, integrity = true) {
 	// A node of a run's tree holds what the run reads: the tree as of the run's start and what the run wrote since.
 	if (inRunTree(wrapper)) return;
 	if (prop !== undefined && typeof prop !== "string") return;
-	if (
-		internal.followingModule ||
-		internal.integritySyncing ||
-		wrapper.____slothlet.____buildDepth > 0 ||
-		MapMethods.has(FRAMEWORK_WRITES, wrapper)
-	)
-		return;
+	if (internal.followingModule || internal.integritySyncing || MapMethods.has(FRAMEWORK_WRITES, wrapper)) return;
 	if (!Reflect.isExtensible(target)) return;
 	const object = moduleObjectOf(wrapper);
 	if (object === null) return;
@@ -2084,13 +2078,7 @@ export function NodesLayer(Base) {
 				const wrapper = this;
 				const internal = wrapper.____slothletInternal;
 				if (internal.moduleObject === null || internal.moduleObject === undefined || inRunTree(wrapper)) return;
-				if (
-					internal.followingModule ||
-					internal.integritySyncing ||
-					wrapper.____slothlet.____buildDepth > 0 ||
-					MapMethods.has(FRAMEWORK_WRITES, wrapper)
-				)
-					return;
+				if (internal.followingModule || internal.integritySyncing || MapMethods.has(FRAMEWORK_WRITES, wrapper)) return;
 				if (!Reflect.isExtensible(target)) return;
 				const object = moduleObjectOf(wrapper);
 				if (object === null || Reflect.isExtensible(object)) return;

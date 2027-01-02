@@ -117,6 +117,9 @@ import {
 	RECORD_OPERATION,
 	SILENT_BUILD,
 	IN_BUILD,
+	IN_OPERATION,
+	OUTSIDE_OPERATION,
+	RUN_OPERATION,
 	TREE_WRITE,
 	untrackRunStores,
 	whenIdle,
@@ -240,6 +243,13 @@ const BUILD_MARK = Symbol("slothlet.buildMark");
  * @private
  */
 const LOAD_AS_MARK = Symbol("slothlet.loadAs");
+
+/**
+ * The mark of one of the framework's own operations in a run (see {@link RUN_OPERATION}).
+ * @type {symbol}
+ * @private
+ */
+const OPERATION_MARK = Symbol("slothlet.operation");
 
 /**
  * The async runtime's flows of {@link BUILD_MARK} and {@link LOAD_AS_MARK}: one AsyncLocalStorage each, made on its
@@ -4035,6 +4045,44 @@ class Slothlet {
 	}
 
 	/**
+	 * [RUN_OPERATION] - Run one of the framework's own operations in a flow that carries its mark, and close the mark
+	 * once it settles: work module code began meanwhile keeps the flow, and the mark then tells it nothing.
+	 * @template T
+	 * @param {function(): Promise<T>} operation - The operation.
+	 * @returns {Promise<T>} What it resolves to.
+	 * @internal
+	 */
+	async [RUN_OPERATION](operation) {
+		const mark = { of: this, closed: false };
+		try {
+			return await runMarked(this, OPERATION_MARK, mark, operation);
+		} finally {
+			mark.closed = true;
+		}
+	}
+
+	/**
+	 * [IN_OPERATION] - Whether the calling code is part of one of the framework's own operations in a run.
+	 * @returns {boolean} True in one that is still going on.
+	 * @internal
+	 */
+	[IN_OPERATION]() {
+		const mark = markOf(this, OPERATION_MARK);
+		return mark !== undefined && mark !== null && mark.of === this && mark.closed === false;
+	}
+
+	/**
+	 * [OUTSIDE_OPERATION] - Run the host's code an operation calls outside the operation's flow.
+	 * @template T
+	 * @param {function(): T} code - The code.
+	 * @returns {T} What it returns.
+	 * @internal
+	 */
+	[OUTSIDE_OPERATION](code) {
+		return this[IN_OPERATION]() ? runMarked(this, OPERATION_MARK, null, code) : code();
+	}
+
+	/**
 	 * [COPY_SOURCE_URL] - What a build for a run tells the loader (see {@link Slothlet#buildCopy}): for a copy, the
 	 * loader of the copied tree, whose URLs and CommonJS namespaces the copy takes so it uses the very modules the copied
 	 * tree uses; for a run's own reload or restart, the stamp that has every file read again; null otherwise.
@@ -4356,7 +4404,9 @@ class Slothlet {
 		const oldApiState = oldHandlers.apiManager?.state ?? null;
 
 		// What was written onto the tree's nodes at runtime, which the reloaded tree keeps (#707).
-		const runtimeWrites = this.#runtimeWritesOf(this.api);
+		// With a window open, that is read once the new copy is built (see below): calls go on writing to the tree the
+		// instance has meanwhile, and what they write is kept too.
+		const writesBefore = window === null ? this.#runtimeWritesOf(this.api) : null;
 
 		// 2. Clear CommonJS module caches to force re-import
 		await this._clearModuleCaches();
@@ -4463,6 +4513,8 @@ class Slothlet {
 
 		// What was written onto the tree's nodes at runtime goes back onto the reloaded tree's nodes at the same paths, over
 		// what the modules export there, as a reload by path keeps it (#707). Only restart() drops it.
+		// Nothing awaits between this and the swap, so no write falls between the two.
+		const runtimeWrites = writesBefore ?? this.#runtimeWritesOf(replacedApi);
 		this.#keepRuntimeWrites(this.api, runtimeWrites);
 		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
 

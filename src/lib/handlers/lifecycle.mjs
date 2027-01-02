@@ -24,7 +24,7 @@
 import { ComponentBase } from "#factories/component-base";
 import { segmentsOf } from "#helpers/segments";
 import { getInstanceToken } from "#handlers/lifecycle-token";
-import { FORK, SILENT_BUILD, writeTarget } from "#helpers/flow-stores";
+import { FORK, OUTSIDE_OPERATION, SILENT_BUILD, writeTarget } from "#helpers/flow-stores";
 import { internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
 import {
 	ArrayMethods,
@@ -413,6 +413,20 @@ export class Lifecycle extends ComponentBase {
 	}
 
 	/**
+	 * Call the host's subscriber as the host's code: one called in the middle of an `add()` or a `reload()` a run makes is
+	 * no part of that operation.
+	 * @param {function(object): *} settle - Calls the subscriber.
+	 * @param {object} data - The event.
+	 * @returns {*} What it returns.
+	 * @private
+	 */
+	#callHost(settle, data) {
+		const slothlet = this.slothlet;
+		if (typeof slothlet?.[OUTSIDE_OPERATION] !== "function") return settle(data);
+		return slothlet[OUTSIDE_OPERATION](() => settle(data));
+	}
+
+	/**
 	 * Notify a set of handlers, awaiting any async ones and isolating handler errors (shared by
 	 * emit + emitInternal).
 	 * @param {Set<Function>|undefined} handlers - The subscriber set for the event, if any.
@@ -447,7 +461,7 @@ export class Lifecycle extends ComponentBase {
 					? this.#invokeAs(settle, reader, [this.#viewFor(data, reader, nodes)])
 					: internal
 						? settle(data, token)
-						: settle(data);
+						: this.#callHost(settle, data);
 				if (settled) {
 					listPush(
 						handlerPromises,
