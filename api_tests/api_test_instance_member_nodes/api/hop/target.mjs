@@ -14,7 +14,7 @@
  */
 
 /**
- * The leaf an instance member's `hop()` calls, so the leaf's `metadata.caller()` names the member's full path.
+ * The leaf a member's `hop()` calls, so the leaf's `metadata.caller()` names who the member runs as.
  * @returns {string} The caller's api path joined, or `none`.
  * @module api_test_instance_member_nodes.api.hop.target
  */

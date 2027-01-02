@@ -344,6 +344,8 @@ let reservedKeysOwn,
 	defineProxyInspect,
 	UnifiedWrapper,
 	isClassInstance,
+	codeNodeOf,
+	codeCeilingOf,
 	resolveWrapper,
 	registerProxy,
 	adoptAccessor,
@@ -1011,10 +1013,10 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 				impl,
 				thisArg,
 				targetArgs,
-				wrapper,
+				codeNodeOf(wrapper),
 				true,
 				false,
-				null,
+				codeCeilingOf(wrapper),
 				entryIdentity,
 				true
 			);
@@ -1931,6 +1933,8 @@ function definedValueNode(wrapper, target, prop, descriptor) {
 	const wrappedInternal = wrapped === null || wrapped === undefined ? null : resolveWrapper(wrapped);
 	if (!wrappedInternal) return null;
 	wrappedInternal.____slothletInternal.userAssigned = true;
+	// The writer's member, not one the value under a layer holds.
+	wrappedInternal.____slothletInternal.codeNode = undefined;
 	return wrapped;
 }
 
@@ -2032,6 +2036,8 @@ export function TrapsLayer(Base) {
 					layerMemberOut
 				});
 				Base.linkLayer(this, (methods, registered) => {
+					codeNodeOf = methods.code.nodeOf;
+					codeCeilingOf = methods.code.ceilingOf;
 					isModuleProxy = methods.is.moduleProxy;
 					runMirrored = methods.membrane.runMirrored;
 					ordinaryKeyOrder = methods.ordinary.keyOrder;
@@ -3602,10 +3608,10 @@ export function TrapsLayer(Base) {
 													runImpl,
 													effectiveThisArg,
 													args,
-													wrapper,
+													codeNodeOf(wrapper),
 													true,
 													false,
-													null,
+													codeCeilingOf(wrapper),
 													___entryIdentity,
 													true
 												)
@@ -3771,10 +3777,10 @@ export function TrapsLayer(Base) {
 														runImpl,
 														effectiveThisArg,
 														args,
-														wrapper,
+														codeNodeOf(wrapper),
 														true,
 														false,
-														null,
+														codeCeilingOf(wrapper),
 														___entryIdentity,
 														true,
 														undefined,
@@ -3868,10 +3874,10 @@ export function TrapsLayer(Base) {
 									runImpl,
 									effectiveThisArg,
 									args,
-									wrapper,
+									codeNodeOf(wrapper),
 									true,
 									false,
-									null,
+									codeCeilingOf(wrapper),
 									___entryIdentity,
 									true,
 									undefined,

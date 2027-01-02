@@ -63,7 +63,7 @@ class K {
 		this.box = { s: "SWAPPED" };
 	}
 	/**
-	 * Calls another api leaf, so that leaf's `metadata.caller()` names this member's full path.
+	 * Calls another api leaf, so that leaf's `metadata.caller()` names who this member runs as.
 	 * @returns {Promise<*>} What the leaf answers.
 	 */
 	hop() {
@@ -122,7 +122,7 @@ export function makePlain() {
 			this.box = { s: "SWAPPED" };
 		},
 		/**
-		 * Calls another api leaf, so that leaf's `metadata.caller()` names this member's full path.
+		 * Calls another api leaf, so that leaf's `metadata.caller()` names who this member runs as.
 		 * @returns {Promise<*>} What the leaf answers.
 		 */
 		hop() {

@@ -2380,6 +2380,47 @@ function isModuleStandIn(value) {
 }
 
 /**
+ * The node a member's code belongs to when it is not the member's own (see {@link codeNodeOf}): the node a composition
+ * layer stands behind when the layer forwards the member to the value under it, that node's own holder for what lies
+ * below, and none for any other member (a named export the layer holds itself, a plain object's member).
+ * @param {UnifiedWrapper} parent - The node holding the member.
+ * @param {PropertyKey} key - The member's key.
+ * @returns {UnifiedWrapper|undefined} The node, or undefined when the member's code is its own.
+ * @private
+ */
+function codeHolderOf(parent, key) {
+	const above = parent.____slothletInternal;
+	return above.codeNode ?? (layerForwards(above.impl, key) ? parent : undefined);
+}
+
+/**
+ * The node a node's code runs as, which is who it is named as when it calls on: the node itself, or, for a member the
+ * value under a composition layer holds, the node that value stands behind, since a class instance's methods are
+ * enforced as the module that made it (#1437). The call itself is still checked at the member's own path.
+ * @param {UnifiedWrapper} wrapper - The node whose code runs.
+ * @returns {UnifiedWrapper} The node its code runs as.
+ * @private
+ */
+function codeNodeOf(wrapper) {
+	return wrapper.____slothletInternal.codeNode ?? wrapper;
+}
+
+/**
+ * The node that has to be allowed everything beside {@link codeNodeOf} when a node's code runs: the member's own node
+ * where the value holding it is a function or an array, whose members have a path of their own, and none for a class
+ * instance's member or a node whose code runs as itself.
+ * @param {UnifiedWrapper} wrapper - The node whose code runs.
+ * @returns {UnifiedWrapper|null} The ceiling its code runs under.
+ * @private
+ */
+function codeCeilingOf(wrapper) {
+	const holder = wrapper.____slothletInternal.codeNode;
+	if (holder === undefined) return null;
+	const value = layerUnderlying(holder.____slothletInternal.impl);
+	return typeof value === "function" || Arrays.isArray(value) ? wrapper : null;
+}
+
+/**
  * Whether a value is a Proxy of a module's own, whose traps are that module's code: not one of slothlet's (an api
  * node, a per-reader view, a stand-in, a version dispatcher, a class-instance wrapper), and for a composition layer,
  * one whose underlying value is such a Proxy. Nothing of the value runs.
@@ -4516,6 +4557,7 @@ export function ValuesLayer(Base) {
 					fixedReadOnly: isFixedReadOnly,
 					refusal: isRefusal
 				});
+				Base.define("code", { holderOf: codeHolderOf, nodeOf: codeNodeOf, ceilingOf: codeCeilingOf });
 				Base.define("has", { internalSlots: hasInternalSlots });
 				Base.define("ordinary", { keyOrder: ordinaryKeyOrder });
 				Base.define("inherited", { engineMember: inheritedEngineMember, private: inheritedPrivate, atStart: inheritedAtStart });

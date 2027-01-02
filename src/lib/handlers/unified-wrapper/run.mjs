@@ -169,6 +169,8 @@ let trustedRootOwn,
 	isSlothletValue,
 	moduleProxyRoute,
 	makerOf,
+	codeNodeOf,
+	codeCeilingOf,
 	makerInstanceID,
 	resolveWrapper,
 	viewAccessor,
@@ -3975,9 +3977,9 @@ function runAsMakerRaw(owner, fn, thisArg = undefined, args = [], attribute = tr
 	// value handed out records its definer and grants nothing: the caller running it, read now, is its ceiling, so every
 	// access has to be allowed for both (#726). A node's own code (an accessor or a Proxy export of an api object, `new`
 	// on an exported class) is checked as a call of its node, and runs as that call does, under no ceiling of its caller.
-	const ceiling = asNode ? null : outerCallerCeiling(contextManager, instanceID, owner.____slothlet, origin);
+	const ceiling = asNode ? codeCeilingOf(owner) : outerCallerCeiling(contextManager, instanceID, owner.____slothlet, origin);
 	return readOnBehalf(undefined, () =>
-		contextManager.runInContext(instanceID, fn, thisArg, args, owner, true, false, ceiling, null, attribute, true)
+		contextManager.runInContext(instanceID, fn, thisArg, args, codeNodeOf(owner), true, false, ceiling, null, attribute, true)
 	);
 }
 
@@ -8700,6 +8702,8 @@ export function RunLayer(Base) {
 				});
 				Base.define("is", { callerLocked: isCallerLocked });
 				Base.linkLayer(this, (methods, registered) => {
+					codeNodeOf = methods.code.nodeOf;
+					codeCeilingOf = methods.code.ceilingOf;
 					reconcileMade = methods.membrane.reconcileMade;
 					uncross = methods.membrane.uncross;
 					STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
@@ -8812,7 +8816,11 @@ export function RunLayer(Base) {
 						// when it was already a wrapper) — its null/undefined/opaque/cycle returns are excluded
 						// by that guard. So `wrappedInternal` is always truthy; the else can't be reached.
 						/* v8 ignore else - wrappedInternal is always a resolved wrapper here (see above); the else is unreachable */
-						if (wrappedInternal) wrappedInternal.____slothletInternal.userAssigned = true;
+						if (wrappedInternal) {
+							wrappedInternal.____slothletInternal.userAssigned = true;
+							// The writer's member, not one the value under a layer holds.
+							wrappedInternal.____slothletInternal.codeNode = undefined;
+						}
 						stored = wrapped;
 					}
 				}

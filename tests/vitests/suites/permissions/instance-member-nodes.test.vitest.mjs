@@ -72,20 +72,21 @@ const MEMBERS = ["box", "nested", "hoc", "list", "str", "map", "fn", "m", "g", "
 
 /**
  * The layouts whose members sit behind the layer, with the segments of the node each reads. `lazy` marks a layout the
- * bug shape reaches in lazy mode only.
- * @type {Array<{name: string, node: Array<string>, lazy?: boolean}>}
+ * bug shape reaches in lazy mode only. `runsAsNode` names the modes in which the instance sits behind the layer, so its
+ * methods run as the node itself (docs/PERMISSIONS.md: as the module that made the instance).
+ * @type {Array<{name: string, node: Array<string>, lazy?: boolean, runsAsNode?: Array<string>}>}
  */
 const LAYOUTS = [
-	{ name: "self-named (ns/ns)", node: ["ns"] },
-	{ name: "addapi with a sibling", node: ["sib"] },
-	{ name: "addapi alone", node: ["solo"], lazy: true },
-	{ name: "beside a named export", node: ["named", "other"] },
+	{ name: "self-named (ns/ns)", node: ["ns"], runsAsNode: ["eager", "lazy"] },
+	{ name: "addapi with a sibling", node: ["sib"], runsAsNode: ["eager", "lazy"] },
+	{ name: "addapi alone", node: ["solo"], lazy: true, runsAsNode: ["lazy"] },
+	{ name: "beside a named export", node: ["named", "other"], runsAsNode: ["eager", "lazy"] },
 	{ name: "beside a built-in default", node: ["mapdef", "map", "inst"] },
 	{ name: "own prototype", node: ["ownproto", "own"] },
-	{ name: "frozen instance", node: ["frozen"] },
+	{ name: "frozen instance", node: ["frozen"], runsAsNode: ["eager", "lazy"] },
 	{ name: "the module's own Proxy", node: ["proxied"] },
-	{ name: "mounted self-named", node: ["mt", "sub"] },
-	{ name: "mounted inner self-named", node: ["mt", "sub", "in"] }
+	{ name: "mounted self-named", node: ["mt", "sub"], runsAsNode: ["eager", "lazy"] },
+	{ name: "mounted inner self-named", node: ["mt", "sub", "in"], runsAsNode: ["eager", "lazy"] }
 ];
 
 /**
@@ -547,11 +548,12 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 		});
 
 		it.each(nodes.filter((layout) => layout.node[0] !== "proxied"))(
-			"a member calling another leaf names its own full path, $name",
+			"a member calling another leaf names who it runs as, $name",
 			async (layout) => {
 				const api = await boot(config);
 				const node = await nodeAt(api, layout.node);
-				expect(await node.hop()).toEqual(`${layout.node.join(".")}.hop`);
+				const path = layout.node.join(".");
+				expect(await node.hop()).toEqual(layout.runsAsNode?.includes(config.mode) ? path : `${path}.hop`);
 			}
 		);
 	});
