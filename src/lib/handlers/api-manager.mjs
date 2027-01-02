@@ -2624,6 +2624,8 @@ export class ApiManager extends ComponentBase {
 		// A node removed from the tree, its module still mounted elsewhere (a node of the base tree), is gone all the same.
 		if (callerWrapper?.____slothletInternal?.removed === true && callerWrapper.____slothlet === this.slothlet) return true;
 		if (callerWrapper?.____slothlet === this.slothlet && this.isRestartReplaced(callerWrapper)) return true;
+		// A file's top level, as the file loads: its module may not be registered yet, and is not gone (#1716).
+		if (callerWrapper?.____slothletInternal?.loading?.() === true) return false;
 		if (!callerWrapper?.____slothletInternal?.moduleID) return false;
 		// Code of another instance is not this instance's to judge: this instance holds no record of its module.
 		if (callerWrapper.____slothlet !== this.slothlet) return false;

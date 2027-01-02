@@ -98,7 +98,7 @@ const {
 	noteModuleRoot,
 	refuseLeafEdge
 } = instanceImportsInternals("lib/processors/loader");
-const { createModuleLoad } = framePlacementInternals("lib/processors/loader");
+const { createModuleLoad, runtime_frameInstanceTag, runtime_frameReloadStamp } = framePlacementInternals("lib/processors/loader");
 
 /**
  * Whether a file or folder name is hidden from the api scan by default: it starts with `.` or `__`
@@ -646,14 +646,14 @@ export class Loader extends ComponentBase {
 	 */
 	loadingFile(path, mount = null, location = null) {
 		let found = null;
-		const stamp = location === null ? undefined : regExpStamp(location);
+		const stamp = location === null || runtime_frameInstanceTag(location) === null ? undefined : runtime_frameReloadStamp(location);
 		for (const entry of setValues(this.#loadingFiles)) {
 			// A TypeScript file runs from its compiled copy, not its source: its code's location names the copy the URL imports.
 			if (entry.path !== path && (entry.url === null || toComparablePath(entry.url) !== path)) continue;
 			if (mount !== null && entry.moduleID !== mount) continue;
 			// A copy that has not named its URL yet has not started evaluating: no frame with a location is its top level.
 			if (location !== null && entry.url === null) continue;
-			if (stamp !== undefined && (entry.url === null || regExpStamp(entry.url) !== stamp)) continue;
+			if (stamp !== undefined && entry.stamp !== stamp) continue;
 			if (found) return null;
 			found = entry;
 		}
@@ -669,6 +669,18 @@ export class Loader extends ComponentBase {
 	 */
 	isLoading() {
 		return SetMethods.size(this.#loadingFiles) > 0;
+	}
+
+	/**
+	 * Whether one of this loader's loads still runs (see {@link Loader#loadingFile}).
+	 * @param {object} entry - The load.
+	 * @returns {boolean} True until it ends.
+	 * @public
+	 * @example
+	 * loader.runsLoad(loader.loadingFile("/app/api/sync.mjs")); // true while sync.mjs loads
+	 */
+	runsLoad(entry) {
+		return SetMethods.has(this.#loadingFiles, entry);
 	}
 
 	/**
@@ -1998,16 +2010,4 @@ export class Loader extends ComponentBase {
 
 		return exports;
 	}
-}
-
-/**
- * The reload stamp a module URL carries, null for the file's first load, and undefined for a location that names no
- * instance copy (a plain path, which says nothing of which load it belongs to).
- * @param {string} location - A module URL or a frame's location.
- * @returns {string|null|undefined} The stamp.
- * @private
- */
-function regExpStamp(location) {
-	if (!RegExpMethods.exec(/[?&]slothlet_instance=/, location)) return undefined;
-	return RegExpMethods.exec(/[?&]_reload=([^&#:)\s]+)/, location)?.[1] ?? null;
 }

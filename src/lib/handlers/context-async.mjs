@@ -4212,6 +4212,18 @@ export class AsyncContextManager {
 	}
 
 	/**
+	 * Whether the flow running now was started by a file's load: its store is the load's, or was made from it, and so
+	 * carries the load's record (see {@link AsyncContextManager#runModuleLoad}).
+	 * @returns {boolean|undefined} The answer, or undefined where no store is kept (a browser).
+	 * @internal
+	 * @example
+	 * contextManager.runsLoadFlow(); // false in the host's own flow, whichever file awaits its promise
+	 */
+	runsLoadFlow() {
+		return this.als ? this.als.getStore()?.[GENERATION_RECORD] !== undefined : undefined;
+	}
+
+	/**
 	 * The call record a store's flow is executing, when it is the call the store names.
 	 * @param {object} store - A context store.
 	 * @returns {object|null} The record, or null.

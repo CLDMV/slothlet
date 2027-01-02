@@ -19,8 +19,8 @@
  * or an allow rule on that path, refused under a deny rule on it, and not reached by a rule on the file's leaves alone.
  * The same holds on both runtimes, eager and lazy, for a call into a leaf of another module and of the file's own
  * module, and for a call made after a top-level `await`. A package's code, a host file's or a lib file's between the
- * file's code and the call acts for the file's code, after an `await` in it too (past 1024 frames of it the call is
- * refused); a leaf it calls runs as itself, a leaf the host added included, and so does a lib file's function a leaf
+ * file's code and the call acts for the file's code, after an `await` in it too, however deep it goes;
+ * a leaf it calls runs as itself, a leaf the host added included, and so does a lib file's function a leaf
  * runs. Code the top level hands a leaf runs under that leaf's call as well, and a leaf's own function
  * it hands over is checked for its path. Another instance's copy of the file is never decided as this instance's load.
  *
@@ -329,15 +329,14 @@ describe.each(rows)("a call a file's top level makes as it loads > $runtime / $m
 			expect(globalThis[LOG]).toEqual(["S"]);
 		});
 
-		it("is refused past 1024 frames of such code, whatever the rules", async () => {
+		it("acts for the file past 1024 frames of such code too", async () => {
 			await writeRelays();
 			await build(topLevel([`answer = await globalThis.${RELAY}.deep(1100);`]), []);
 			expect(await api.mnt.q.w.f()).toBe(true);
-			expect(globalThis[LOG]).toEqual(["PERMISSION_DENIED:null"]);
+			expect(globalThis[LOG]).toEqual(["S"]);
 		});
 
-		// While the file's load waits on an `await`, the host's own call is the host's, however deep its code goes: only a
-		// call made in the load's own flow is refused past 1024 frames.
+		// While the file's load waits on an `await`, the host's own call is the host's, however deep its code goes.
 		it("a call the host makes while the load waits is the host's, past 1024 frames too", async () => {
 			await writeRelays();
 			writeFileSync(
