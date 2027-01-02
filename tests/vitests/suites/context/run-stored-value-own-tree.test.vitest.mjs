@@ -547,6 +547,212 @@ describe.each(CONFIGS)(
 					]);
 				}
 			);
+
+			/**
+			 * Open a run with a tree of its own and keep it open: `view` is its view, `inside` runs a step in it.
+			 * @returns {Promise<{view: object, inside: function(function(object): *): Promise<*>, close: function(): Promise<void>}>}
+			 *   The run.
+			 */
+			async function openRun() {
+				const steps = [];
+				let wake;
+				let woken = new Promise((resolve) => (wake = resolve));
+				let opened;
+				const ready = new Promise((resolve) => (opened = resolve));
+				let closing = false;
+				const running = api.slothlet.context.run.self({}, async (v) => {
+					await ownTree();
+					opened(v);
+					while (!closing || steps.length !== 0) {
+						if (steps.length === 0) await woken;
+						woken = new Promise((resolve) => (wake = resolve));
+						while (steps.length !== 0) {
+							const { step, resolve, reject } = steps.shift();
+							try {
+								resolve(await step(v));
+							} catch (error) {
+								reject(error);
+							}
+						}
+					}
+				});
+				const view = await Promise.race([ready, running]);
+				return {
+					view,
+					inside: (step) =>
+						new Promise((resolve, reject) => {
+							steps.push({ step, resolve, reject });
+							wake();
+						}),
+					close: async () => {
+						closing = true;
+						wake();
+						await running;
+					}
+				};
+			}
+
+			it("an object held in two places reads as of the start through both once the host changed it before any read", async () => {
+				await load();
+				const shared = { n: 1, deep: { d: 1 }, list: [1] };
+				for (const holder of [api, api.data]) holder.hosted = { p: { m: shared }, q: { m: shared } };
+				const run = await openRun();
+				for (const holder of [api, api.data]) {
+					holder.hosted.p.m.n = 2;
+					holder.hosted.q.m.deep.d = 2;
+					holder.hosted.q.m.list.push(2);
+				}
+				const read = (h) => [
+					h.q.m.n,
+					h.p.m.n,
+					h.p.m.deep.d,
+					h.q.m.list.length,
+					h.p.m === h.q.m,
+					h.p.m === h.p.m,
+					h.q.m.deep === h.p.m.deep
+				];
+				const seen = await run.inside((v) => [read(v.hosted), read(v.data.hosted)]);
+				const written = await run.inside((v) => {
+					v.hosted.q.m.n = 9;
+					return [v.hosted.p.m.n, v.hosted.q.m.n];
+				});
+				await run.close();
+				const want = [1, 1, 1, 1, true, true, true];
+				expect(seen).toEqual([want, want]);
+				expect(written).toEqual([9, 9]);
+				expect([shared.n, shared.deep.d, shared.list.length]).toEqual([2, 2, 3]);
+			});
+
+			it("a second host change before the first read still leaves the run its start value", async () => {
+				await load();
+				api.hosted = { m: { n: 1, kept: 1 } };
+				api.data.hosted = { m: { n: 1, kept: 1 } };
+				const run = await openRun();
+				for (const n of [2, 3]) {
+					for (const holder of [api, api.data]) {
+						holder.hosted.m.n = n;
+						holder.hosted.m[`added${n}`] = n;
+						delete holder.hosted.m.kept;
+					}
+					// A run opened between the two changes starts a new window for the second.
+					await api.slothlet.context.run.self({}, () => {});
+				}
+				const seen = await run.inside((v) => [{ ...v.hosted.m }, { ...v.data.hosted.m }]);
+				await run.close();
+				expect(seen).toEqual([
+					{ n: 1, kept: 1 },
+					{ n: 1, kept: 1 }
+				]);
+				expect([api.hosted.m.n, api.data.hosted.m.n]).toEqual([3, 3]);
+			});
+
+			it("an object two open runs hold keeps each run's changes in it", async () => {
+				await load();
+				const make = () => ({ top: 1, m: { n: 1, gone: 1, list: [1] } });
+				api.hosted = make();
+				api.data.hosted = make();
+				const one = await openRun();
+				const two = await openRun();
+				for (const holder of [api, api.data]) {
+					holder.hosted.top = 2;
+					holder.hosted.m.n = 2;
+					holder.hosted.m.list.push(2);
+				}
+				const read = (h) => [h.top, h.m.n, "gone" in h.m, h.m.list.length, "extra" in h.m, Object.isFrozen(h.m)];
+				const inOne = await one.inside((v) =>
+					[v.hosted, v.data.hosted].map((h) => {
+						h.top = 7;
+						h.m.n = 7;
+						delete h.m.gone;
+						h.m.list.push(7, 7);
+						h.m.extra = 7;
+						Object.freeze(h.m);
+						return read(h);
+					})
+				);
+				const inTwo = await two.inside((v) => [read(v.hosted), read(v.data.hosted)]);
+				await one.close();
+				await two.close();
+				expect(inOne).toEqual([
+					[7, 7, false, 3, true, true],
+					[7, 7, false, 3, true, true]
+				]);
+				expect(inTwo).toEqual([
+					[1, 1, true, 1, false, false],
+					[1, 1, true, 1, false, false]
+				]);
+				expect([read(api.hosted), read(api.data.hosted)]).toEqual([
+					[2, 2, true, 2, false, false],
+					[2, 2, true, 2, false, false]
+				]);
+			});
+
+			it("a cycle the host assigned reads back as the cycle, as of the start", async () => {
+				await load();
+				const make = () => {
+					const o = { n: 1, m: { n: 1 } };
+					o.me = o;
+					o.m.up = o;
+					return o;
+				};
+				api.hosted = make();
+				api.data.hosted = make();
+				const run = await openRun();
+				for (const holder of [api, api.data]) {
+					holder.hosted.m.n = 2;
+					holder.hosted.n = 2;
+				}
+				const read = (h) => [h.m.up.m.n, h.me.me.n, h.me === h, h.m.up === h, h.m.up.m === h.m];
+				const seen = await run.inside((v) => [read(v.hosted), read(v.data.hosted)]);
+				await run.close();
+				const want = [1, 1, true, true, true];
+				expect(seen).toEqual([want, want]);
+			});
+
+			it("a nested object the run never read is the object it holds when the run stores it, after the host changed it", async () => {
+				await load();
+				const deep = { n: 1 };
+				api.hosted = { m: { deep } };
+				const run = await openRun();
+				api.hosted.m.deep.n = 2;
+				const seen = await run.inside((v) => {
+					v.again = deep;
+					const same = v.again === v.hosted.m.deep;
+					const start = v.again.n;
+					v.again.n = 8;
+					return [same, start, v.hosted.m.deep.n];
+				});
+				await run.close();
+				expect(seen).toEqual([true, 1, 8]);
+				expect([deep.n, api.hosted.m.deep.n]).toEqual([2, 2]);
+			});
+
+			it("a nested object read first through the run's view from outside the run reads as of the start", async () => {
+				await load();
+				api.hosted = { early: { n: 1 }, late: { n: 1 } };
+				const run = await openRun();
+				const early = run.view.hosted.early.n;
+				api.hosted.early.n = 2;
+				api.hosted.late.n = 2;
+				const seen = [early, run.view.hosted.early.n, run.view.hosted.late.n];
+				const inside = await run.inside((v) => [v.hosted.early.n, v.hosted.late.n]);
+				await run.close();
+				expect(seen).toEqual([1, 1, 1]);
+				expect(inside).toEqual([1, 1]);
+			});
+
+			it("a very deep object the host assigned is carried into the run's tree", async () => {
+				await load();
+				const top = {};
+				let at = top;
+				for (let depth = 0; depth < 20000; depth++) at = at.next = {};
+				at.end = 1;
+				api.hosted = top;
+				const run = await openRun();
+				const seen = await run.inside((v) => [typeof v.hosted.next.next, "end" in v.hosted]);
+				await run.close();
+				expect(seen).toEqual(["object", false]);
+			});
 		});
 	}
 );
