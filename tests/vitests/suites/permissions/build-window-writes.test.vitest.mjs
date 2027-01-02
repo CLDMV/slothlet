@@ -25,7 +25,9 @@
  * read-only case: an assignment over a read-only member throws in the window as it does outside it. Three rows
  * after it carry the other half: the framework's own writes outside a build — the carry into a run's copy and the
  * put-back after a run — make a node the rules are checked on, so a denied module stays denied and a full run's
- * changes stay in the run.
+ * changes stay in the run. The loading-write half: a write a file's loading top level makes on the live runtime is
+ * refused as unattributed, as the async runtime refuses it (#2581), while a write the host makes in the window and
+ * an instance the loading file starts stay allowed.
  *
  * Fixture (written at run time): `store.mjs` is the module the rules deny a guest; `guest.mjs` reads through
  * `self`; `slow/thing.mjs` is the added module and waits on a gate while it loads (a top-level await), so the
@@ -51,6 +53,12 @@ export const held = 1;
 
 const DATA_SOURCE = `
 export const k = 1;
+export const obj = { top: 1, deep: { n: 1 }, gone: 1 };
+export const own = (key) => (key === "deep.n" ? obj.deep?.n : obj[key]);
+export const put = (value) => {
+	obj.store = value;
+	return "put";
+};
 `;
 
 const GUEST_SOURCE = `
@@ -74,6 +82,57 @@ export async function bumpStoreSecret(value) {
 
 const EXTRA_SOURCE = `
 export const e = 1;
+`;
+
+const WRITE_BODY = `
+const node = globalThis.LW_NODE, root = globalThis.LW_ROOT, kind = globalThis.LW_KIND;
+const tryWrite = (run) => {
+	try {
+		globalThis.LW_R.push(String(run()));
+	} catch (error) {
+		globalThis.LW_R.push(error.code ?? error.name);
+	}
+};
+if (node) {
+	if (kind === "set") tryWrite(() => Reflect.set(node, "store", 5));
+	if (kind === "object") tryWrite(() => Reflect.set(node, "store", { a: 5 }));
+	if (kind === "define") tryWrite(() => Reflect.defineProperty(node, "store", { value: 5, writable: true, enumerable: true, configurable: true }));
+	if (kind === "delete") tryWrite(() => Reflect.deleteProperty(node, "gone"));
+	if (kind === "root") tryWrite(() => Reflect.set(root, "fresh", 5));
+	if (kind === "hostfn") tryWrite(() => globalThis.LW_HOSTFN());
+	if (kind === "afterawait") {
+		await null;
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		tryWrite(() => Reflect.set(node, "store", 5));
+	}
+	if (kind === "wait") {
+		globalThis.LW_STARTED();
+		await globalThis.LW_GATE;
+	}
+}
+export const z = 1;
+`;
+
+const APP_SOURCE = `
+import slothlet from "@cldmv/slothlet";
+if (globalThis.LW_INNER) {
+	const inner = await slothlet({ base: globalThis.LW_INNER, mode: globalThis.LW_MODE, runtime: "live", silent: true, permissions: { mode: "on", policy: "allow", rules: [] } });
+	await inner.in.own();
+	try {
+		inner.in.k.n = 7;
+		inner.added = 1;
+		globalThis.LW_NESTED = [inner.in.k.n, await inner.in.own(), inner.added];
+	} catch (error) {
+		globalThis.LW_NESTED = error?.code ?? String(error);
+	}
+	await inner.slothlet.shutdown();
+}
+export const ok = 1;
+`;
+
+const INNER_SOURCE = `
+export const k = { n: 1 };
+export const own = () => k.n;
 `;
 
 const SLOW_SOURCE = `
@@ -100,12 +159,21 @@ export function secret() {
 }
 `;
 
+const BOOT = path.join(ROOT, "boot");
+const BOOT_LATER = path.join(ROOT, "boot-later");
+const APP = path.join(ROOT, "app");
+const INNER = path.join(ROOT, "inner");
+
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
 	mkdirSync(BASE, { recursive: true });
 	mkdirSync(path.join(BASE, "d1", "d2"), { recursive: true });
 	mkdirSync(SLOW, { recursive: true });
 	mkdirSync(EXTRA, { recursive: true });
+	mkdirSync(BOOT, { recursive: true });
+	mkdirSync(path.join(BOOT_LATER, "sub"), { recursive: true });
+	mkdirSync(APP, { recursive: true });
+	mkdirSync(INNER, { recursive: true });
 	writeFileSync(path.join(BASE, "store.mjs"), STORE_SOURCE);
 	writeFileSync(path.join(BASE, "data.mjs"), DATA_SOURCE);
 	writeFileSync(path.join(BASE, "guest.mjs"), GUEST_SOURCE);
@@ -114,6 +182,10 @@ beforeAll(() => {
 	writeFileSync(path.join(BASE, "vault.mjs"), VAULT_SOURCE);
 	writeFileSync(path.join(SLOW, "thing.mjs"), SLOW_SOURCE);
 	writeFileSync(path.join(EXTRA, "e.mjs"), EXTRA_SOURCE);
+	writeFileSync(path.join(BOOT, "boot.mjs"), WRITE_BODY);
+	writeFileSync(path.join(BOOT_LATER, "sub", "job.mjs"), WRITE_BODY);
+	writeFileSync(path.join(APP, "main.mjs"), APP_SOURCE);
+	writeFileSync(path.join(INNER, "in.mjs"), INNER_SOURCE);
 });
 
 afterAll(() => {
@@ -215,12 +287,10 @@ describe.each(CONFIGS)("a write while an add is in flight is checked (#1408) > $
 			silent: true,
 			mode,
 			runtime,
-			permissions: { mode: "on", policy: "allow", rules: [] },
-			// The row's setup fixes the member non-configurable, a close the default refuses (#1464): the option gives it back.
-			api: { mutations: { freeze: true } }
+			permissions: { mode: "on", policy: "allow", rules: [] }
 		});
 		await api.store;
-		Object.defineProperty(api.store, "fixed", { value: 1, writable: false, configurable: false });
+		Object.defineProperty(api.store, "fixed", { value: 1, writable: false, configurable: true });
 		expect(() => {
 			api.store.fixed = 2;
 		}).toThrow(TypeError);
@@ -312,5 +382,147 @@ describe.each(CONFIGS)("a write while an add is in flight is checked (#1408) > $
 		await api.slothlet.context.run({}, async () => api.mod.runset(4));
 		await api.slothlet.api.reload("store");
 		await expect(api.guest.read("w")).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+	});
+});
+
+describe.each([
+	{ mode: "eager", runtime: "live" },
+	{ mode: "lazy", runtime: "live" }
+])("a write a file's loading top level makes is refused (#2581) > $mode", ({ mode }) => {
+	let api;
+
+	afterEach(async () => {
+		for (const key of ["LW_NODE", "LW_ROOT", "LW_KIND", "LW_R", "LW_HOSTFN", "LW_STARTED", "LW_GATE", "LW_INNER", "LW_MODE", "LW_NESTED"])
+			delete globalThis[key];
+		api = await shutdownTestApi(api);
+	});
+
+	/**
+	 * Stand the write globals up for the loading top level, and add the boot folder whose file's top level makes
+	 * the write.
+	 * @param {string} kind - The write the loading top level makes (`WRITE_BODY`'s kinds).
+	 * @returns {Promise<string[]>} What the top level recorded: the write's answer, or the error's code.
+	 */
+	async function bootWrite(kind) {
+		await api.data.own("top");
+		globalThis.LW_NODE = api.data.obj;
+		globalThis.LW_ROOT = api;
+		globalThis.LW_HOSTFN = () => Reflect.set(globalThis.LW_NODE, "store", 5);
+		globalThis.LW_KIND = kind;
+		globalThis.LW_R = [];
+		await api.slothlet.api.add("boot", BOOT);
+		await api.boot.z;
+		return globalThis.LW_R;
+	}
+
+	/**
+	 * Read a member of the data node through the api and by the module's own function.
+	 * @param {string} key - The member's name.
+	 * @returns {Promise<[unknown, unknown]>} Both reads.
+	 */
+	async function reads(key) {
+		return [await api.data.obj[key], await api.data.own(key)];
+	}
+
+	it("a set at the loading top level is refused, and both reads are unchanged", { timeout: 60_000 }, async () => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime: "live", permissions: { mode: "on", policy: "allow", rules: [] } });
+		expect(await bootWrite("set")).toEqual(["LOOSE_SET_UNATTRIBUTED"]);
+		expect(await reads("store")).toEqual([undefined, undefined]);
+	});
+
+	it("a set of an object at the loading top level is refused, and both reads are unchanged", { timeout: 60_000 }, async () => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime: "live", permissions: { mode: "on", policy: "allow", rules: [] } });
+		expect(await bootWrite("object")).toEqual(["LOOSE_SET_UNATTRIBUTED"]);
+		expect(await reads("store")).toEqual([undefined, undefined]);
+	});
+
+	it("a defineProperty at the loading top level is refused, and both reads are unchanged", { timeout: 60_000 }, async () => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime: "live", permissions: { mode: "on", policy: "allow", rules: [] } });
+		expect(await bootWrite("define")).toEqual(["LOOSE_SET_UNATTRIBUTED"]);
+		expect(await reads("store")).toEqual([undefined, undefined]);
+	});
+
+	it("a delete at the loading top level is refused, and both reads are unchanged", { timeout: 60_000 }, async () => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime: "live", permissions: { mode: "on", policy: "allow", rules: [] } });
+		expect(await bootWrite("delete")).toEqual(["LOOSE_SET_UNATTRIBUTED"]);
+		expect(await reads("gone")).toEqual([1, 1]);
+	});
+
+	it("a write to a root member at the loading top level is refused", { timeout: 60_000 }, async () => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime: "live", permissions: { mode: "on", policy: "allow", rules: [] } });
+		expect(await bootWrite("root")).toEqual(["LOOSE_SET_UNATTRIBUTED"]);
+		expect(await api.fresh).toBeUndefined();
+	});
+
+	it("a write through a host function the top level calls is refused, and both reads are unchanged", { timeout: 60_000 }, async () => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime: "live", permissions: { mode: "on", policy: "allow", rules: [] } });
+		expect(await bootWrite("hostfn")).toEqual(["LOOSE_SET_UNATTRIBUTED"]);
+		expect(await reads("store")).toEqual([undefined, undefined]);
+	});
+
+	it("a write after an await in the top level is refused, and both reads are unchanged", { timeout: 60_000 }, async () => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime: "live", permissions: { mode: "on", policy: "allow", rules: [] } });
+		expect(await bootWrite("afterawait")).toEqual(["LOOSE_SET_UNATTRIBUTED"]);
+		expect(await reads("store")).toEqual([undefined, undefined]);
+	});
+
+	it("after the refused write, a reload of the file's module keeps the file's values", { timeout: 60_000 }, async () => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime: "live", permissions: { mode: "on", policy: "allow", rules: [] } });
+		expect(await bootWrite("delete")).toEqual(["LOOSE_SET_UNATTRIBUTED"]);
+		await api.slothlet.api.reload("data");
+		expect(await reads("gone")).toEqual([1, 1]);
+		expect(await reads("store")).toEqual([undefined, undefined]);
+	});
+
+	it("a subfolder file that loads after the add is done has its write refused too", { timeout: 60_000 }, async () => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime: "live", permissions: { mode: "on", policy: "allow", rules: [] } });
+		await api.data.own("top");
+		globalThis.LW_NODE = api.data.obj;
+		globalThis.LW_ROOT = api;
+		globalThis.LW_KIND = "set";
+		globalThis.LW_R = [];
+		await api.slothlet.api.add("boot-later", BOOT_LATER);
+		await api["boot-later"].sub.job.z;
+		expect(globalThis.LW_R).toEqual(["LOOSE_SET_UNATTRIBUTED"]);
+		expect(await reads("store")).toEqual([undefined, undefined]);
+	});
+
+	it("a write the host makes while an add waits is allowed", { timeout: 60_000 }, async () => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime: "live", permissions: { mode: "on", policy: "allow", rules: [] } });
+		await api.data.own("top");
+		globalThis.LW_NODE = api.data.obj;
+		globalThis.LW_ROOT = api;
+		globalThis.LW_KIND = "wait";
+		let openGate;
+		const started = new Promise((resolve) => {
+			globalThis.LW_STARTED = resolve;
+		});
+		globalThis.LW_GATE = new Promise((resolve) => {
+			openGate = resolve;
+		});
+		const adding = api.slothlet.api.add("boot", BOOT);
+		await Promise.race([
+			started,
+			new Promise((_, reject) => setTimeout(() => reject(new Error("the added module never reached its top level")), 15_000))
+		]);
+		api.data.obj.top = 9;
+		api.data.obj.nu = { a: 1 };
+		api.hostroot = 1;
+		delete api.data.obj.gone;
+		openGate();
+		await adding;
+		await api.boot.z;
+		expect(await reads("top")).toEqual([9, 9]);
+		expect(await reads("nu")).toEqual([{ a: 1 }, { a: 1 }]);
+		expect(await api.hostroot).toBe(1);
+		expect(await reads("gone")).toEqual([undefined, undefined]);
+	});
+
+	it("an instance a loading file starts may be written by that file", { timeout: 60_000 }, async () => {
+		globalThis.LW_INNER = INNER;
+		globalThis.LW_MODE = mode;
+		api = await slothlet({ base: APP, silent: true, mode, runtime: "live" });
+		await api.main.ok;
+		expect(globalThis.LW_NESTED).toEqual([7, 7, 1]);
 	});
 });
