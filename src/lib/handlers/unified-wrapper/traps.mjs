@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-28T10:36:48+00:00 (1798454208)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -345,6 +345,11 @@ let reservedKeysOwn,
 	resolveWrapper,
 	registerProxy,
 	adoptAccessor,
+	checkedAccessorHalves,
+	ownHalf,
+	unviewedHalf,
+	shellHalves,
+	runHeldHalf,
 	frameworkWrite,
 	givenAsIs,
 	givenViewOn,
@@ -383,7 +388,6 @@ let reservedKeysOwn,
 	HAS_INSTANCE_BY_IMPL,
 	selfHasInstance,
 	FUNCTION_HAS_INSTANCE,
-	ADOPTED_ACCESSORS,
 	isModuleStandIn,
 	moduleProxyRoute,
 	definesOnInstance,
@@ -1090,7 +1094,8 @@ function describeImplMember(wrapper, descriptor) {
 /**
  * Write a member of the module's object a node fronts, as the same assignment to the object does (#746). Only the
  * object's own members are touched: a new key becomes an ordinary member of it, and a setter the module has put there
- * since the node was built runs on the object as the module the node belongs to, never as the writer (#597).
+ * since the node was built runs on the object as the module the node belongs to, never as the writer (#597); a
+ * checking half one of the node's descriptions handed out decides at its call for whoever runs the write (#1470).
  * @param {UnifiedWrapper} wrapper - The node's wrapper.
  * @param {object} object - The module's object (see {@link moduleObjectOf}).
  * @param {PropertyKey} prop - The member's key.
@@ -1109,7 +1114,7 @@ function writeModuleObject(wrapper, object, prop, value) {
 	}
 	if ("value" in held) return held.writable === true && Reflect.defineProperty(object, prop, { __proto__: null, value });
 	if (typeof held.set !== "function") return false;
-	wrapper.___runAccessor(held.set, object, [value]);
+	runHeldHalf(wrapper, prop, held.set, object, [value]);
 	return true;
 }
 
@@ -1327,7 +1332,7 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 	if (accessor && accessor.proxy !== true) {
 		if (typeof accessor.descriptor.set !== "function") return false;
 		assertOwnedWrite(wrapper, prop);
-		wrapper.___runAccessor(accessor.descriptor.set, receiver, [value], false);
+		runHeldHalf(wrapper, prop, accessor.descriptor.set, receiver, [value], false);
 		return true;
 	}
 	const held =
@@ -1716,11 +1721,39 @@ function adoptObjectIntegrity(wrapper) {
 }
 
 /**
+ * The halves of an accessor descriptor defined on an api node at runtime, taken back to the halves the node holds
+ * before any route hands the definition on (#1470): a half the definition names that is a checking half this node's
+ * descriptions handed out for the same member goes back to the half it stands for (see {@link nodeOriginalHalf}), so
+ * a description given back defines the accessor it was handed out for, as at the root. A checking half of another
+ * node or member stays itself: never unwrapped, never adopted again. A half in its `self` view is taken out of the
+ * view first — a module's half is handed out as a member view, and the view comes off only in the trap. Everything
+ * else stays exactly the function that was written. The module's own object, a plain assigned object, the module's
+ * Proxy, a fronted node and a run's record all take the definition as turned back; the node's own store takes it
+ * adopted (see {@link adoptDefinedAccessor}), after the routes.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member's key.
+ * @param {PropertyDescriptor} descriptor - The descriptor being defined.
+ * @returns {PropertyDescriptor} The descriptor with its halves turned back.
+ * @private
+ *
+ * @example
+ * descriptor = restoreNodeHalf(wrapper, prop, descriptor);
+ */
+function restoreNodeHalf(wrapper, prop, descriptor) {
+	if (typeof descriptor?.get !== "function" && typeof descriptor?.set !== "function") return descriptor;
+	const named = { ...descriptor };
+	if (typeof named.get === "function") named.get = unviewedHalf(wrapper, prop, named.get);
+	if (typeof named.set === "function") named.set = unviewedHalf(wrapper, prop, named.set);
+	return named;
+}
+
+/**
  * An accessor descriptor defined on an api node at runtime, with its getter and setter adopted as the node's (#597):
  * defined by `Object.defineProperty` after the module loaded, it runs as an exported one does, never as whoever
  * reads it. A data descriptor, or a partial one changing only attributes, is returned as it is.
  * @param {object} wrapper - The node's wrapper.
- * @param {PropertyDescriptor} descriptor - The descriptor being defined.
+ * @param {PropertyDescriptor} descriptor - The descriptor being defined, with its halves turned back (see
+ *   {@link restoreNodeHalf}).
  * @returns {PropertyDescriptor} The descriptor to define.
  * @private
  */
@@ -1778,7 +1811,6 @@ export function TrapsLayer(Base) {
 					frontsLiveValue = methods.rules.frontsLiveValue;
 					isModuleStandIn = methods.is.moduleStandIn;
 					moduleProxyRoute = methods.is.moduleProxyRoute;
-					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
 					realClass = registered;
 					UnifiedWrapper = registered;
 					INSPECT_HOOKS = methods.values.INSPECT_HOOKS;
@@ -1911,6 +1943,11 @@ export function TrapsLayer(Base) {
 					WRAPPER_ANSWERED_PROPS = methods.uw.WRAPPER_ANSWERED_PROPS;
 					registerProxy = methods.values.registerProxy;
 					adoptAccessor = methods.materialize.adoptAccessor;
+					checkedAccessorHalves = methods.materialize.checkedAccessorHalves;
+					ownHalf = methods.nodes.ownHalf;
+					runHeldHalf = methods.materialize.runHeldHalf;
+					unviewedHalf = methods.materialize.unviewedHalf;
+					shellHalves = methods.materialize.shellHalves;
 					frameworkWrite = methods.framework.write;
 					givenAsIs = methods.given.asIs;
 					givenViewOn = methods.given.viewOn;
@@ -4250,7 +4287,12 @@ export function TrapsLayer(Base) {
 							!(redact && isReadRedacted(wrapper, prop, kept, access))
 						)
 							return { __proto__: null, ...ownDesc, value: readNode() };
-						return ownDesc;
+						// A member the target holds non-configurable is described as the target holds it: the engine requires
+						// the report to name the target's own halves, so the description of such a member cannot be left out
+						// or re-halved, and the decision of a half it hands out rides on the gates the node's own read and
+						// write of the member make. The engine's own check of a definition is answered the member as the
+						// target holds it, so a description given back stays the definition it was.
+						return engineCheck || asHeld || ownDesc.configurable === false ? ownDesc : checkedAccessorHalves(wrapper, prop, ownDesc);
 					}
 
 					// #446 (general form of #443): the branches below surface a property from the wrapper or the
@@ -4291,7 +4333,10 @@ export function TrapsLayer(Base) {
 							// The node keeps a member read-only on its own store, which only its traps write. What it reports is
 							// whether a write through the node is taken, as the module's object reports it (#749).
 							const described = virtualizeDescriptor(desc);
-							if (!("value" in described)) return described;
+							// The halves the description holds are the ones that decide at their call (#1470): a half a module takes
+							// from it checks who runs it, as the read and the assignment of the member are held to whoever makes them.
+							// A view asking for the member as it is held (every read of a module does, to tell a fixed one) takes no half.
+							if (!("value" in described)) return asHeld ? described : checkedAccessorHalves(wrapper, prop, described);
 							// A primitive member is held as a node of its own; its description holds the primitive, as a read of
 							// the member answers it.
 							const heldNode = resolveWrapper(described.value);
@@ -4416,7 +4461,10 @@ export function TrapsLayer(Base) {
 						// A member that is the node's own function, or an ancestor's, is described holding that node, as reading it gives.
 						const cycle = implDescriptor && "value" in implDescriptor ? nodeInCycle(wrapper, implDescriptor.value) : null;
 						if (cycle !== null) return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: cycle.___createProxy() });
-						if (implDescriptor !== null) return virtualizeDescriptor(describeImplMember(wrapper, implDescriptor));
+						if (implDescriptor !== null) {
+							const held = describeImplMember(wrapper, implDescriptor);
+							return virtualizeDescriptor(asHeld ? held : checkedAccessorHalves(wrapper, prop, held));
+						}
 					}
 
 					return undefined;
@@ -4879,13 +4927,15 @@ export function TrapsLayer(Base) {
 						// every one of them sets through its own setter.
 						const ownAccessor = Objects.getOwnPropertyDescriptor(wrapper, prop);
 						// A forward a node of a run's tree keeps to its live value would write the module's value: the node holds
-						// the write itself instead. A module's own accessor runs its setter on the node, as anywhere.
+						// the write itself instead. A module's own accessor runs its setter on the node, as anywhere. A member
+						// holding neither half of its own — a half of another node or member runs as whoever runs it (#1470) —
+						// is the forward's to answer as well: the run's own tree reads what the live value reads.
 						const forwardsToShared =
 							runTreeNode &&
 							ownAccessor !== undefined &&
 							!("value" in ownAccessor) &&
-							originalAccessor(ownAccessor).set === ownAccessor.set &&
-							originalAccessor(ownAccessor).get === ownAccessor.get;
+							!ownHalf(ownAccessor.get) &&
+							!ownHalf(ownAccessor.set);
 						// A full-isolation run's `self` writing a member a framework forward keeps to a live impl member (a
 						// class-instance member the host wrote, #589): the forward would land the write on the impl itself.
 						// It is kept in the run's record instead, as a write to a data member is (#1625) — the checks and the
@@ -5791,16 +5841,14 @@ export function TrapsLayer(Base) {
 							// closing an object keeps its getters and setters (#970): the halves the node describes, which run as the
 							// node's module. A member the node only reads through to its value (a field of a class instance written
 							// through the node) is described by halves of the framework's own, and is the data it reads.
-							const isNodeAccessor =
-								!isArrayAccessor &&
-								!("value" in descriptor) &&
-								(WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.get) || WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.set));
+							const isNodeAccessor = !isArrayAccessor && !("value" in descriptor) && (ownHalf(descriptor.get) || ownHalf(descriptor.set));
 							if (isNodeAccessor) {
+								const held = shellHalves(wrapper, key, descriptor);
 								Reflect.defineProperty(target, key, {
 									__proto__: null,
-									get: descriptor.get,
-									set: descriptor.set,
-									enumerable: descriptor.enumerable,
+									get: held.get,
+									set: held.set,
+									enumerable: held.enumerable,
 									configurable: true
 								});
 								continue;
@@ -5983,6 +6031,11 @@ export function TrapsLayer(Base) {
 							) {
 								refuseFixedObjectDefinition(wrapper.____slothlet, wrapper.____slothletInternal.apiPath, prop, descriptor.value);
 							}
+							// A definition naming a checking half of this node's member defines the half the node holds (#1470),
+							// before any route hands the definition on: the module's own Proxy a node fronts takes the definition
+							// as turned back, and a half of the taker's must not sit inside the member it defines (see
+							// restoreNodeHalf).
+							descriptor = restoreNodeHalf(wrapper, prop, descriptor);
 							// An object or function defined on the node is held as a node of its own, as one assigned to it is: what is
 							// read through it is gated at its own path and a write through it is held to its owner. The module's own
 							// object keeps the value itself.
