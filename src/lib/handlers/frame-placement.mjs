@@ -4705,12 +4705,19 @@ function runtime_replayable(frames) {
 
 /**
  * Each source's text and line starts, made once (see {@link runtime_sourceOf}): by script key and hash for a source the
- * loader recorded (a CommonJS scope's also by its text, which every copy of the same content shares), by file path for
- * one read another way.
+ * loader recorded, by file path for one read another way.
  * @type {Map<string, {text: string, starts: number[], names: Map<string, Set<string>>|null}|null>}
  * @private
  */
 const FILE_SOURCES = new Map();
+
+/**
+ * The source of each body a CommonJS scope's records share (see {@link runtime_sourceOf}): one per text, however many
+ * scripts name it.
+ * @type {WeakMap<object, {text: string, starts: number[], names: Map<string, Set<string>>|null}>}
+ * @private
+ */
+const BODY_SOURCES = new WeakMap();
 
 /**
  * Each leaf's source range in a source, as `[start, end)` offsets, or null (see {@link runtime_leafRange}): the last
@@ -4752,17 +4759,20 @@ function runtime_sourceOf(filePath, frame = null) {
 		const scriptID = `${frame.key}\u0000${frame.hash ?? ""}`;
 		const known = MapMethods.get(FILE_SOURCES, scriptID);
 		if (known) return known;
+		// A CommonJS scope's copy of a file keeps the text it ran in a body shared by every copy of the same content (see
+		// SCOPE_SCRIPTS): its source is made once for that body, however many scripts, instances and mounts name it.
+		const body = frame.hash ? loadedScriptLookup(frame.key, frame.hash).scope?.body : undefined;
+		if (body !== undefined) {
+			let source = WeakMapMethods.get(BODY_SOURCES, body);
+			if (!source) WeakMapMethods.set(BODY_SOURCES, body, (source = runtime_asSource(body.text)));
+			if (MapMethods.size(FILE_SOURCES) >= 4096) MapMethods.clear(FILE_SOURCES);
+			MapMethods.set(FILE_SOURCES, scriptID, source);
+			return source;
+		}
 		const recorded = loadedScriptText(frame.key, frame.hash ?? null);
 		if (typeof recorded === "string") {
-			// A CommonJS scope's copy of a file keeps the text it ran, shared by every copy of the same content (see
-			// SCOPE_SCRIPTS): its source is made once for that text, however many scripts, instances and mounts name it.
-			const shared = Boolean(frame.hash) && loadedScriptLookup(frame.key, frame.hash).scope != null;
-			if (MapMethods.size(FILE_SOURCES) >= 4095) MapMethods.clear(FILE_SOURCES);
-			let source = shared ? MapMethods.get(FILE_SOURCES, recorded) : undefined;
-			if (!source) {
-				source = runtime_asSource(recorded);
-				if (shared) MapMethods.set(FILE_SOURCES, recorded, source);
-			}
+			const source = runtime_asSource(recorded);
+			if (MapMethods.size(FILE_SOURCES) >= 4096) MapMethods.clear(FILE_SOURCES);
 			MapMethods.set(FILE_SOURCES, scriptID, source);
 			return source;
 		}

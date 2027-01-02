@@ -448,10 +448,10 @@ const HELPER_SEALS = new Map();
  * what tells one scope's copy from another's. Kept apart from {@link LOADED_SCRIPTS}, which holds the newest few of a
  * key and so could not keep every live instance's. A record is small (which scope, and the text the script ran), and
  * stays known after its instance reloads, restarts or shuts down: code the scope handed out is still that scope's, and
- * a count is never what drops it. The text is the file's source without the seal, shared by every record of the file
- * with that content (see {@link internScopeText}), so frame placement reads the positions of the text the copy ran,
+ * a count is never what drops it. The text is the file's source without the seal, held in a body object shared by every
+ * record of the file with that content (see {@link internScopeText}), so frame placement reads the positions of the text the copy ran,
  * whatever the file on disk holds now.
- * @type {Map<string, {key: string, instance: string, mount: string|null, helper: boolean, text: string}>}
+ * @type {Map<string, {key: string, instance: string, mount: string|null, helper: boolean, body: {text: string}}>}
  * @private
  */
 const SCOPE_SCRIPTS = new Map();
@@ -464,9 +464,9 @@ const SCOPE_SCRIPTS = new Map();
 const SCOPED_BY_KEY = new Map();
 
 /**
- * The newest texts of each script key that scopes loaded (see {@link internScopeText}), so a file loaded again with the
- * same content shares the text of the load before.
- * @type {Map<string, Array<string>>}
+ * The newest bodies of each script key that scopes loaded (see {@link internScopeText}), so a file loaded again with the
+ * same content shares the body of the load before.
+ * @type {Map<string, Array<{text: string}>>}
  * @private
  */
 const SCOPE_TEXTS = new Map();
@@ -720,7 +720,7 @@ const SCRIPTS_READER = Objects.freeze({
 		const scoped = MapMethods.get(SCOPED_BY_KEY, key);
 		const at = hash === undefined ? undefined : MapMethods.get(SCOPE_SCRIPTS, hash);
 		// A source a CommonJS scope loaded: which scope it was, when it is a script of this key (see SCOPE_SCRIPTS).
-		const scope = at !== undefined && at.key === key ? { instance: at.instance, mount: at.mount, helper: at.helper } : null;
+		const scope = at !== undefined && at.key === key ? { instance: at.instance, mount: at.mount, helper: at.helper, body: at.body } : null;
 		const helper =
 			(hash !== undefined && Boolean(helpers == null ? undefined : ArrayMethods.includes(helpers, hash))) || scope?.helper === true;
 		return {
@@ -740,13 +740,13 @@ const SCRIPTS_READER = Objects.freeze({
 		const scoped = MapMethods.get(SCOPED_BY_KEY, key);
 		if (hash !== undefined && hash !== null) {
 			const at = MapMethods.get(SCOPE_SCRIPTS, hash);
-			if (at !== undefined && at.key === key) return at.text ?? undefined;
+			if (at !== undefined && at.key === key) return at.body.text;
 		}
 		const texts = MapMethods.get(LOADED_TEXTS, key);
 		if (!texts) {
 			// Nothing but a scope's sources under the key: the newest of them, when no hash says which.
 			if ((hash === undefined || hash === null) && scoped != null && SetMethods.size(scoped)) {
-				return MapMethods.get(SCOPE_SCRIPTS, ArrayMethods.at(setToArray(scoped), -1))?.text ?? undefined;
+				return MapMethods.get(SCOPE_SCRIPTS, ArrayMethods.at(setToArray(scoped), -1))?.body.text;
 			}
 			return undefined;
 		}
@@ -4883,23 +4883,24 @@ function setScriptKey(keyOf) {
 }
 
 /**
- * The text a CommonJS scope's record of a file keeps (see {@link SCOPE_SCRIPTS}): the same string a load of the file
- * with this content before it kept, so reloading a file that did not change adds no copy of it. Of each script key the
- * newest {@link SCRIPTS_PER_KEY} different texts are looked up; one older than that is kept as its own copy by the
- * records that name it.
+ * The body a CommonJS scope's record of a file keeps (see {@link SCOPE_SCRIPTS}): the one a load of the file with this
+ * content before it kept, so reloading a file that did not change adds no copy of its text. The text sits in a frozen
+ * object of its own so that what is made from it (frame placement's source, with its line starts) hangs off that object
+ * and not off the text, which is never used as a key. Of each script key the newest {@link SCRIPTS_PER_KEY} different
+ * bodies are looked up; one older than that stays with the records that name it.
  * @param {string} key - The script key.
  * @param {string} text - The file's source, without the seal.
- * @returns {string} The text to keep.
+ * @returns {{text: string}} The body to keep.
  * @private
  */
 function internScopeText(key, text) {
-	let texts = MapMethods.get(SCOPE_TEXTS, key);
-	if (texts === undefined) MapMethods.set(SCOPE_TEXTS, key, (texts = []));
-	const at = ArrayMethods.indexOf(texts, text);
-	if (at !== -1) return texts[at];
-	listPush(texts, text);
-	if (texts.length > SCRIPTS_PER_KEY) listSplice(texts, 0, texts.length - SCRIPTS_PER_KEY);
-	return text;
+	let bodies = MapMethods.get(SCOPE_TEXTS, key);
+	if (bodies === undefined) MapMethods.set(SCOPE_TEXTS, key, (bodies = []));
+	for (let ofIndex = 0; ofIndex < bodies.length; ofIndex++) if (bodies[ofIndex].text === text) return bodies[ofIndex];
+	const body = Objects.freeze({ text });
+	listPush(bodies, body);
+	if (bodies.length > SCRIPTS_PER_KEY) listSplice(bodies, 0, bodies.length - SCRIPTS_PER_KEY);
+	return body;
 }
 
 /**
@@ -4931,7 +4932,7 @@ function recordLoadedSource(url, result, helper = false, scope = null) {
 			instance: scope.instance,
 			mount: scope.mount ?? null,
 			helper,
-			text: internScopeText(
+			body: internScopeText(
 				key,
 				scope.seal !== undefined && StringMethods.endsWith(text, scope.seal)
 					? StringMethods.slice(text, 0, text.length - scope.seal.length)
