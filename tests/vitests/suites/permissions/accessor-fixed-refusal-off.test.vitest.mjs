@@ -320,5 +320,29 @@ describe.each(matrix)("a fixing definition that supplies a function > $permissio
 				}
 			}
 		);
+
+		it.each(["obj", "fn", "cls", "inst", "arr"])(
+			"the %s node's accessor fixed with { configurable: false } while permissions are off keeps its functions checked once they are switched on",
+			async (kind) => {
+				await build();
+				expect(make(api.m[kind], "ax", specOf("fix"), "defineProperty")).toBe(true);
+				api.slothlet.permissions.control.mode("on");
+				const handed = await api.g.probe.handed(kind, "ax");
+				expect(handed.get).toEqual(deniedFor(kind));
+				expect(handed.set).toEqual(deniedFor(kind));
+			}
+		);
+
+		it.each(["obj", "fn", "cls", "inst", "arr"])(
+			"the %s node's accessor fixed with { enumerable: false } while permissions are off keeps its functions checked once they are switched on",
+			async (kind) => {
+				await build();
+				expect(make(api.m[kind], "ax", specOf("hide"), "defineProperty")).toBe(true);
+				api.slothlet.permissions.control.mode("on");
+				const handed = await api.g.probe.handed(kind, "ax");
+				expect(handed.get).toEqual(deniedFor(kind));
+				expect(handed.set).toEqual(deniedFor(kind));
+			}
+		);
 	});
 });

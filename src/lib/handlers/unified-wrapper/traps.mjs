@@ -373,6 +373,7 @@ let reservedKeysOwn,
 	resolveWrapper,
 	registerProxy,
 	adoptAccessor,
+	checkedAccessorHalf,
 	checkedAccessorHalves,
 	ownHalf,
 	unviewedHalf,
@@ -2143,6 +2144,7 @@ export function TrapsLayer(Base) {
 					WRAPPER_ANSWERED_PROPS = methods.uw.WRAPPER_ANSWERED_PROPS;
 					registerProxy = methods.values.registerProxy;
 					adoptAccessor = methods.materialize.adoptAccessor;
+					checkedAccessorHalf = methods.materialize.checkedAccessorHalf;
 					checkedAccessorHalves = methods.materialize.checkedAccessorHalves;
 					ownHalf = methods.nodes.ownHalf;
 					runHeldHalf = methods.materialize.runHeldHalf;
@@ -6719,6 +6721,17 @@ export function TrapsLayer(Base) {
 								const held = { __proto__: null, ...shellHalves(wrapper, prop, described) };
 								if ("get" in given) held.get = given.get;
 								if ("set" in given) held.set = given.set;
+								if (held.configurable === false) {
+									// A member stored non-configurable has its description pinned to these halves (the proxy
+									// invariants), so the stored half must decide at its call in every mode (#1470): the node's
+									// own halves are stored as checking halves while the permission system is off as well, and
+									// refuse once it is on, as a closed node's do. A half the definition named stays as the
+									// language holds it, and one no node holds (a run's own) stays as it was written.
+									if (!("get" in given) && ownHalf(held.get))
+										held.get = checkedAccessorHalf(wrapper, unviewedHalf(wrapper, prop, held.get), "get", prop, null);
+									if (!("set" in given) && ownHalf(held.set))
+										held.set = checkedAccessorHalf(wrapper, unviewedHalf(wrapper, prop, held.set), "set", prop, null);
+								}
 								return held;
 							};
 							// An object or function defined on the node is held as a node of its own, as one assigned to it is: what is

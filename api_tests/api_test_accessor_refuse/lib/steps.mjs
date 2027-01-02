@@ -7,9 +7,9 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T11:42:06-08:00 (1797968526)
+ *	@Last modified time: 2027-01-01T17:27:48-08:00 (1798853268)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -94,6 +94,8 @@ export function specOf(name) {
 			return { value: 1, writable: true, enumerable: true, configurable: false };
 		case "fix":
 			return { configurable: false };
+		case "hide":
+			return { enumerable: false };
 		case "fix+hidden":
 			return { enumerable: false, configurable: false };
 		case "set-undefined+fix":
