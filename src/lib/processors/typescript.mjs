@@ -64,10 +64,6 @@ import {
 	URLMethods
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 // Node's built-ins, as slothlet loaded: frozen copies of their members (see helpers/platform), so code that replaces one
 // on Node's module object later does not run here.

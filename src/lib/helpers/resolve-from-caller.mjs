@@ -33,10 +33,6 @@ import { ComponentBase } from "#factories/component-base";
 import { fs, path, url } from "#helpers/platform";
 import { ArrayMethods, Arrays, Boolean, filterList, mapList, Processes, String, StringMethods, TypeError } from "#helpers/intrinsics";
 import { readStack, stackSites } from "#helpers/stack-read";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /**
  * Calculate slothlet source directory path ONCE at module initialization.

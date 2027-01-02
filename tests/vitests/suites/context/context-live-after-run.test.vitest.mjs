@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T12:17:18-08:00 (1797970638)
+ *	@Last modified time: 2026-11-28T04:31:24-08:00 (1795869084)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -453,66 +453,69 @@ describe.each(PERMISSIONS)("live runtime: shutdown once work a run left behind h
 	});
 });
 
-describe.each(MATRIX)("shutdown from work a run left behind is refused > $runtime / $name", ({ runtime, permissions }) => {
-	/**
-	 * Open an instance, run a `run()` whose callback schedules `shutdown()` through a route, wait for it, and report
-	 * what the instance answers afterwards; then shut the instance down from outside any run and return the manager's
-	 * instance ids from before the instance was made and after it has shut down.
-	 * @param {function(object, function(Promise<void>): void): void} schedule - Schedules `done(api.slothlet.shutdown())`
-	 *   from the run.
-	 * @returns {Promise<{tag: unknown, before: string[], after: string[]}>} What the instance answered, and the ids.
-	 */
-	async function shutdownFromLateWork(schedule) {
-		const probe = await slothlet({ base: path.join(ROOT, "api"), runtime, mode: "eager", silent: true });
-		const manager = resolveWrapper(probe.who.tag).____slothlet.contextManager;
-		await probe.shutdown();
-		const before = [...manager.instances.keys()];
-		const api = await slothlet({
-			base: path.join(ROOT, "api"),
-			runtime,
-			mode: "eager",
-			silent: true,
-			context: { tag: "base" },
-			...(permissions ? { permissions } : {})
-		});
-		let tag;
-		try {
-			const done = gate();
-			await api.slothlet.context.run({ tag: "alice" }, () => schedule(api, (shutdown) => done.release(shutdown)));
-			await expect(done.promise).rejects.toMatchObject({ code: "RUN_LIFECYCLE_REFUSED" });
+describe.each(MATRIX)(
+	"shutdown from work a run left behind shuts down the run's copy only > $runtime / $name",
+	({ runtime, permissions }) => {
+		/**
+		 * Open an instance, run a `run()` whose callback schedules `shutdown()` through a route, wait for it, and report
+		 * what the instance answers afterwards; then shut the instance down from outside any run and return the manager's
+		 * instance ids from before the instance was made and after it has shut down.
+		 * @param {function(object, function(Promise<void>): void): void} schedule - Schedules `done(api.slothlet.shutdown())`
+		 *   from the run.
+		 * @returns {Promise<{tag: unknown, before: string[], after: string[]}>} What the instance answered, and the ids.
+		 */
+		async function shutdownFromLateWork(schedule) {
+			const probe = await slothlet({ base: path.join(ROOT, "api"), runtime, mode: "eager", silent: true });
+			const manager = resolveWrapper(probe.who.tag).____slothlet.contextManager;
+			await probe.shutdown();
+			const before = [...manager.instances.keys()];
+			const api = await slothlet({
+				base: path.join(ROOT, "api"),
+				runtime,
+				mode: "eager",
+				silent: true,
+				context: { tag: "base" },
+				...(permissions ? { permissions } : {})
+			});
+			let tag;
+			try {
+				const done = gate();
+				await api.slothlet.context.run({ tag: "alice" }, () => schedule(api, (shutdown) => done.release(shutdown)));
+				await await done.promise;
+				await wait(5);
+				tag = api.who.tag();
+			} finally {
+				await api.slothlet.shutdown();
+			}
 			await wait(5);
-			tag = api.who.tag();
-		} finally {
-			await api.slothlet.shutdown();
+			return { tag, before, after: [...manager.instances.keys()] };
 		}
-		await wait(5);
-		return { tag, before, after: [...manager.instances.keys()] };
+
+		it("a timer", async () => {
+			const { tag, before, after } = await shutdownFromLateWork((api, done) => setTimeout(() => done(api.slothlet.shutdown()), 10));
+			expect(tag).toBe("base");
+			expect(after).toEqual(before);
+		});
+
+		it("a promise chain", async () => {
+			const { tag, before, after } = await shutdownFromLateWork((api, done) => {
+				wait(10).then(() => done(api.slothlet.shutdown()));
+			});
+			expect(tag).toBe("base");
+			expect(after).toEqual(before);
+		});
+
+		it("an EventEmitter listener", async () => {
+			const bus = new EventEmitter();
+			const { tag, before, after } = await shutdownFromLateWork((api, done) => {
+				bus.once("stop", () => done(api.slothlet.shutdown()));
+				setTimeout(() => bus.emit("stop"), 10);
+			});
+			expect(tag).toBe("base");
+			expect(after).toEqual(before);
+		});
 	}
-
-	it("a timer", async () => {
-		const { tag, before, after } = await shutdownFromLateWork((api, done) => setTimeout(() => done(api.slothlet.shutdown()), 10));
-		expect(tag).toBe("base");
-		expect(after).toEqual(before);
-	});
-
-	it("a promise chain", async () => {
-		const { tag, before, after } = await shutdownFromLateWork((api, done) => {
-			wait(10).then(() => done(api.slothlet.shutdown()));
-		});
-		expect(tag).toBe("base");
-		expect(after).toEqual(before);
-	});
-
-	it("an EventEmitter listener", async () => {
-		const bus = new EventEmitter();
-		const { tag, before, after } = await shutdownFromLateWork((api, done) => {
-			bus.once("stop", () => done(api.slothlet.shutdown()));
-			setTimeout(() => bus.emit("stop"), 10);
-		});
-		expect(tag).toBe("base");
-		expect(after).toEqual(before);
-	});
-});
+);
 
 describe.each(MATRIX)("work a run() leaves behind keeps its context across a reload > $runtime / $name", ({ runtime, permissions }) => {
 	let api;
@@ -576,24 +579,18 @@ describe.each(MATRIX)("work a run() leaves behind keeps its context across a rel
 
 	it("a run open across a reload that keeps the instance ID keeps its context, and so does its late work", async () => {
 		const seen = gate();
-		const entered = gate();
-		const held = gate();
 		let reloaded = false;
-		const running = api.slothlet.context.run({ tag: "alice" }, async () => {
+		const inside = await api.slothlet.context.run({ tag: "alice" }, async () => {
 			const handle = setInterval(() => {
 				if (!reloaded) return;
 				clearInterval(handle);
 				seen.release(api.who.tag());
 			}, 5);
-			entered.release();
-			await held.promise;
+			await api.slothlet.reload({ instance: "keep" });
 			return { host: api.slothlet.context.get().tag, module: api.who.tag() };
 		});
-		await entered.promise;
-		await api.slothlet.reload({ instance: "keep" });
 		reloaded = true;
-		held.release();
-		expect(await running).toEqual({ host: "alice", module: "alice" });
+		expect(inside).toEqual({ host: "alice", module: "alice" });
 		expect(await seen.promise).toBe("alice");
 	});
 

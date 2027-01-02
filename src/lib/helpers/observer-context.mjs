@@ -56,10 +56,6 @@ import {
 } from "#helpers/flow-stores";
 import { concatLists, listPush, Objects, Reflect, Set, SetMethods, TypeError, WeakMap, WeakMapMethods } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /**
  * Observer constructors patched by name.

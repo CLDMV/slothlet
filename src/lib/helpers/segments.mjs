@@ -24,10 +24,6 @@
  * accepting a dotted string or an array; messages render the joined form.
  */
 import { Arrays, copyList, setFrom, splitText } from "#helpers/intrinsics";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /**
  * The segments no api path can hold: they name members every object already has. A mount path, a loose `self.x = …`

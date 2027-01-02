@@ -78,7 +78,7 @@ Emitted when a module implementation is first placed on the composed api — dur
 {
 	path: ["plugins", "auth"],       // API path as its segments
 	impl: [Function],                // The wrapped callable on a stable public field (#433); null before a lazy wrapper materializes
-	source: "create",                // "create" | "reload" | "materialize" | "runtime": the operation that caused the event
+	source: "create",                // "create" | "reload" | "materialize": the operation that caused the event
 	module: "plugins_xyz789",        // Module identifier of the placed owner
 	file: "/path/to/auth.mjs",       // Absolute source file path
 	folder: "/path/to/plugins"       // Source folder
@@ -87,29 +87,11 @@ Emitted when a module implementation is first placed on the composed api — dur
 
 Every api path a lifecycle event reports is a segments array; join it (`data.path.join(".")`) for the dotted form.
 
-`impl:created` is also emitted when a member is created on the api root at runtime: an assignment, `Object.defineProperty`, `Object.defineProperties`, `Reflect.set`, `Reflect.defineProperty`, `Object.assign`, `__defineGetter__` / `__defineSetter__`, a module's `self` or a root view. That event carries `source: "runtime"`, `file: null` and `folder: null`, and `module` is the module that owns the member once it is written (the writing module for module code, the root module's id for a member the host creates, and `null` for one no module owns, as when the host assigns a node of the api at another name). A subscriber a module holds reads `impl: null` for a primitive or an accessor member, where no node stands for the value. `impl` is the value stored: the node an object or function is held as, or the primitive; a definition that creates the member without naming a value or an accessor (`{ enumerable: true, configurable: true }`) creates it holding `undefined`, as on a plain object, and is announced with `impl: undefined`. For an accessor member, `impl` is its getter function, or its setter when it has no getter, as the member holds them once the definition stands (a `{ set }` definition over a getter reports the getter); the accessor is never called to fill it in.
-
-```javascript
-api.slothlet.lifecycle.on("impl:created", (data) => console.log(data.path, data.source));
-api.counter = 1; // ["counter"] "runtime"
-Object.defineProperty(api, "now", { get: () => Date.now(), configurable: true }); // ["now"] "runtime", impl is the getter
-```
-
-Nothing is emitted for:
-
-- a write into a member's own objects (`api.config.port = 81` changes `config`, not the root);
-- a write that is refused (a permission rule throws, or the language answers `false` for a closed root or a read-only member);
-- a definition that only changes the attributes of a member that is already there (`Object.seal`, `Object.freeze`, `{ enumerable: false }`);
-- an assignment to an accessor member, which runs its setter and replaces nothing;
-- a name with the framework's prefix, and the framework's own root names;
-- a symbol key (`api[Symbol.for("tag")] = 1`);
-- a write a full-isolation `run()` makes, which stays in that run's own view and leaves the instance's tree as it was.
-
 > The **raw, unwrapped** `impl` field was removed in v3.16.x (#398): it exposed the module's raw callable, which a subscriber could invoke outside slothlet's enforced boundary. v3.18.0 (#433) restores `impl` as a stable public field carrying the **wrapped** callable, and drops the reserved internal `wrapper.____impl` handle from the **public** event entirely — read `data.impl` for the leaf's (wrapped) implementation; there is no public `wrapper` to reach into. (The internal tier still carries `wrapper` for the framework's own ownership / metadata / routine subscribers.) The event also fires only for the leaf actually placed on the tree, so a registry keyed off it no longer records a contribution that a later merge discards.
 
 ### `impl:changed`
 
-Emitted when a placed module implementation is replaced - during `api.slothlet.api.reload()` or `api.slothlet.reload()` - and when a member of the api root is replaced or redefined at runtime (`source: "runtime"`, with the same fields and the same exceptions as a runtime `impl:created`). A module's write at the top of the api through `self` is announced once, by the runtime event: a node it puts back at its own path is announced as `impl:changed` where another value stood, and as `impl:created` where a delete left nothing, as the host's put-back is. A value written over itself changes nothing and announces nothing, whichever events are subscribed: the same node (`api.w = api.w`, `self.w = self.w`), or a primitive that is the same by `Object.is` (`api.n = 5` over `5`, `NaN` over `NaN`). `-0` written over `+0` is a change and is announced.
+Emitted when a placed module implementation is replaced - during `api.slothlet.api.reload()` or `api.slothlet.reload()`.
 
 **Event data:** Same shape as `impl:created` (carries the wrapped callable on `impl`, no public `wrapper`; fires for the placed owner).
 
@@ -165,7 +147,7 @@ The event is **fire-and-forget**: like the other `impl:*` events its listeners a
 
 ### `impl:removed`
 
-Emitted when a module is removed via `api.slothlet.api.remove()`, before its members are deleted. A member of the api root deleted at runtime — `delete`, `Reflect.deleteProperty`, through a module's `self` or a root view — announces nothing.
+Emitted when a module is removed via `api.slothlet.api.remove()`, before its members are deleted.
 
 **Event data:**
 
@@ -276,8 +258,6 @@ Four events mark an instance coming up, going down, and being replaced by [`api.
 - Handlers added at runtime with `api.slothlet.lifecycle.on(...)` belong to the old instance: they receive `restart` and `shutdown`, then are dropped with it. They never see `init` or `restarted`, nor any later event.
 
 **After `shutdown`.** A `shutdown` subscriber still runs while the api is up, so it can read the context. Once the teardown finishes, the instance's context is gone: `api.slothlet.context.get()` and `set()` throw `INSTANCE_SHUT_DOWN` (see [CONTEXT-PROPAGATION.md](CONTEXT-PROPAGATION.md#apislothletcontextsetkey-value--setobject)) until a `restart()` brings the instance back. The calls that need a loaded instance, `api.slothlet.api.add()`, `remove()` and `reload()` and `api.slothlet.diag.api()`, throw `INSTANCE_SHUT_DOWN` too; an instance that never loaded gets `INSTANCE_NOT_LOADED`. `restart()` still runs a shut-down instance again.
-
-**Loads still running.** `shutdown()`, `restart()` and `destroy()` wait for every load that has started, a lazy node's or one an `add()` or a `reload()` makes, including the load of a node a `reload()` has since let go of and any load that starts while they wait, so a file that never finishes loading keeps them waiting. A file whose top level awaits `shutdown()` or `restart()`, or a `materialize.wait()` that is still pending, can wait for itself and then never finishes loading: start the call there without awaiting it. On a file's first load the call may not go through at all: `self` does not resolve at its top level, and the async runtime refuses a call made there through the host's `api` too, so the load fails with `MODULE_IMPORT_FAILED`, whether or not the file awaits the call. A host that keeps reloading while it shuts down waits for those loads too, so stop reloading before you call `shutdown()`. A load that would start after the instance has shut down never runs its file, whether a call, a listing, `loader.materialize`, a `reload()` or an `api.slothlet.api.add()` asks for it, until a `restart()` or `reload()` brings the instance back. A call, a `new` or an `await` on a folder that has not loaded, an `add()`, `remove()`, `leaves()` or an eager `reload()` stopped that way, and an `api.slothlet.materialize.wait()` still pending at `shutdown()` or when a `restart()` fails reject with `INSTANCE_SHUT_DOWN`; a `restart()` that succeeds keeps that wait pending until everything has loaded.
 
 **An instance dropped without `shutdown()`.** Once nothing holds its api any more, the instance is garbage collected like any other object, and what slothlet keeps for it process-wide goes with it: its context store is cleared, its capability check stops, and the built-ins patched while it was up are put back once no other instance of any copy holds them. Nothing of the instance runs then: no `shutdown` event, no `shutdown` routine, no root `shutdown` hook. Call `shutdown()` when that teardown matters. When the collection happens is up to the garbage collector.
 
@@ -622,8 +602,6 @@ A function exported at the api root as `shutdown` or `destroy` is also the root 
 | `api.slothlet.restart()`  | Tears the old instance down like `api.shutdown()`; the root `shutdown` export runs once, as a routine contribution | Calls the root `shutdown` export once, as the hook                          |
 
 `api.slothlet.shutdown()` is the framework's own teardown. It runs the `shutdown`-mode routines (so with `routines.auto: true` a root `shutdown` export runs as a contribution), but it never calls the root hooks itself. With `routines.auto: false` it releases the instance without running any module code; use `api.shutdown()` when the root `shutdown` export must run.
-
-A teardown asked for inside a `run()` / `scope()` — `api.shutdown()`, `api.destroy()`, `api.slothlet.shutdown()` or `api.slothlet.restart()` — is refused with `RUN_LIFECYCLE_REFUSED`: a run is a snapshot of the instance as of its start, and it does not tear a copy of it down (see [RELOAD.md](RELOAD.md#calls-during-a-full-reload-and-after-one-fails)). The host asks for the teardown outside the run.
 
 ### `routines.stack`
 

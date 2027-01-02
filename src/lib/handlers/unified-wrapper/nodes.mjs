@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T20:43:24-08:00 (1798087404)
+ *	@Last modified time: 2026-12-22T20:01:51-08:00 (1797998511)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -59,17 +59,12 @@ import {
 	Symbol,
 	WeakMap,
 	WeakMapMethods,
-	WeakRef,
 	WeakRefMethods,
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 // This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
 const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/nodes");
@@ -209,9 +204,7 @@ function accessorHeld(holder, prop) {
  * none there anymore (the accessor is gone, or a data member stands there now), as on the object the accessor was taken
  * from. `{ proxy: true }` for an impl whose own Proxy answers the key, which no descriptor can be asked of: the node
  * routes reads and writes through the Proxy itself (#1394), so the places that decide a write by this answer treat it
- * as no accessor to decide by, the way a deleted one is. A guard: a host write and a run's write to a member whose
- * Proxy reports an accessor are both handed to the Proxy's own traps before a node's accessor is asked, in eager and
- * lazy, async and live.
+ * as no accessor to decide by, the way a deleted one is.
  *
  * The module's own object is asked first: a node built from a copy of it (see `moduleObjectOf`) adopted its accessors
  * from the copy, and it is the object the module's own code deletes or replaces one on. A node whose impl is the
@@ -231,145 +224,20 @@ function accessorHeld(holder, prop) {
  * implAccessorAt(wrapper, "gone"); // null
  */
 function implAccessorAt(wrapper, prop) {
-	// An accessor a merge brought onto this node from another module's object is asked of the object it came from.
-	const record = adoptedRecordOf(wrapper, prop);
-	if (record !== undefined && record.holder !== undefined) return accessorAtHolder(record.holder, prop);
 	const moduleObject = moduleObjectOf(wrapper);
 
 	if (moduleObject !== null) return accessorHeld(moduleObject, prop);
 	const impl = wrapper.____slothletInternal.impl;
-	// A node a merge gave another value (an added function) keeps the accessors it took from the one before.
-	if (record !== undefined && record.from !== impl) return accessorAtHolder(objectBehind(record.from), prop);
-	return accessorAtHolder(impl, prop);
-}
-
-/**
- * The object the build's copies of a value were made from (see `copySourceOf`), or the value itself.
- * @param {*} value - The value a node was built from.
- * @returns {*} The object behind it.
- * @private
- */
-function objectBehind(value) {
-	let root = value;
-	for (let depth = 0; depth < 8; depth++) {
-		const source =
-			root !== null && typeof root === "object" ? (WeakMapMethods.get(RECONSTRUCTED_FROM, root) ?? copySourceOf(root)) : undefined;
-		if (source === undefined) break;
-		root = source;
+	if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return null;
+	if (isCompositionLayer(impl)) {
+		// A layer answers the keys it holds by descriptors, and only those are adopted from it: what it forwards to
+		// the value under it is the value's own, which the node holds no adopted accessor for. Asking the layer for
+		// a key it does not hold would reach the value under it, which no descriptor is asked of here.
+		if (!Arrays.includes(layerHeldKeys(impl), prop)) return null;
+		return accessorHeld(impl, prop);
 	}
-	return root;
-}
-
-/**
- * What the object each recorded accessor of a wrapper was taken from holds now, by key: the answer
- * {@link implAccessorAt} gives for each, so a run saves what decides a write at the accessors as of its start (#1823).
- * Symbol keys are included. Nothing of the module runs: only descriptors are read.
- * @param {object} wrapper - The wrapper.
- * @returns {Map<string|symbol, {descriptor: PropertyDescriptor}|{proxy: boolean}|null>|undefined} The answers, or
- *   undefined when the wrapper has no recorded accessor.
- * @internal
- *
- * @example
- * heldAccessors(wrapper).get("gone"); // null once the module's object has deleted it
- */
-function heldAccessors(wrapper) {
-	const records = WeakMapMethods.get(MODULE_ADOPTED_ACCESSORS, wrapper);
-	if (records === undefined || MapMethods.size(records) === 0) return undefined;
-	const answers = new Map();
-	for (const entry of mapEntries(records)) MapMethods.set(answers, entry[0], implAccessorAt(wrapper, entry[0]));
-	return answers;
-}
-
-/**
- * What an object an accessor was taken from holds at `prop` now (see {@link implAccessorAt}).
- * @param {*} holder - The object, a composition layer over it, or its Proxy.
- * @param {string|symbol} prop - The member's key.
- * @returns {{descriptor: PropertyDescriptor}|{proxy: boolean}|null} What it holds.
- * @private
- */
-function accessorAtHolder(holder, prop) {
-	if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) return null;
-	if (isCompositionLayer(holder)) {
-		// A layer answers the keys it holds by descriptors; what it forwards is the value's under it, a function's own
-		// accessor included, so that value is asked.
-		if (!ArrayMethods.includes(layerHeldKeys(holder), prop)) return accessorAtHolder(layerUnderlying(holder), prop);
-		return accessorHeld(holder, prop);
-	}
-	if (util.types.isProxy(holder)) return { proxy: true };
-	return accessorHeld(holder, prop);
-}
-
-/**
- * The record the build made for the accessor a wrapper adopted at a key (see `MODULE_ADOPTED_ACCESSORS`).
- * @param {object} wrapper - The wrapper.
- * @param {string|symbol} key - The member's key.
- * @returns {{adopted: object, raw: object, holder?: object}|undefined} The record, or undefined.
- * @private
- */
-function adoptedRecordOf(wrapper, key) {
-	const records = WeakMapMethods.get(MODULE_ADOPTED_ACCESSORS, wrapper);
-	return records === undefined ? undefined : MapMethods.get(records, key);
-}
-
-/**
- * Drop the record of the accessor a wrapper adopted at a key, once the node's member was deleted or defined anew: what
- * stands there after is the node's own, and the object the accessor came from decides nothing for it.
- * @param {object} wrapper - The wrapper.
- * @param {string|symbol} key - The member's key.
- * @returns {void}
- * @internal
- *
- * @example
- * dropAdoptedRecord(wrapper, "total");
- */
-function dropAdoptedRecord(wrapper, key) {
-	const records = WeakMapMethods.get(MODULE_ADOPTED_ACCESSORS, wrapper);
-	if (records !== undefined) MapMethods.delete(records, key);
-}
-
-/**
- * The accessor that stands now where a node took one from an object it doesn't front (a merge brought it), when the
- * module replaced it there: a read then runs the getter the object holds now, as a write runs its setter (#1823).
- * @param {object} wrapper - The node's wrapper.
- * @param {string|symbol} prop - The member's key.
- * @param {PropertyDescriptor|undefined} own - The node's own descriptor there.
- * @returns {PropertyDescriptor|null} The accessor, or null when the node's own still answers.
- * @internal
- *
- * @example
- * replacedAccessor(wrapper, "total", Object.getOwnPropertyDescriptor(wrapper, "total"));
- */
-function replacedAccessor(wrapper, prop, own) {
-	if (own === undefined || "value" in own) return null;
-	const record = adoptedRecordOf(wrapper, prop);
-	if (record === undefined || (record.holder === undefined && record.from === wrapper.____slothletInternal.impl)) return null;
-	if (!isModuleAdoptedAccessor(wrapper, prop, own)) return null;
-	const live = implAccessorAt(wrapper, prop);
-	return live === null || live.proxy === true || live.descriptor.get === originalAccessor(own).get ? null : live.descriptor;
-}
-
-/**
- * The object an accessor a wrapper holds at a key was taken from, for a copy of the member onto another node to
- * carry along (see {@link implAccessorAt}): the object a merge took it from, or else the module's own object the node
- * fronts, or the value the node holds.
- * @param {object} wrapper - The wrapper holding the accessor.
- * @param {string|symbol} key - The member's key.
- * @param {boolean} [fromImpl=false] - True when the accessor is read off the node's value rather than off the node,
- *   so no record of the node's own is needed.
- * @returns {object|undefined} The holder, or undefined when the node holds no recorded accessor there.
- * @internal
- *
- * @example
- * accessorHolderOf(fileWrapper, "total"); // the object `total` was taken from
- */
-function accessorHolderOf(wrapper, key, fromImpl = false) {
-	const record = adoptedRecordOf(wrapper, key);
-	if (record === undefined && !fromImpl) return undefined;
-	if (record !== undefined && record.holder !== undefined) return record.holder;
-	const moduleObject = moduleObjectOf(wrapper);
-	if (moduleObject !== null) return moduleObject;
-	const impl = wrapper.____slothletInternal.impl;
-	return impl !== null && (typeof impl === "object" || typeof impl === "function") ? impl : undefined;
+	if (util.types.isProxy(impl)) return { proxy: true };
+	return accessorHeld(impl, prop);
 }
 
 /**
@@ -684,98 +552,6 @@ const ADOPTED_ACCESSORS = new WeakMap();
 const MODULE_ADOPTED_ACCESSORS = new WeakMap();
 
 /**
- * The nodes holding an accessor a merge took from another module's object, by instance: the file that object belongs to
- * does not list them (see `fileNodes`), and its code changes what they answer by. `answers` keeps which of them each
- * file's code can change (see {@link nodesMergedFrom}), until a node is noted or a noted node takes a new record.
- * @type {WeakMap<object, {nodes: Set<WeakRef<object>>, noted: WeakSet<object>, answers: Map<string, WeakRef<object>[]>}>}
- * @private
- */
-const MERGED_ACCESSOR_NODES = new WeakMap();
-
-/**
- * Note a node as holding an accessor taken from another module's object (see {@link MERGED_ACCESSOR_NODES}).
- * @param {object} wrapper - The node's wrapper.
- * @returns {void}
- * @internal
- *
- * @example
- * noteMergedAccessorNode(wrapper);
- */
-function noteMergedAccessorNode(wrapper) {
-	const instance = wrapper.____slothlet;
-	let merged = WeakMapMethods.get(MERGED_ACCESSOR_NODES, instance);
-	if (merged === undefined) {
-		merged = { nodes: new Set(), noted: new WeakSet(), answers: new Map() };
-		WeakMapMethods.set(MERGED_ACCESSOR_NODES, instance, merged);
-	}
-	if (!WeakSetMethods.has(merged.noted, wrapper)) {
-		WeakSetMethods.add(merged.noted, wrapper);
-		SetMethods.add(merged.nodes, new WeakRef(wrapper));
-	}
-	MapMethods.clear(merged.answers);
-}
-
-/**
- * Drop the answers kept per file when a noted node takes a new accessor record, or a new module object.
- * @param {object} wrapper - The node's wrapper.
- * @returns {void}
- * @internal
- *
- * @example
- * forgetMergedAnswers(wrapper);
- */
-function forgetMergedAnswers(wrapper) {
-	const merged = WeakMapMethods.get(MERGED_ACCESSOR_NODES, wrapper.____slothlet);
-	if (merged !== undefined && WeakSetMethods.has(merged.noted, wrapper)) MapMethods.clear(merged.answers);
-}
-
-/**
- * The nodes of an instance holding an accessor a merge took from an object a file exports. The answer is kept per file,
- * so a later call into a file costs one lookup.
- * @param {object} instance - The instance.
- * @param {string} filePath - The file.
- * @returns {object[]} The nodes' wrappers.
- * @internal
- *
- * @example
- * nodesMergedFrom(slothlet, "/abs/api/config.mjs");
- */
-function nodesMergedFrom(instance, filePath) {
-	const found = [];
-	const merged = WeakMapMethods.get(MERGED_ACCESSOR_NODES, instance);
-	const ownership = instance.handlers?.ownership;
-	if (merged === undefined || !ownership) return found;
-	const kept = MapMethods.get(merged.answers, filePath);
-	if (kept !== undefined) {
-		for (let index = 0; index < kept.length; index++) {
-			const wrapper = WeakRefMethods.deref(kept[index]);
-			if (wrapper !== undefined) listPush(found, wrapper);
-		}
-		return found;
-	}
-	const answer = [];
-	for (const reference of setValues(merged.nodes)) {
-		const wrapper = WeakRefMethods.deref(reference);
-		if (wrapper === undefined) {
-			SetMethods.delete(merged.nodes, reference);
-			continue;
-		}
-		const records = WeakMapMethods.get(MODULE_ADOPTED_ACCESSORS, wrapper);
-		if (records === undefined) continue;
-		for (const entry of mapEntries(records)) {
-			const holder = entry[1].holder ?? wrapper.____slothletInternal.moduleObject ?? undefined;
-			if (holder === undefined) continue;
-			if (!ownership.resolveExportPath(filePath, holder) && !ownership.resolveMemberExportPaths(filePath, holder)) continue;
-			listPush(found, wrapper);
-			listPush(answer, reference);
-			break;
-		}
-	}
-	MapMethods.set(merged.answers, filePath, answer);
-	return found;
-}
-
-/**
  * Whether the module's own object decides a write for a wrapper's accessor at a key (#1823): the build recorded an
  * accessor for the wrapper and key, and the descriptor in question answers by one of the pairs it recorded — the
  * adopted pair the node's own descriptor holds, or the module's own pair a run's view holds. A descriptor the build
@@ -827,15 +603,13 @@ function prototypeGiven(wrapper) {
  *   because the build put a named export of the file there.
  * @param {boolean} [binding=false] - With `prop`: null is answered for a member the object has never held either, one the node
  *   alone holds (a named export the file has beside an object default), which a read of what the node held must still list.
- * @param {boolean} [replacing=false] - With `prop`: the member is being defined or deleted, so an accessor a merge brought
- *   to it no longer keeps the member from this object.
  * @returns {object|null} The module's object, or null.
  * @private
  *
  * @example
  * moduleObjectOf(resolveWrapper(api.m.config)); // the `config` object m.mjs exports
  */
-function moduleObjectOf(wrapper, prop = undefined, binding = false, replacing = false) {
+function moduleObjectOf(wrapper, prop = undefined, binding = false) {
 	const internal = wrapper.____slothletInternal;
 	const object = internal.moduleObject;
 	if (object === null || object === undefined || object === internal.impl) return null;
@@ -844,10 +618,6 @@ function moduleObjectOf(wrapper, prop = undefined, binding = false, replacing = 
 	// A named export the build put beside an object default's members is the file's binding, not a member of the
 	// default: the node holds it, and the module's object never does.
 	if (prop !== undefined) {
-		// An accessor a merge took from another module's object is not this object's member either, whatever it holds there.
-		// A definition or a delete ends that accessor on the node, so it reaches this object as before the merge.
-		const holder = replacing ? undefined : adoptedRecordOf(wrapper, prop)?.holder;
-		if (holder !== undefined && holder !== object) return null;
 		const origin = internal.memberExportPaths?.[prop];
 		if (Arrays.isArray(origin) && origin[0] !== "default" && !hasOwn(object, prop)) return null;
 		if (binding && !hasOwn(object, prop) && !SetMethods.has(moduleObjectKeys(object), prop)) return null;
@@ -953,13 +723,10 @@ function moduleObjectFor(wrapper, value, asMember, filePath = wrapper.____slothl
 		if (source === undefined) break;
 		root = source;
 	}
-	if (root === null || typeof root !== "object" || util.types.isProxy(root)) return null;
-	// The cycle record for the object no module owns — an instance of a class (#1375), or the array a node fronts
-	// (#2072); a plain object's node answers the cycle checks without one (see {@link recordObjectCycleNode}), the
-	// way it did before the record existed.
+	if (root === null || typeof root !== "object" || Arrays.isArray(root) || util.types.isProxy(root)) return null;
+	// The cycle record for the object no module owns — an instance of a class (#1375); a plain object's node answers
+	// the cycle checks without one (see {@link recordObjectCycleNode}), the way it did before the record existed.
 	recordObjectCycleNode(wrapper, root);
-	// An array is no module's object: the record feeds the cycle checks only (#2072), and says nothing about writes.
-	if (Arrays.isArray(root)) return null;
 	const prototype = Reflect.getPrototypeOf(root);
 	if (prototype !== null && prototype !== Objects.prototype) return null;
 	const ownership = wrapper.____slothlet?.handlers?.ownership;
@@ -1001,11 +768,9 @@ function releaseCycleNodeRecord(wrapper) {
  * Record the object `value` is — or the one a copy of it was made from (see `copySourceOf`) — as an object `wrapper`
  * fronts, for the cycle checks (#1375): a node built from a class instance is no module's object (#746), so without
  * this record a member of the instance cycling back to it found no owner and the build made a new node for the
- * instance at every level, never finishing. An array a node fronts joins it (#2072): the array is never copied, so a
- * member of it that is the array itself is the node, and without the record the build made a new node for the array
- * at every level too. Answered by {@link objectNodeInCycle} under the same guards the module-object records answer
- * under. The object is recorded whether or not it is a module's own object: the record feeds the cycle checks only,
- * and says nothing about writes (#746).
+ * instance at every level, never finishing. Answered by {@link objectNodeInCycle} under the same guards the
+ * module-object records answer under. The object is recorded whether or not it is a module's own object: the record
+ * feeds the cycle checks only, and says nothing about writes (#746).
  * @param {UnifiedWrapper} wrapper - The node's wrapper.
  * @param {*} value - The value the node is built from.
  * @returns {object|null} The object recorded, or null when `value` is no object a node can front.
@@ -1026,12 +791,12 @@ function recordObjectCycleNode(wrapper, value) {
 		if (source === undefined) break;
 		root = source;
 	}
-	if (root === null || typeof root !== "object" || util.types.isProxy(root)) return null;
-	// An instance of a class (#1375), or the array a node fronts (#2072): the record answers the cycle checks for the
-	// object no module owns, which an instance's self-reference and an array's need. A plain object's node answers
-	// the way it did before the record existed — the module-object records and the walk decide for it — so a plain
-	// object keeps no record and its member reads stay views at the paths they were read at.
-	if (!isClassInstance(root) && !Arrays.isArray(root)) return null;
+	if (root === null || typeof root !== "object" || Arrays.isArray(root) || util.types.isProxy(root)) return null;
+	// An instance of a class only (#1375): the record answers the cycle checks for the object no module owns, which
+	// an instance's self-reference needs. A plain object's node answers the way it did before the record existed —
+	// the module-object records and the walk decide for it — so a plain object keeps no record and its member reads
+	// stay views at the paths they were read at.
+	if (!isClassInstance(root)) return null;
 	// The record holds a set of the nodes the object was built into (see {@link OBJECT_CYCLE_NODES}): the same
 	// instance two files or mounts share is fronted by one node each, and a read under one of their paths answers
 	// that one (#1375).
@@ -1058,15 +823,7 @@ function recordObjectCycleNode(wrapper, value) {
 function registerModuleObject(wrapper, object) {
 	moduleObjectKeys(object);
 	WeakMapMethods.set(MODULE_OBJECT_SEEN, wrapper, { object, members: moduleObjectMembers(object) });
-	forgetMergedAnswers(wrapper);
-	const nodes = moduleObjectNodesOf(wrapper.____slothlet, true);
-	// An object two files export is fronted by a node of each: a call into either file changes what both answer by.
-	const other = WeakMapMethods.get(nodes, object);
-	if (other !== undefined && other !== wrapper) {
-		noteMergedAccessorNode(other);
-		noteMergedAccessorNode(wrapper);
-	}
-	WeakMapMethods.set(nodes, object, wrapper);
+	WeakMapMethods.set(moduleObjectNodesOf(wrapper.____slothlet, true), object, wrapper);
 }
 
 /**
@@ -1115,43 +872,21 @@ function releaseModuleObjectNodes(wrapper) {
  */
 function releaseReplacedSubtree(root, kept = null) {
 	const seen = new Set();
-	const rootPath = String(resolveWrapper(root)?.____slothletInternal?.apiPath ?? "");
-	const walk = (node, isChild) => {
+	const walk = (node) => {
 		const wrapper = resolveWrapper(node);
 		if (wrapper === null || SetMethods.has(seen, wrapper)) return;
 		SetMethods.add(seen, wrapper);
 		if (kept !== null && SetMethods.has(kept, wrapper)) return;
-		// Only the subtree's own nodes: a node stored under the path from elsewhere (an alias, another path's live
-		// node) is not the subtree's (#625) — the walk stops at it, so the records of what that node holds stay
-		// (#1795): a module's change to its own object is still seen through it.
-		if (isChild && !subtreeChildUnder(wrapper, rootPath)) return;
 		releaseModuleObjectNodes(wrapper);
 		releaseFunctionRecords(wrapper);
 		for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
 			if (isFrameworkReservedKey(key)) continue;
 			const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
-			if (descriptor !== undefined && "value" in descriptor) walk(descriptor.value, true);
+			if (descriptor !== undefined && "value" in descriptor) walk(descriptor.value);
 		}
 	};
-	walk(root, false);
-}
-
-/**
- * Whether a child of a subtree walk is the subtree's own: its own api path is under the root's. The test both subtree
- * walks make (#625): a node stored under the path from elsewhere — an alias, another path's live node — is not the
- * subtree's, so the walks stop at it (see {@link releaseReplacedSubtree}); the alias stays whole, and the live node
- * keeps its records.
- * @param {object|null} child - The child wrapper, resolved.
- * @param {string} root - The subtree root's api path.
- * @returns {boolean} Whether the child's own api path is under the root's.
- * @internal
- *
- * @example
- * if (subtreeChildUnder(childWrapper, rootPath)) walkInto(childWrapper);
- */
-export function subtreeChildUnder(child, root) {
-	return Boolean(child && StringMethods.startsWith(String(child.____slothletInternal?.apiPath ?? ""), `${root}.`));
+	walk(root);
 }
 
 /**
@@ -2046,9 +1781,8 @@ function* prototypeChain(start) {
 /**
  * The node an object member of a node stands for when the object is the module's object behind the node or behind an
  * ancestor (#1061): in plain JS `o.loop === o`, so `api.thing.loop` is `api.thing`, and a member referring further up
- * (`tree.child.up = tree`) is the node further up, as {@link nodeInCycle} does for a function. An array member that is
- * the array the node fronts answers the node the same way (#2072). Only the node's own path and the paths above it
- * count, so an object two files share is never taken for a cycle.
+ * (`tree.child.up = tree`) is the node further up, as {@link nodeInCycle} does for a function. Only the node's own path
+ * and the paths above it count, so an object two files share is never taken for a cycle.
  * @param {object} wrapper - The node holding the member.
  * @param {object} member - The member's value.
  * @param {boolean} walkUp - Look at the nodes the api holds above the node.
@@ -2065,10 +1799,8 @@ function objectNodeInCycle(wrapper, member, walkUp) {
 	// instance two files or mounts share is fronted by one node each and a read under one of their paths answers
 	// that one. An instance only: a plain object's node answers through the module-object records above, the way it
 	// did before the record existed, and a member read of it stays a view held to the path it was read at, so a
-	// write through it is checked at that path. An array joins the instance (#2072): the array a node fronts is never
-	// copied, so a member of it that is the array itself is the node — a new node below would open another level on
-	// every read, and no read, print or copy of the array would finish.
-	if (owner === undefined && (isClassInstance(member) || Arrays.isArray(member))) {
+	// write through it is checked at that path.
+	if (owner === undefined && isClassInstance(member)) {
 		const internal = wrapper.____slothletInternal;
 		if (member === internal.impl || member === layerUnderlying(internal.impl)) return wrapper;
 		let key = member;
@@ -2106,10 +1838,9 @@ function objectNodeInCycle(wrapper, member, walkUp) {
 		if (node.____slothletInternal.moduleObject === member) return node;
 		// The node an ancestor path holds fronts the member's value itself: an instance's node has no module object
 		// for the walk to find it by (#1375), so the same own-answer the top of the check gives is what the walk
-		// asks of each ancestor — an instance, or the array a node fronts (#2072); a plain object's member read
-		// stays a view at the path read.
+		// asks of each ancestor — an instance only; a plain object's member read stays a view at the path read.
 		if (
-			(isClassInstance(member) || Arrays.isArray(member)) &&
+			isClassInstance(member) &&
 			(member === node.____slothletInternal.impl || member === layerUnderlying(node.____slothletInternal.impl))
 		)
 			return node;
@@ -2143,7 +1874,7 @@ function nodeInCycle(wrapper, member, walkUp = true) {
 	};
 	if (ownFunction(wrapper)) return wrapper;
 	const path = String(wrapper.____slothletInternal.apiPath ?? "");
-	let owner = trustedRootOwn.implWrapperOf(value, wrapper.____slothlet);
+	let owner = trustedRootOwn.implWrapperOf(value);
 	// A node whose implementation is an object recorded the object's `default` as its leaf function (see
 	// registerLeafFunction), the function a call of the node runs. In plain JS that function is a member of
 	// the object, `obj.default !== obj`: the node stands for the object, so the function is no reference back to it.
@@ -2389,13 +2120,6 @@ export function NodesLayer(Base) {
 				Base.define("nodes", {
 					valueOfFor,
 					implAccessorAt,
-					dropAdoptedRecord,
-					replacedAccessor,
-					accessorHolderOf,
-					heldAccessors,
-					noteMergedAccessorNode,
-					forgetMergedAnswers,
-					nodesMergedFrom,
 					viewAccessor,
 					standInApiPath,
 					NODE_TARGETS,
@@ -2451,7 +2175,6 @@ export function NodesLayer(Base) {
 					key: moduleKey,
 					releaseModuleObjectNodes,
 					releaseReplacedSubtree,
-					subtreeChildUnder,
 					releaseFunctionRecords,
 					dropLeafFileRefsSubtree,
 					releaseReplacedImplRecords,

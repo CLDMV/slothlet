@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T02:31:14-08:00 (1798021874)
+ *	@Last modified time: 2026-11-28T04:31:49-08:00 (1795869109)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -90,8 +90,8 @@ describe("instance-imports > the shared object's readers", () => {
 
 	it("answers nothing about a script key it never saw", () => {
 		const key = `/never/loaded-${process.pid}.mjs`;
-		expect(state.scripts.lookup(key, "hash")).toEqual({ known: false, has: false, helper: false });
-		expect(state.scripts.lookup(key, undefined)).toEqual({ known: false, has: false, helper: false });
+		expect(state.scripts.lookup(key, "hash")).toEqual({ known: false, has: false, helper: false, stamp: null });
+		expect(state.scripts.lookup(key, undefined)).toEqual({ known: false, has: false, helper: false, stamp: null });
 		expect(state.scripts.hashes(key)).toEqual([]);
 		expect(state.scripts.text(key, "hash")).toBe(undefined);
 		expect(state.scripts.text(key, null)).toBe(undefined);

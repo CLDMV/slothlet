@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T02:23:17-08:00 (1798021397)
+ *	@Last modified time: 2026-12-18T21:00:34-08:00 (1797656434)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -57,16 +57,16 @@ describe.each(CONFIGS)("a node written back to its path > $mode / $runtime", ({ 
 		}
 	});
 
-	it("refuses a put-back after a delete", async () => {
+	it("emits impl:changed for a put-back after a delete", async () => {
 		const { api, seen } = await make();
 		try {
 			await api.r.act.set({ t: 1 });
 			await api.r.act.keep();
 			await api.r.act.remove();
 			const before = seen.length;
-			await expect(async () => api.r.act.restore()).rejects.toMatchObject({ code: "RETIRED_NODE_PUT_BACK" });
-			expect(seen.length - before).toBe(0);
-			expect(api.w).toBeUndefined();
+			await api.r.act.restore();
+			expect(seen.length - before).toBe(1);
+			expect(api.w.t).toBe(1);
 		} finally {
 			await api.slothlet.shutdown();
 		}

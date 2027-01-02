@@ -49,7 +49,6 @@
  */
 
 import { Arrays, Error, Errors, FunctionMethods, Objects, Processes, PrototypeFunctions, Reflect, Symbol } from "#helpers/intrinsics";
-import { checkFrameworkScript, useFrameworkStackReader } from "#helpers/framework-hashes";
 
 /**
  * The realm's `Error`, as slothlet loaded with it.
@@ -601,12 +600,3 @@ export function stackText(_error, sites) {
 export function stackSites(_error, sites) {
 	return sites;
 }
-
-// The load-time check of the framework's files reads the frame it judges through this file's reader from here on:
-// the check's caller frame is captured below its own frames in a realm of slothlet's own, whose formatter and frame
-// budget are held here, so nothing a module's code did to the global `Error` and its settings reaches the check's
-// reads (#1756). The registration runs at the end of this file's body, where the realm and the reader are ready —
-// and this file's own load is checked through it, like every file of slothlet's own: a loader transformed this
-// file's source stands the pinned comparison down for the whole run (#1756).
-useFrameworkStackReader(readStack);
-checkFrameworkScript();

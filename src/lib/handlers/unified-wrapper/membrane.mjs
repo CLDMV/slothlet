@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T16:13:35-08:00 (1797984815)
+ *	@Last modified time: 2026-12-14T03:03:06-08:00 (1797246186)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -80,10 +80,6 @@ import {
 } from "#helpers/intrinsics";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 // This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
 const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/membrane");
@@ -800,7 +796,7 @@ function dataHoldsLeafFunction(slothlet, value, depth, budget) {
 			const member = descriptor.value;
 			if (typeof member === "function") {
 				if (util.types.isProxy(member)) continue;
-				const leaf = trustedRootOwn.implWrapperOf(member, slothlet);
+				const leaf = trustedRootOwn.implWrapperOf(member);
 				if (
 					(leaf && WeakSetMethods.has(trustedRootOwn.genuineWrappers, leaf) && leaf.____slothlet === slothlet) ||
 					leafOfCopy(slothlet, member) !== null
@@ -1129,7 +1125,7 @@ function promiseStandIn(maker, owner, original) {
  * @private
  */
 function ownStandIns(maker, owner, value, made) {
-	if (typeof value !== "function" || util.types.isProxy(value) || trustedRootOwn.hasImplWrapper(value, owner?.____slothlet)) return null;
+	if (typeof value !== "function" || util.types.isProxy(value) || trustedRootOwn.hasImplWrapper(value)) return null;
 	const record = WeakMapMethods.get(STAND_IN_RECORDS, made);
 	if (!record || record.maker !== maker || record.original !== value || record.owner === owner) return null;
 	if (isLeafFileFunction(value, [record.owner, owner])) return null;
@@ -1190,7 +1186,7 @@ function handOutValue(maker, owner, value) {
 			// The live runtime's `then` over the engine's is the engine's, as a built-in is.
 			if (isFrameworkInternal(value) || isBuiltinFunction(value) || engineThenOf(value)) return value;
 			// A leaf's own function is its module's and runs as that leaf, whichever module handed it out.
-			const leaf = trustedRootOwn.implWrapperOf(value, owner.____slothlet);
+			const leaf = trustedRootOwn.implWrapperOf(value);
 			// Handed out as it is, it is that leaf's node: running it is a call of the node, which whoever runs it has
 			// to be allowed, and it runs with the leaf's rights, as it does when the node is read from `self` (#726).
 			// The node's rules decide its function however it is reached: a module that imports the leaf's file itself
@@ -1311,10 +1307,6 @@ function attributeResultTo(owner, value, callerIsHost, caller) {
 		// module it reaches, is the module's, as under `"precise"`: its `constructor` is then that node.
 		else if (toModule && typeof value === "object" && instanceReadMayRefuse(owner.____slothlet, caller, value))
 			handed = handOut(makerOf(owner), owner, value);
-		// Under `"fast"` no stand-in records which module handed a function out (#1606), and the unread getters of that
-		// module decide what a caller the rules may refuse is handed it as: the hand-out is recorded itself, the last
-		// one for a function standing.
-		else if (toModule && typeof value === "function" && !isShared(value)) noteModuleHanded(value, owner);
 	} else handed = handOut(makerOf(owner), owner, value);
 	// What a module's call hands another module, a stand-in of its code included, reaches it through the class prototype
 	// guard.
@@ -1558,7 +1550,7 @@ function attributeResult(owner, value, callerIsHost = false, caller = null, rece
 	// A class instance the module's node itself fronts, handed back by its own code as its receiver (#625): the node,
 	// whose own rules decide every access through it, as the read of it answers (#1448). Decided before any stand-in
 	// is made of it, as the caller-held return above is.
-	const echoed = typeof owner?.___instanceEchoNode === "function" ? owner.___instanceEchoNode(value, callerIsHost) : undefined;
+	const echoed = typeof owner?.___instanceEchoNode === "function" ? owner.___instanceEchoNode(value) : undefined;
 	if (echoed !== undefined) return echoed;
 	const previous = handOutReceiver;
 	handOutReceiver = !callerIsHost && caller?.____slothletInternal ? receiver : null;
@@ -1584,7 +1576,7 @@ function attributeResult(owner, value, callerIsHost = false, caller = null, rece
 function leafFunctionHandedIn(maker, owner, value) {
 	const slothlet = owner?.____slothlet ?? maker?.owner?.____slothlet;
 	if (!slothlet?.handlers?.permissionManager?.isEnabled?.() || util.types.isProxy(value)) return null;
-	const leaf = trustedRootOwn.implWrapperOf(value, slothlet);
+	const leaf = trustedRootOwn.implWrapperOf(value);
 	if (leaf !== undefined) {
 		if (!WeakSetMethods.has(trustedRootOwn.genuineWrappers, leaf) || leaf.____slothlet !== slothlet || makerOf(leaf) === maker) return null;
 		const node = leaf.____slothletInternal.proxy;
@@ -2307,9 +2299,8 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 	WeakMapMethods.set(STAND_IN_RECORDS, standIn, inRun === null ? { maker, owner, original } : { maker, owner, original, snap: inRun });
 	if (!asNode) recordStandInOrigin(standIn);
 	// A leaf's own function stays recognisable as that leaf when it is handed over (see handedLeafFunctions).
-	const leaf = trustedRootOwn.implWrapperOf(original, owner.____slothlet);
+	const leaf = trustedRootOwn.implWrapperOf(original);
 	if (leaf) trustedRootOwn.recordImplWrapper(standIn, leaf);
-	trustedRootOwn.recordStandInFunction(standIn, original);
 	return standIn;
 }
 
@@ -2377,9 +2368,8 @@ function kindStandIn(maker, owner, original, made = maker.made) {
 	WeakMapMethods.set(made, original, standIn);
 	WeakMapMethods.set(STAND_IN_RECORDS, standIn, { maker, owner, original });
 	recordStandInOrigin(standIn);
-	const leaf = trustedRootOwn.implWrapperOf(original, owner.____slothlet);
+	const leaf = trustedRootOwn.implWrapperOf(original);
 	if (leaf) trustedRootOwn.recordImplWrapper(standIn, leaf);
-	trustedRootOwn.recordStandInFunction(standIn, original);
 	return standIn;
 }
 
@@ -2414,40 +2404,6 @@ function hostHandedOf(value) {
 function hostHandedHas(value) {
 	const ref = WeakMapMethods.get(HOST_HANDED, value);
 	return ref !== undefined && WeakRefMethods.deref(ref) !== undefined;
-}
-
-/**
- * The functions a module handed another module out while `permissions.caller.attribution` is `"fast"` (#1606), by the
- * function, as the module that handed it out last: under `"fast"` no stand-in is made to carry the hand-out, and the
- * unread getters of the module that handed a function out decide what a caller the rules may refuse is handed it as,
- * so the hand-out is recorded itself. The module is held weakly (a `WeakRef`), as {@link HOST_HANDED}'s is: the
- * record dies with the instance.
- * @type {WeakMap<object, WeakRef<object>>}
- * @private
- */
-const MODULE_HANDED = new WeakMap();
-
-/**
- * The module a function was handed out by last under `"fast"` (see {@link MODULE_HANDED}), or null when no record is
- * or the recorded module is gone.
- * @param {*} value - The function.
- * @returns {object|null} The wrapper of the module that handed it out.
- * @private
- */
-function moduleHandedOf(value) {
-	const ref = WeakMapMethods.get(MODULE_HANDED, value);
-	return ref === undefined ? null : (WeakRefMethods.deref(ref) ?? null);
-}
-
-/**
- * Record which module handed a function out under `"fast"` (see {@link MODULE_HANDED}).
- * @param {object|Function} value - The function.
- * @param {object} owner - The wrapper of the module that handed it out.
- * @returns {void}
- * @private
- */
-function noteModuleHanded(value, owner) {
-	WeakMapMethods.set(MODULE_HANDED, value, new WeakRef(owner));
 }
 
 /**
@@ -2699,51 +2655,6 @@ function guardOn(slothlet) {
 	const permissionManager = slothlet?.handlers?.permissionManager;
 	if (!permissionManager) return false;
 	return permissionManager.isEnabled?.() === true || permissionManager.wasOnAtShutdown?.() === true;
-}
-
-/**
- * The object a value the membrane handed out stands for: behind a crossing view, an inbound view, a stand-in or a reader's
- * view of a member, as far as they go. The value itself when it stands for nothing else.
- * @param {*} value - The value.
- * @returns {*} The object it stands for.
- * @private
- */
-function madeOriginal(value) {
-	let current = value;
-	// Each step goes from a view to the object it was made over, which existed before it, so the walk ends at an object no
-	// view stands over, however many views are stacked.
-	while (current !== null && (typeof current === "object" || typeof current === "function")) {
-		const member = behindMemberView(current);
-		const behind =
-			WeakMapMethods.get(CROSSINGS, current)?.original ??
-			WeakMapMethods.get(INBOUND_VIEWS, current)?.original ??
-			WeakMapMethods.get(STAND_IN_RECORDS, current)?.original ??
-			(member !== current ? member : undefined);
-		if (behind === undefined || behind === current) break;
-		current = behind;
-	}
-	return current;
-}
-
-/**
- * The object an element of a module's Proxy array stands for, when the element is the view slothlet's stand-in of that
- * Proxy made of what the Proxy's own trap answered: the object the trap answered, one level down. Any other element
- * stays as it is: a view a module handed in, or one made as a value crossed from another module, is what the array holds.
- * @param {object} standIn - The stand-in of a module's Proxy over an array.
- * @param {*} element - What reading the element answered.
- * @returns {*} The object the trap answered, or the element itself.
- * @private
- */
-function standInAnswer(standIn, element) {
-	if (element === null || typeof element !== "object") return element;
-	const record = WeakMapMethods.get(STAND_IN_RECORDS, standIn);
-	if (record === undefined) return element;
-	const crossing = WeakMapMethods.get(CROSSINGS, element);
-	// Made by the stand-in for its trap's answer: it crossed out as from the node the stand-in runs as. A view of a value from
-	// any other module crossed out as from that module.
-	if (crossing === undefined || crossing.from !== record.owner) return element;
-	const original = crossing.original;
-	return original !== null && typeof original === "object" && !util.types.isProxy(original) ? original : element;
 }
 
 /**
@@ -4023,7 +3934,7 @@ const CROSSING_HANDLER = {
 		try {
 			const receiver = crossIn(state, thisArg);
 			// A node's own function, or a module's copy of it, is a call of the node whoever runs it.
-			gateLeafCopy(state.slothlet, state.original, args, receiver, true, state);
+			gateLeafCopy(state.slothlet, state.original, args, receiver, true);
 			// A function of the engine's own the runner gives one that runs for the module that handed it (a scheduler, a
 			// promise's `then`) runs for that module too, whenever it is called back.
 			const forHander = crossRunsForHander(state);
@@ -4041,7 +3952,7 @@ const CROSSING_HANDLER = {
 	},
 	construct(shadow, args, newTarget) {
 		const state = WeakMapMethods.get(CROSSING_STATES, shadow);
-		gateLeafCopy(state.slothlet, state.original, args, undefined, true, state);
+		gateLeafCopy(state.slothlet, state.original, args, undefined, true);
 		let target = state.original;
 		if (newTarget !== state.view) {
 			// A class the reader constructs for is its own: what it makes the instance's prototype is the reader's.
@@ -4141,7 +4052,6 @@ export function MembraneLayer(Base) {
 					handedArgumentsOf,
 					membrane,
 					hostHandedOf,
-					moduleHandedOf,
 					frontingNodeNow,
 					knownPrototype,
 					carryTo,
@@ -4150,8 +4060,6 @@ export function MembraneLayer(Base) {
 					sameCrossing,
 					guardOn,
 					uncross,
-					madeOriginal,
-					standInAnswer,
 					CROSSING_ORIGINS,
 					recordOrigin,
 					asOneModule,

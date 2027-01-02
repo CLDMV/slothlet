@@ -50,10 +50,6 @@ import {
 	textReplace
 } from "#helpers/intrinsics";
 import { UNSAFE_PATH_SEGMENTS } from "#helpers/segments";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /**
  * Compile a glob pattern into a matcher function.

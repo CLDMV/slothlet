@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T02:31:14-08:00 (1798021874)
+ *	@Last modified time: 2026-12-03T01:28:40-08:00 (1796290120)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -23,7 +23,7 @@
  * run has a tree it answers the instance's object, as it does outside runs, and what the host writes through it is
  * there after the run.
  *
- * The run gets its tree with an `api.slothlet.api.add()` of a small folder, and module code makes the run's own write
+ * The run gets its tree with `reload("data")`, as the reported scenario does, and module code makes the run's own write
  * through `self` (`api.writer.write`), which stays in the run under full isolation. Eager and lazy, async and live.
  *
  * Fixture: `api_tests/api_test_run_host_builtin_writes` (`data.map` is the node read early, and `writer` makes the
@@ -36,7 +36,6 @@ import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 
 const BASE = path.resolve("api_tests/api_test_run_host_builtin_writes/api");
-const EXTRA = path.resolve("api_tests/api_test_run_host_builtin_writes/extra");
 
 const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
 
@@ -64,7 +63,7 @@ describe.each(CONFIGS)("a built-in node read before a run has a tree of its own 
 		let early;
 		await api.slothlet.context.run({}, async () => {
 			early = api.data.map;
-			await api.slothlet.api.add("extra", EXTRA);
+			await api.slothlet.reload("data");
 			// The run's own write (module code through `self`, kept in the run) shows through the early node.
 			const written = await api.writer.write("mapSet", "member");
 			expect(written.result.value).toBe(true);

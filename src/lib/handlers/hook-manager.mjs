@@ -65,10 +65,6 @@ import {
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { internals as callerPinningInternals } from "#helpers/caller-pinning";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 const { selfHookHandler } = unifiedWrapperInternals("lib/handlers/hook-manager");
 const { markCallerLocked, isCallerLocked } = callerPinningInternals("lib/handlers/hook-manager");
 const { markFrameworkInternal, markSlothletProxy } = frameworkInternalsInternals("lib/handlers/hook-manager");

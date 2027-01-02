@@ -28,10 +28,6 @@
  * per M3, so the comparator cannot mutate them through this surface either.
  */
 import { ArrayMethods, copyList } from "#helpers/intrinsics";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /**
  * @typedef {object} DiscoverResult

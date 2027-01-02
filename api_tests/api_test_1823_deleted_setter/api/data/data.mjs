@@ -2,12 +2,12 @@
  *
  *	@Project: @cldmv/slothlet
  *	@Filename: api_tests/api_test_1823_deleted_setter/api/data/data.mjs
- *	@Date: 2026-12-22T19:31:52-08:00 (1797996712)
- *	@Author: Nate Corcoran <CLDMV>
+ *	@Date: 2026-12-22T00:00:00-08:00 (1797926400)
+ *	@Author: Shinrai
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T23:34:15-08:00 (1798011255)
+ *	@Last modified time: 2026-12-22T19:48:23-08:00 (1797997703)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,11 +15,11 @@
 
 /**
  * @fileoverview A module exporting objects whose accessors its file deletes or replaces, one pair while it loads and
- * one pair on a call, the get-and-set pairs and the copied accessor the runtime-define rows write, and the functions a
- * run calls into the file with.
+ * one pair on a call, the get-and-set pairs and the copied accessor the nested-run and runtime-define rows write, and
+ * the functions a run calls into the file with.
  */
 import { self } from "@cldmv/slothlet/runtime";
-import { makeValues, stateOf, takeDown, SYM_KEY } from "../../lib/values.mjs";
+import { makeValues, stateOf, takeDown } from "../../lib/values.mjs";
 
 const values = makeValues();
 
@@ -35,14 +35,6 @@ export const lateReplaced = values.lateReplaced;
 export const ga = values.ga;
 /** The get-and-set accessor still there when the api is built, deleted on a call into the file. */
 export const lateGa = values.lateGa;
-/** The getter-only accessor still there when the api is built, deleted on a call into the file. */
-export const lateGo = values.lateGo;
-/** The get-and-set accessor whose setter throws, deleted on a call into the file. */
-export const trap = values.trap;
-/** The accessor whose setter throws, replaced on a call into the file by one that does not. */
-export const trapReplaced = values.trapReplaced;
-/** The symbol-keyed accessor whose setter throws, deleted on a call into the file. */
-export const symTrap = values.symTrap;
 /** The accessor a runtime define copies onto another node; its setter stores on this object. */
 export const keep = values.keep;
 
@@ -109,67 +101,4 @@ export function writeGaByModule() {
 export function writeLateByModule() {
 	self.data.late.gone = 5;
 	return [self.data.late.gone, self.data.late.store];
-}
-
-/**
- * A module write through its own `self` to the accessor its file replaced while it loaded: the setter its object holds
- * now decides the write (#1823).
- * @returns {number} What the store holds after the write.
- */
-export function writeReplacedByModule() {
-	self.data.replaced.moved = 5;
-	return self.data.replaced.store;
-}
-
-/**
- * A module write through its own `self` to the accessor its teardown replaced: the setter its object holds now decides
- * the write (#1823).
- * @returns {number} What the store holds after the write.
- */
-export function writeLateReplacedByModule() {
-	self.data.lateReplaced.moved = 5;
-	return self.data.lateReplaced.store;
-}
-
-/**
- * A module write through its own `self` to the get-and-set accessor its teardown deleted (#1823).
- * @returns {number} What the store holds after the write.
- */
-export function writeLateGaByModule() {
-	self.data.lateGa.acc = 5;
-	return self.data.lateGa.store;
-}
-
-/**
- * A module write through its own `self` to the getter-only accessor its teardown deleted (#1823).
- * @returns {number} What the store holds after the write.
- */
-export function writeLateGoByModule() {
-	self.data.lateGo.acc = 5;
-	return self.data.lateGo.store;
-}
-
-/**
- * A module write through its own `self` to the throwing get-and-set accessor its teardown deleted (#1823).
- * @returns {void}
- */
-export function writeTrapByModule() {
-	self.data.trap.acc = 5;
-}
-
-/**
- * A module write through its own `self` to the throwing accessor its teardown replaced (#1823).
- * @returns {void}
- */
-export function writeTrapReplacedByModule() {
-	self.data.trapReplaced.moved = 5;
-}
-
-/**
- * A module write through its own `self` to the throwing accessor held under a symbol key, which its teardown deleted
- * (#1823).
- * @returns {void}
- */
-export function writeSymTrapByModule() {
-	self.data.symTrap[SYM_KEY] = 5;
 }

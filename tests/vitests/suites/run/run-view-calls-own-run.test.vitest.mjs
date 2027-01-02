@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T12:21:07-08:00 (1797970867)
+ *	@Last modified time: 2026-12-09T21:30:00-08:00 (1796880600)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -197,4 +197,36 @@ describe.each(CONFIGS)("a call through a run's view runs for that run ($mode, $r
 			expect(api.data.readX()).toBe(7);
 		});
 	});
+
+	if (mode === "lazy") {
+		describe.each(NESTED)(
+			"after a restart in the parent run, a lazy module a nested run $name materializes through the parent's view",
+			({ tree }) => {
+				it("is the parent's, inside the nested run and after it", async () => {
+					const api = await load(false);
+					const out = await openRun(api, {}, true, "extraParent1277", async (view) => {
+						await api.slothlet.restart();
+						const inside = await openRun(api, {}, tree, "extraInner1277", async () => {
+							const x = await view.data.obj.x;
+							return [x, typeof view.data];
+						});
+						return { inside, parent: [await view.data.obj.x, typeof view.data] };
+					});
+					expect(out.inside).toEqual([7, "object"]);
+					expect(out.parent).toEqual([7, "object"]);
+				});
+
+				it("a call through the parent's view that materializes it answers the parent's world and leaves a real node", async () => {
+					const api = await load(false);
+					const out = await openRun(api, {}, true, "extraParent1277", async (view) => {
+						await api.slothlet.restart();
+						const inside = await openRun(api, {}, tree, "extraInner1277", async () => [await view.data.readX(), typeof view.data]);
+						return { inside, parent: [await view.data.readX(), typeof view.data, await view.data.obj.x] };
+					});
+					expect(out.inside).toEqual([7, "object"]);
+					expect(out.parent).toEqual([7, "object", 7]);
+				});
+			}
+		);
+	}
 });

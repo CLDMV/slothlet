@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T20:59:01-08:00 (1798001941)
+ *	@Last modified time: 2026-11-28T04:32:57-08:00 (1795869177)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -15,8 +15,8 @@
 
 /**
  * @fileoverview A process whose instances all use the live runtime makes no `AsyncLocalStorage` and no `AsyncResource`
- * through a whole cycle: calls, `reload()`, `restart()`, a `run()` that adds a module and is refused `reload()` and
- * `restart()`, and `slothlet.bind()`.
+ * through a whole cycle: calls, `reload()`, `restart()`, a `run()` that adds a module and reloads and restarts its own
+ * copy, and `slothlet.bind()`.
  *
  * A child process replaces `AsyncResource` and `AsyncLocalStorage` on `node:async_hooks` with counting versions before
  * it imports slothlet (slothlet takes the members of Node's built-in modules as it loads), then runs the cycle on a
@@ -106,10 +106,10 @@ beforeAll(() => {
 		"\t\tawait api.slothlet.api.add('extra', EXTRA, { id: 'extra' });",
 		"\t\tconst hello = await api.extra.hello();",
 		"\t\tawait null;",
-		"\t\tconst refused = [];",
-		"\t\tfor (const operation of ['reload', 'restart']) refused.push(await api.slothlet[operation]().then(() => 'ran', (error) => error?.code ?? String(error)));",
+		"\t\tawait api.slothlet.reload();",
+		"\t\tawait api.slothlet.restart();",
 		"\t\tbound = await api.binder.make();",
-		"\t\treturn { hello, extraAfterRefusals: await api.extra.hello(), refused };",
+		"\t\treturn { hello, extraAfterRestart: typeof api.extra };",
 		"\t});",
 		"\tgot.extraOutside = typeof api.extra;",
 		"\tgot.bound = await bound();",
@@ -144,13 +144,13 @@ function probe(permissions) {
 
 describe("Runtime > the live runtime makes no AsyncLocalStorage and no AsyncResource through a cycle", () => {
 	for (const permissions of ["off", "on"]) {
-		it(`calls, reload, restart, a run that adds and is refused reload() and restart(), and bind, permissions ${permissions}`, () => {
+		it(`calls, reload, restart, a run that adds, reloads and restarts its copy, and bind, permissions ${permissions}`, () => {
 			const out = probe(permissions);
 			const answers = {
 				call: 3,
 				afterReload: 3,
 				afterRestart: 3,
-				run: { hello: "hello", extraAfterRefusals: "hello", refused: ["RUN_LIFECYCLE_REFUSED", "RUN_LIFECYCLE_REFUSED"] },
+				run: { hello: "hello", extraAfterRestart: "undefined" },
 				extraOutside: "undefined",
 				bound: { user: "r", sum: 5 }
 			};

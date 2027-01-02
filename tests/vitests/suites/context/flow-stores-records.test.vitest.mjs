@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T02:31:14-08:00 (1798021874)
+ *	@Last modified time: 2026-11-28T04:31:29-08:00 (1795869089)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -86,9 +86,14 @@ describe("Context > flow stores > run records", () => {
 		expect(copyForRun(null, undefined)).toBe(null);
 	});
 
-	it("makes a record with no owner", () => {
-		const record = newRecord({ values: null }, {}, null, undefined);
+	it("makes a record with no owner, and carries a parent's restart with no seals", () => {
+		const parent = { restart: { epoch: 3, stamps: new Set(["a"]) } };
+		const record = newRecord({ values: null }, parent, null, undefined);
 		expect(record.owner).toBe(null);
+		expect(record.restart.epoch).toBe(3);
+		expect(record.restart.seal).toBe(null);
+		expect(record.restart.seals).toEqual([]);
+		expect([...record.restart.stamps]).toEqual(["a"]);
 	});
 });
 

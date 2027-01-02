@@ -23,10 +23,6 @@
 
 import { compilePattern } from "#helpers/pattern-matcher";
 import { ArrayMethods, Objects, RegExpMethods, setFrom, SetMethods, StringMethods } from "#helpers/intrinsics";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /**
  * Every member of the control namespace, with every optional group present (`diag` with `diagnostics: true`, `hook`

@@ -73,14 +73,8 @@
 		"HINT_API_MEMBER_THEN_RESERVED": "Um método then em um nó da API seria chamado por cada await do nó em vez de resolvê-lo. Um then que contém dados não é problema. Use outro nome para o método.",
 		"RUN_PROXY_WRITE_REFUSED": "Não é possível alterar '{path}' dentro de uma execução isolada: é um Proxy criado pelo módulo dele, e uma execução não pode manter uma cópia. Chame uma função que o módulo exporte para alterá-lo; essa alteração chega ao app.",
 		"HINT_RUN_PROXY_WRITE_REFUSED": "Uma execução lê os membros do Proxy de um módulo ao vivo, então uma escrita através dele não pode ficar dentro da execução. Alterar o membro de fora da execução, ou chamar uma função exportada pelo módulo, chega ao app.",
-		"RETIRED_NODE_PUT_BACK": "Não é possível guardar '{path}' de volta na api: o nó foi excluído ou removido, e um nó que não faz mais parte da api não pode ser guardado de novo. Em vez disso, guarde um valor novo na chave ou adicione o módulo outra vez.",
-		"HINT_RETIRED_NODE_PUT_BACK": "Excluir um membro da api pelo código retira o nó, como faz api.slothlet.api.remove(): uma referência guardada se comporta como após uma remoção, e guardar esse nó de volta colocaria um nó removido na árvore. Um valor novo na chave funciona, e uma nova adição traz de volta o valor de um módulo.",
-		"RUN_LIFECYCLE_REFUSED": "Não é possível executar '{operation}' dentro de um run isolado: um run é um retrato da instância como estava no seu início, e reload(), restart(), shutdown() e destroy() são recusados dentro dele. Faça a chamada fora do run.",
-		"HINT_RUN_LIFECYCLE_REFUSED": "A chamada reconstruiria, reiniciaria ou desmontaria uma cópia da instância, o que um retrato não faz. Peça-a a partir de código que execute fora de qualquer run() / scope(); o trabalho que o run deixou para trás (temporizadores, cadeias de promessas, ouvintes) ainda conta como dentro dele.",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "Não é possível definir '{path}' como somente leitura e não configurável com um objeto ou função em uma única etapa enquanto as permissões estão ativas: o valor teria de ser entregue como está, sem verificação.",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "Atribua o membro primeiro e depois bloqueie-o: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
-		"PERMISSION_MEMBER_FIXED_ACCESSOR": "Não é possível definir '{path}' como não configurável com um obtentor ou um definidor enquanto as permissões estão ativas: ele teria de ser descrito a cada leitor exatamente como é mantido, obtentor e definidor incluídos.",
-		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "Defina o acessor com configurable: true — passe-o explicitamente, pois um configurable omitido é false para um membro que ainda não existe: a descrição então decide o definidor pelas regras, e um leitor que não possa escrever não recebe nenhum.",
 		"MODULE_RESERVED_EXPORT": "A exportação do módulo '{name}' usa um nome reservado e não pode ser carregada.",
 		"HINT_MODULE_RESERVED_EXPORT": "Os nomes de exportação reservados são os próprios manipuladores de wrapper do framework (___materialize, ____impl, ...), pelos quais essa exportação sempre seria ocultada. Renomeie a exportação.",
 		"MODULE_THENABLE_EXPORT": "'{location}' tem um 'then' chamável, que tornaria seu nó da API aguardável, e não pode ser carregado.",
@@ -464,7 +458,6 @@
 		"DEBUG_VERSION_UNREGISTERED": "Versão {version} removida de {logicalPath}",
 		"PERMISSION_DENIED": "Acesso negado: o chamador '{caller}' não tem permissão para acessar '{target}'",
 		"HINT_PERMISSION_DENIED": "Verifique as regras de permissão para este par chamador/alvo. Use api.slothlet.permissions.global.rules.path('{target}') para inspecionar as regras ativas.",
-		"HINT_UNREAD_GETTER_REFUSED": "O getter em '{target}' foi executado para decidir uma função que ninguém conseguiu nomear, e falhou. A chamada é recusada até que uma leitura do módulo responda a função.",
 		"PERMISSION_CAPABILITY_REFUSED": "A capacidade interna '{capability}' ({route}) é recusada a '{caller}' enquanto o sistema de permissões está ativo: {reason}.",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "O host a libera com uma regra cujo target é 'capability:{capability}' e effect 'allow', nomeando '{caller}' ou um padrão que o inclua.",
 		"PERMISSION_CAPABILITY_REASON_NOT_OPENED": "nenhuma regra a libera para este chamador",
@@ -590,9 +583,7 @@
 		"INVALID_CONFIG_UNKNOWN_KEY": "Chave desconhecida '{key}' em {where}. Não é uma opção do slothlet v4. [{path|list}]",
 		"HINT_INVALID_CONFIG_UNKNOWN_KEY": "Verifique se a chave tem erro de digitação. Código escrito para o slothlet v3 pode ser levado aos nomes da v4 com npx @cldmv/slothlet-migrate.",
 		"API_DELEGATION_CYCLE_REFUSED": "Não é possível alterar '{path}': o nó encaminha a nós que encaminham de volta a ele, além da profundidade que uma cadeia de nós que se contêm pode resolver. Altere o membro no nó que o contém.",
-		"HINT_API_DELEGATION_CYCLE_REFUSED": "Um nó que um módulo entregou sob outra chave encaminha ao nó de onde veio, e cada um deles encaminha ao seu próprio valor; uma cadeia que volta a um nó já percorrido não pode ser resolvida. Altere o membro onde o nó o contém.",
-		"SLOTHLET_UPGRADED_ON_DISK": "o slothlet foi atualizado no disco desde que este processo foi iniciado; reinicie o processo para usar {feature}.",
-		"HINT_SLOTHLET_UPGRADED_ON_DISK": "Os arquivos do slothlet no disco são mais recentes do que os que este processo carregou. Reinicie o processo para executá-los."
+		"HINT_API_DELEGATION_CYCLE_REFUSED": "Um nó que um módulo entregou sob outra chave encaminha ao nó de onde veio, e cada um deles encaminha ao seu próprio valor; uma cadeia que volta a um nó já percorrido não pode ser resolvida. Altere o membro onde o nó o contém."
 	},
 	"metadata": {
 		"code": "pt-br",

@@ -16,11 +16,6 @@
 /**
  * ArrayBuffer.prototype — brand methods are wrapped; length/state getters are wrapped; `[Symbol.toStringTag]` is data (non-function own property) and left generic.
  */
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 export default [
 	{
 		host: "ArrayBuffer.prototype",

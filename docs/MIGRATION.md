@@ -290,11 +290,6 @@ With the permission system on, every module write that passes the ownership and 
 
 If a module legitimately rewrites members it may not read, grant it with a `:write` rule, which grants the read as well (next section).
 
-### A root accessor cannot be fixed in one step while permissions are on
-
-- v3: the host's definition that named a `get` or a `set` and fixed a root accessor non-configurable returned without an error, though `in` on that member then threw a `TypeError`.
-- v4: with the permission system on, the definition is refused with a `TypeError` coded `PERMISSION_MEMBER_FIXED_ACCESSOR`, and nothing is defined. Define the accessor with `configurable: true`, or define it configurable and fix it in a second step (`Object.defineProperty(api, name, { configurable: false })`). See [PERMISSIONS.md](./PERMISSIONS.md#read-level-gating).
-
 ### Rule access levels: `:call`, `:read`, `:access`, `:write`, `:full`
 
 A rule target's suffix now names which of a call, a read and a write the rule decides.
@@ -343,7 +338,7 @@ await api.plugins.http.setup({ register: (fn) => server.addHook("onRequest", pin
 ### Code from before `restart()` is refused after it, with permissions on
 
 - v3: a function, bound function, closure or method a module returned before `restart()` kept working afterwards with the rebuilt instance's rights.
-- v4: while the permission system is on, everything such code does through `self` after the restart is refused with `PERMISSION_DENIED`, and so is a snapshot its call took, whether the host runs it outside any call or inside a `run()` / `scope()`. `reload()`, `restart()` and `shutdown()` (and the root `shutdown()` / `destroy()`) inside a `run()` / `scope()` are refused with `RUN_LIFECYCLE_REFUSED`. Read the member from `api` again (a held reference is re-pointed) to reach the new instance's code. `reload()` is not a restart: code from before a reload keeps working. With the permission system off, such code keeps working after a restart too.
+- v4: while the permission system is on, everything such code does through `self` after the restart is refused with `PERMISSION_DENIED`, and so is a snapshot its call took, whether the host runs it outside any call or inside a `run()` / `scope()`. A `restart()` inside a run does the same for that run's copy. Read the member from `api` again (a held reference is re-pointed) to reach the new instance's code. `reload()` is not a restart: code from before a reload keeps working. With the permission system off, such code keeps working after a restart too.
 
 A `run()` / `scope()` open across a `restart()` that fails is refused as after `shutdown()`: its modules' calls through `self` throw `CONTEXT_NOT_ACTIVE_SELF`. See [RELOAD.md](./RELOAD.md).
 

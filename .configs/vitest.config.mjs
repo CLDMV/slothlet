@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T17:00:46-08:00 (1798074046)
+ *	@Last modified time: 2026-11-28T04:27:10-08:00 (1795868830)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -143,7 +143,6 @@ export default defineConfig({
 			SLOTHLET_TEST_PACKS_STAGED: process.env.SLOTHLET_TEST_PACKS_STAGED ?? ""
 		},
 		testTimeout: 30000,
-		hookTimeout: 30000,
 		// reporters: [new CustomReporter()],
 		reporters: [["default", { summary: false }]],
 		logHeapUsage: true,

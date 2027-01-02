@@ -85,10 +85,6 @@ import { readStack, stackSites } from "#helpers/stack-read";
 import { isOwnTopLevelOf, ownBindingsRefusal, internals as instanceImportsInternals } from "#helpers/instance-imports";
 import { toComparablePath, internals as framePlacementInternals } from "#handlers/frame-placement";
 import { identityCeilings } from "#handlers/trusted-root";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 const { fileNodes, frameDefiner, runtime_codeWritersOnStack, runtime_frameModuleTag, runtime_loadingFileRunning, runtime_loadingHelper } =
 	framePlacementInternals("lib/helpers/capability-context");
 

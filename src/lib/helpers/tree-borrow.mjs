@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-20T08:39:16-08:00 (1797784756)
+ *	@Last modified time: 2026-12-11T18:20:07-08:00 (1797042007)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -27,14 +27,10 @@
  */
 
 import { SlothletError } from "#errors";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /**
  * The state: the switch and the hooks `unified-wrapper/run` installs when it loads.
- * @type {{on: boolean, answers: (Function|null), start: (Function|null), startHost: (Function|null), borrowedByReader: (Function|null), barrier: (Function|null), borrow: (Function|null), outside: (Function|null), keepingPass: (Function|null), mirrorAround: (Function|null)}}
+ * @type {{on: boolean, answers: (Function|null), start: (Function|null), startHost: (Function|null), borrowedByReader: (Function|null), barrier: (Function|null), borrow: (Function|null), outside: (Function|null), mirrorAround: (Function|null)}}
  * @private
  */
 export const treeBorrow = {
@@ -46,7 +42,6 @@ export const treeBorrow = {
 	barrier: null,
 	borrow: null,
 	outside: null,
-	keepingPass: null,
 	mirrorAround: null
 };
 

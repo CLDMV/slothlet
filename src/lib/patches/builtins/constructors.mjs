@@ -14,11 +14,6 @@
  */
 
 /** Constructor binding names to wrap (global binding and prototype.constructor, per B3.3); the registry builds the entries. */
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 export default [
 	{ constructor: "Date" },
 	{ constructor: "DataView" },

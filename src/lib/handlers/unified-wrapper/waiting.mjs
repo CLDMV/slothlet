@@ -79,10 +79,6 @@ import { anyRunOpen, builtinCopy, builtinKind, handOutRaw } from "#helpers/run-s
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { absorbsFrameworkName } from "#handlers/framework-internals";
 import { nodeExpression } from "#handlers/unified-wrapper/rules";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
 const { registryKind, enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/handlers/unified-wrapper/waiting");
@@ -2855,9 +2851,7 @@ export function WaitingLayer(Base) {
 				dropRefusedChanges(wrapper);
 				for (let ofIndex = 0, ofList = Objects.keys(wrapper); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
-					// A loaded node below is a data member of the wrapper; an accessor adopted from the module is not run to see (#1469).
-					const held = Reflect.getOwnPropertyDescriptor(wrapper, key);
-					const child = held !== undefined && "value" in held ? resolveWrapper(held.value) : null;
+					const child = resolveWrapper(wrapper[key]);
 					if (child) child.___retireChanges(seen);
 				}
 			}

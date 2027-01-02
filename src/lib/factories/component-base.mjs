@@ -43,10 +43,6 @@ import { translate } from "#i18n";
 import { internals as reservedKeysInternals } from "#helpers/reserved-keys";
 import { DEFAULT_CLOCK } from "#helpers/clock";
 import { segmentsOf } from "#helpers/segments";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 const reservedKeysOwn = reservedKeysInternals("lib/factories/component-base");
 
 /**

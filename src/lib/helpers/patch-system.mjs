@@ -50,10 +50,6 @@ import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/ins
 import { isNode } from "#helpers/platform";
 import { internals as patchDeclarationInternals } from "#helpers/patch-declaration";
 import declarations from "#patches/index";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 const { rawOf } = patchDeclarationInternals("lib/helpers/patch-system");
 

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T12:17:49-08:00 (1797970669)
+ *	@Last modified time: 2026-11-30T13:00:46-08:00 (1796072446)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -102,29 +102,20 @@ for (const { config, name } of configs) {
 		});
 
 		it("should preserve context data across reloads", async () => {
-			let entered;
-			const inside = new Promise((resolve) => {
-				entered = resolve;
-			});
-			let release;
-			const held = new Promise((resolve) => {
-				release = resolve;
-			});
-			// A run stays open while the instance reloads from outside it
-			const running = api.slothlet.context.run({ userData: "preserved", config: { flag: true } }, async () => {
+			// Run with isolated context
+			await api.slothlet.context.run({ userData: "preserved", config: { flag: true } }, async () => {
+				// Inside run scope - context should have data
 				const contextBefore = await api.slothlet.context.get();
 				expect(contextBefore.userData).toBe("preserved");
-				entered();
-				await held;
+
+				// Reload
+				await api.slothlet.reload();
+
 				// Verify context was preserved after reload
 				const contextAfter = await api.slothlet.context.get();
 				expect(contextAfter.userData).toBe("preserved");
 				expect(contextAfter.config).toEqual({ flag: true });
 			});
-			await inside;
-			await api.slothlet.reload();
-			release();
-			await running;
 		});
 
 		it("should replay operation history in chronological order", async () => {

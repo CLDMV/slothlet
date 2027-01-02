@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T20:43:24-08:00 (1798087404)
+ *	@Last modified time: 2026-12-22T20:01:51-08:00 (1797998511)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -25,9 +25,6 @@ import { util, EventEmitter } from "#helpers/platform";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import {
 	copyForComposition,
-	carryAccessorHolder,
-	carriedAccessorHolder,
-	copySourceOf,
 	isCompositionLayer,
 	layerHeldKeys,
 	layerMethodOriginal,
@@ -35,7 +32,6 @@ import {
 	layerOnto,
 	holdMember
 } from "#helpers/composition";
-import { ownThen } from "#helpers/promise-context";
 import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import {
 	ArrayMethods,
@@ -66,10 +62,6 @@ import { anyRunOpen, domainOf, runsOpen, beforeChange } from "#helpers/run-snaps
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { isFrameworkInternal, isFrameworkMarkerKey } from "#handlers/framework-internals";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
 const { enrollFront } = brandRecordInternals("lib/handlers/unified-wrapper/materialize");
@@ -95,9 +87,6 @@ let trustedRootOwn,
 	holdsAssignedData,
 	ADOPTED_ACCESSORS,
 	MODULE_ADOPTED_ACCESSORS,
-	accessorHolderOf,
-	noteMergedAccessorNode,
-	forgetMergedAnswers,
 	fillPrototype,
 	RECONSTRUCTED_FROM,
 	moduleObjectFor,
@@ -147,15 +136,13 @@ let realClass;
  * @param {PropertyKey} key - The member's key.
  * @param {{get?: Function, set?: Function}} accessor - The module's own getter and setter.
  * @param {boolean} [enumerable=true] - Whether the member is enumerable, as it is on the object it came from.
- * @param {object} [holder] - The object the accessor was taken from, when it is not the module's own object the node
- *   fronts: a merge brought it from another module's object, which keeps deciding a write for it.
  * @returns {void}
  * @private
  *
  * @example
  * defineAdoptedAccessor(wrapper, "total", descriptor);
  */
-function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true, holder = undefined) {
+function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true) {
 	const adopted = adoptAccessor(wrapper, accessor);
 	// The accessor is the module's own, taken onto the node at the build: the module's own object decides a write
 	// for it (#1823). Both of its pairs are recorded, for the places that hold either — a node's own descriptor
@@ -166,14 +153,9 @@ function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true, holder
 		records = new Map();
 		WeakMapMethods.set(MODULE_ADOPTED_ACCESSORS, wrapper, records);
 	}
-	if (holder !== undefined && MapMethods.get(records, key)?.holder === undefined) noteMergedAccessorNode(wrapper);
-	else forgetMergedAnswers(wrapper);
 	MapMethods.set(records, key, {
 		adopted: { get: adopted.get, set: adopted.set },
-		raw: { get: accessor.get, set: accessor.set },
-		holder,
-		// The value the node held then: a merge can give it another (an added function) and leave its accessors.
-		from: wrapper.____slothletInternal.impl
+		raw: { get: accessor.get, set: accessor.set }
 	});
 	Objects.defineProperty(wrapper, key, {
 		__proto__: null,
@@ -342,9 +324,6 @@ function syncArrayIntegrity(wrapper, target) {
 	// Sealing or freezing the node reads its members' descriptors, which would start another sync meanwhile.
 	if (internal.integritySyncing || !Arrays.isArray(impl) || !Arrays.isArray(target)) return;
 	const array = layerUnderlying(impl);
-	// A module's own Proxy over an array answers its integrity through its traps, which would run on every touch of the node:
-	// the node follows only what the module did to an array of its own (#1469).
-	if (util.types.isProxy(array)) return;
 	const extensible = Reflect.isExtensible(array);
 	const lengthFixed = Reflect.getOwnPropertyDescriptor(array, "length").writable === false;
 	const shellLengthFixed = Reflect.getOwnPropertyDescriptor(target, "length").writable === false;
@@ -950,9 +929,6 @@ export function MaterializeLayer(Base) {
 					isPosition = methods.is.position;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
 					MODULE_ADOPTED_ACCESSORS = methods.nodes.MODULE_ADOPTED_ACCESSORS;
-					accessorHolderOf = methods.nodes.accessorHolderOf;
-					noteMergedAccessorNode = methods.nodes.noteMergedAccessorNode;
-					forgetMergedAnswers = methods.nodes.forgetMergedAnswers;
 					RECONSTRUCTED_FROM = methods.nodes.RECONSTRUCTED_FROM;
 					nodeInCycle = methods.node.inCycle;
 					makerOf = methods.nodes.makerOf;
@@ -1086,7 +1062,7 @@ export function MaterializeLayer(Base) {
 					descriptor &&
 					(WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.get) || WeakMapMethods.has(ADOPTED_ACCESSORS, descriptor.set))
 				) {
-					defineAdoptedAccessor(target, key, originalAccessor(descriptor), true, accessorHolderOf(source, key));
+					defineAdoptedAccessor(target, key, originalAccessor(descriptor));
 					return;
 				}
 				if (descriptor && (descriptor.get || descriptor.set)) {
@@ -1100,34 +1076,6 @@ export function MaterializeLayer(Base) {
 					return;
 				}
 				Objects.defineProperty(target, key, { __proto__: null, value: source[key], writable: false, enumerable: true, configurable: true });
-			}
-
-			/**
-			 * Copy a member onto another object as described, and take its record along: for an accessor, the object it
-			 * was taken from is recorded on the target, so the node that adopts it asks that object about it (see
-			 * `implAccessorAt`). A data member has no such record.
-			 *
-			 * @param {object} target - The plain object, or function, that will become a node's value.
-			 * @param {PropertyKey} key - The member's key.
-			 * @param {PropertyDescriptor} descriptor - How the member is to be defined on the target.
-			 * @param {object} source - The wrapper, or the plain object, the member is copied from.
-			 * @param {boolean} [fromImpl=false] - True when the member was read off the wrapper's value.
-			 * @returns {void}
-			 * @package
-			 *
-			 * @example
-			 * UnifiedWrapper._placeMember(impl, "total", UnifiedWrapper._memberDescriptor(fileWrapper, "total"), fileWrapper);
-			 */
-			static _placeMember(target, key, descriptor, source, fromImpl = false) {
-				Objects.defineProperty(target, key, descriptor);
-				const described = Reflect.getOwnPropertyDescriptor(target, key);
-				if (described === undefined || "value" in described) return;
-				const wrapper = source instanceof UnifiedWrapper ? source : resolveWrapper(source);
-				const holder =
-					wrapper !== null && wrapper !== undefined
-						? accessorHolderOf(wrapper, key, fromImpl)
-						: (carriedAccessorHolder(source, key) ?? copySourceOf(source) ?? source);
-				if (holder !== undefined) carryAccessorHolder(target, key, holder);
 			}
 
 			/**
@@ -1279,14 +1227,9 @@ export function MaterializeLayer(Base) {
 				// Members adoption moved from the layer onto the wrapper are held on the copy again.
 				// An array with nothing beside it is returned itself, the module's own array the wrapper fronts: a
 				// reload that hands it to a reused wrapper keeps writes through a held reference reaching it (#602).
-				// An array's own element reads are cached on the wrapper at the position names (and `length`),
-				// which the copy already answers from the impl: such a key is not a member beside the array,
-				// so it does not make the wrapper "hold members" (#2072).
-				const extractFullImpl_isPlainArray = Arrays.isArray(impl) && !isCompositionLayer(impl);
 				const extractFullImpl_hasMembers = ArrayMethods.some(
 					Objects.keys(wrapper),
-					(key) =>
-						!SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key) && !(extractFullImpl_isPlainArray && (key === "length" || isPosition(key)))
+					(key) => !SetMethods.has(UnifiedWrapper.INTERNAL_KEYS, key)
 				);
 				if (Arrays.isArray(impl) && !isCompositionLayer(impl) && !extractFullImpl_hasMembers) return impl;
 				if (isCompositionLayer(impl) || Arrays.isArray(impl)) {
@@ -1386,7 +1329,7 @@ export function MaterializeLayer(Base) {
 					// the accessor it is: reading it here would run the getter on the emptied impl and keep what that returned.
 					const extractFullImpl_held = Objects.getOwnPropertyDescriptor(impl, key);
 					if (extractFullImpl_held && !("value" in extractFullImpl_held)) {
-						UnifiedWrapper._placeMember(extractFullImpl_result, key, extractFullImpl_held, wrapper, true);
+						Objects.defineProperty(extractFullImpl_result, key, extractFullImpl_held);
 						continue;
 					}
 					// An own `__proto__` key is data like any other (#1441): assigning it would set the result's prototype
@@ -1863,9 +1806,6 @@ export function MaterializeLayer(Base) {
 						wrapper: Objects.freeze({ ____impl: this.____slothletInternal.impl }),
 						____wrapperRef: this,
 						source: "hot-reload",
-						// The root's placement announces this member itself (see ApiManager#setOwnedProperty): the public
-						// re-emit of this change is left to it.
-						announced: this.____slothletInternal.announcedByPlacement === true,
 						moduleID: extractedModuleId,
 						filePath: wrapperMetadata?.filePath,
 						exportPath: this.____slothletInternal.exportPath ?? null,
@@ -2018,24 +1958,8 @@ export function MaterializeLayer(Base) {
 			 * Trigger materialization (lazy mode only)
 			 * @returns {Promise<void>}
 			 * @private
-			 *
-			 * @description
-			 * An instance that has shut down starts no file: the load starts and fails at once with INSTANCE_SHUT_DOWN, as a file
-			 * that throws on import fails, so every caller is answered the way it answers a failed load (#2351). That rejection is
-			 * marked handled here: a start nobody waits on reports nothing, and whoever awaits it still gets it.
 			 */
-			___materialize() {
-				const load = this.___loadNode();
-				if (this.____slothletInternal.state.inFlight && this.____slothlet._loadsRefused() === true) ownThen(load, undefined, () => {});
-				return load;
-			}
-
-			/**
-			 * The load {@link UnifiedWrapper#___materialize} hands out.
-			 * @returns {Promise<void>}
-			 * @private
-			 */
-			async ___loadNode() {
+			async ___materialize() {
 				// If already materialized, return immediately
 				if (this.____slothletInternal.state.materialized) {
 					return;
@@ -2057,10 +1981,6 @@ export function MaterializeLayer(Base) {
 					return this.____slothletInternal.materializationPromise;
 				}
 
-				// An instance that has shut down starts no load: the file would import and run its top level on an instance that
-				// is gone. A restart or a reload that brings the instance back loads again (#2351).
-				const refused = this.____slothlet._loadsRefused() === true;
-
 				if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.____slothletInternal.apiPath === "string") {
 					this.____slothlet.debug("wrapper", {
 						key: "DEBUG_MODE_MATERIALIZE_START",
@@ -2072,140 +1992,133 @@ export function MaterializeLayer(Base) {
 				// The load runs apart from the flow of whichever call asked for it, as an eager tree's build runs before any call:
 				// the module's top level, and its exports' getters and Proxy traps as slothlet reads them, are the module's own code,
 				// never run inside that call (#726). Under the async runtime the caller's flow would otherwise carry into the load.
-				const run = async () => {
-					this.____slothletInternal.state.inFlight = true;
-					// The node this load is for: a reload that replaces it while it loads moves the generation on (#653).
-					const changeGeneration = this.____slothletInternal.changeGeneration;
-					// The instance's own note of the load, which a reset of this node does not drop (#2261). Made last before the
-					// try, so nothing can throw between the note and the finally that ends it.
-					const loadEnded = this.____slothlet._loadStarted?.();
+				this.____slothletInternal.materializationPromise = loadApart(
+					this.____slothlet,
+					async () => {
+						this.____slothletInternal.state.inFlight = true;
+						// The node this load is for: a reload that replaces it while it loads moves the generation on (#653).
+						const changeGeneration = this.____slothletInternal.changeGeneration;
 
-					try {
-						if (refused) {
-							// One turn first, so the promise is on the node before the load's end takes it off.
-							await undefined;
-							throw this.____slothlet._loadRefusal();
-						}
-						if (this.____slothletInternal.materializeFunc) {
-							if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.____slothletInternal.apiPath === "string") {
-								this.____slothlet.debug("wrapper", {
-									key: "DEBUG_MODE_MATERIALIZE_CALLING_FUNC",
-									apiPath: this.____slothletInternal.apiPath
-								});
-							}
-							// POC pattern: materializeFunc can set implementation synchronously via setter
-							// This matches v2 behavior where 'materialized' variable is set immediately
-							const lazy_setImpl = (value) => {
-								// A caller can ___invalidate() this wrapper AFTER materialization already
-								// started (e.g. loader.materialize: true kicked it off before a collision
-								// decision rejected the candidate) — the guard at this method's own top only
-								// catches invalidation BEFORE materialization starts, not while it's in flight.
-								// Re-checking here stops a rejected candidate's materializeFunc from applying
-								// its result at all, even when it calls this setter synchronously (#372 review).
-								if (this.____slothletInternal.invalid) {
-									UnifiedWrapper._uncountUnappliedImpl(value);
-									return false;
+						try {
+							if (this.____slothletInternal.materializeFunc) {
+								if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.____slothletInternal.apiPath === "string") {
+									this.____slothlet.debug("wrapper", {
+										key: "DEBUG_MODE_MATERIALIZE_CALLING_FUNC",
+										apiPath: this.____slothletInternal.apiPath
+									});
 								}
-								this.___applyNewImpl(value);
-								return true;
-							};
-							// The wrapper itself goes along: a reload hands this materializer to an existing wrapper, so the
-							// one that runs it is not always the one it was built for.
-							const result = await this.____slothletInternal.materializeFunc(lazy_setImpl, this);
+								// POC pattern: materializeFunc can set implementation synchronously via setter
+								// This matches v2 behavior where 'materialized' variable is set immediately
+								const lazy_setImpl = (value) => {
+									// A caller can ___invalidate() this wrapper AFTER materialization already
+									// started (e.g. loader.materialize: true kicked it off before a collision
+									// decision rejected the candidate) — the guard at this method's own top only
+									// catches invalidation BEFORE materialization starts, not while it's in flight.
+									// Re-checking here stops a rejected candidate's materializeFunc from applying
+									// its result at all, even when it calls this setter synchronously (#372 review).
+									if (this.____slothletInternal.invalid) {
+										UnifiedWrapper._uncountUnappliedImpl(value);
+										return false;
+									}
+									this.___applyNewImpl(value);
+									return true;
+								};
+								// The wrapper itself goes along: a reload hands this materializer to an existing wrapper, so the
+								// one that runs it is not always the one it was built for.
+								const result = await this.____slothletInternal.materializeFunc(lazy_setImpl, this);
 
-							// Same in-flight invalidation as lazy_setImpl above — re-check after the await in
-							// case invalidation happened while materializeFunc was running (#372 review).
-							if (this.____slothletInternal.invalid) {
-								UnifiedWrapper._uncountUnappliedImpl(result);
-								return;
+								// Same in-flight invalidation as lazy_setImpl above — re-check after the await in
+								// case invalidation happened while materializeFunc was running (#372 review).
+								if (this.____slothletInternal.invalid) {
+									UnifiedWrapper._uncountUnappliedImpl(result);
+									return;
+								}
+
+								// If materializeFunc didn't call setter, set ____impl from return value
+								if (!this.____slothletInternal.impl) {
+									this.___applyNewImpl(result);
+								}
+
+								this.____slothletInternal.state.materialized = true;
+								// The value a lazy node loads is its module's contribution at this path, as the value an eager node is
+								// built with is (#754): a callable folder's own function joins the routines that name it. Eager reports
+								// it through the construction's impl:created; a lazy construction had no value yet.
+								this.___reportLoadedContribution();
+								// Indexed at its file once the file is known, as an eager node is at its construction (#1182): a lazy
+								// node is built before its file's value, so its construction built the proxy on the lazy handler,
+								// which indexes nothing, and the load that made it could not be told what its code runs as.
+								if (typeof this.____slothletInternal.filePath === "string" && WeakSetMethods.has(trustedRootOwn.genuineWrappers, this))
+									registerLeafFile(this);
+								// A module whose value is null loads as null; ___applyNewImpl() leaves null alone because a node
+								// being cleared passes through it too.
+								// So does one whose value is undefined, and its read answers that null or undefined, as the plain
+								// module's `default` does (#792).
+								if ((result === null || result === undefined) && (this.____slothletInternal.impl ?? null) === null) {
+									if (this.____slothletInternal.lazyProxyTraps) this.___settleLazyProxy();
+									this.____slothletInternal.nullish = { value: result };
+								}
+
+								// What a reload kept from the node this one was before it (#707).
+								const keptWrites = this.____slothletInternal.keptWrites ?? null;
+								this.____slothletInternal.keptWrites = null;
+								this.___keepRuntimeWrites(keptWrites);
+								// Notify Slothlet that this lazy wrapper has materialized (counted once, #588).
+								this.___trackLazyLoad("loaded");
+								// A run open now reads the node as it loaded: saved before the changes made through stand-ins for it are made.
+								if (anyRunOpen()) checkpointLoaded(this);
+								// Changes made through stand-ins for it while it loaded, now that it has (#653).
+								replayStandInChanges(this, changeGeneration);
+								if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.____slothletInternal.apiPath === "string") {
+									this.____slothlet.debug("wrapper", {
+										key: "DEBUG_MODE_MATERIALIZE_COMPLETE",
+										apiPath: this.____slothletInternal.apiPath,
+										resultType: typeof result,
+										resultKeys: Objects.keys(result || {})
+									});
+								}
 							}
-
-							// If materializeFunc didn't call setter, set ____impl from return value
-							if (!this.____slothletInternal.impl) {
-								this.___applyNewImpl(result);
-							}
-
-							this.____slothletInternal.state.materialized = true;
-							// The value a lazy node loads is its module's contribution at this path, as the value an eager node is
-							// built with is (#754): a callable folder's own function joins the routines that name it. Eager reports
-							// it through the construction's impl:created; a lazy construction had no value yet.
-							this.___reportLoadedContribution();
-							// Indexed at its file once the file is known, as an eager node is at its construction (#1182): a lazy
-							// node is built before its file's value, so its construction built the proxy on the lazy handler,
-							// which indexes nothing, and the load that made it could not be told what its code runs as.
-							if (typeof this.____slothletInternal.filePath === "string" && WeakSetMethods.has(trustedRootOwn.genuineWrappers, this))
-								registerLeafFile(this);
-							// A module whose value is null loads as null; ___applyNewImpl() leaves null alone because a node
-							// being cleared passes through it too.
-							// So does one whose value is undefined, and its read answers that null or undefined, as the plain
-							// module's `default` does (#792).
-							if ((result === null || result === undefined) && (this.____slothletInternal.impl ?? null) === null) {
-								if (this.____slothletInternal.lazyProxyTraps) this.___settleLazyProxy();
-								this.____slothletInternal.nullish = { value: result };
-							}
-
-							// What a reload kept from the node this one was before it (#707).
-							const keptWrites = this.____slothletInternal.keptWrites ?? null;
-							this.____slothletInternal.keptWrites = null;
-							this.___keepRuntimeWrites(keptWrites);
-							// Notify Slothlet that this lazy wrapper has materialized (counted once, #588).
-							this.___trackLazyLoad("loaded");
-							// A run open now reads the node as it loaded: saved before the changes made through stand-ins for it are made.
-							if (anyRunOpen()) checkpointLoaded(this);
-							// Changes made through stand-ins for it while it loaded, now that it has (#653).
-							replayStandInChanges(this, changeGeneration);
+						} catch (error) {
 							if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.____slothletInternal.apiPath === "string") {
 								this.____slothlet.debug("wrapper", {
-									key: "DEBUG_MODE_MATERIALIZE_COMPLETE",
+									key: "DEBUG_MODE_MATERIALIZE_ERROR",
 									apiPath: this.____slothletInternal.apiPath,
-									resultType: typeof result,
-									resultKeys: Objects.keys(result || {})
+									error: error.message
 								});
 							}
-						}
-					} catch (error) {
-						if ((wrapperDebugEnabled || this.____config?.debug?.wrapper) && this.____slothletInternal.apiPath === "string") {
-							this.____slothlet.debug("wrapper", {
-								key: "DEBUG_MODE_MATERIALIZE_ERROR",
-								apiPath: this.____slothletInternal.apiPath,
-								error: error.message
-							});
-						}
-						throw error;
-					} finally {
-						loadEnded?.();
-						// Changes queued for a node that did not load are dropped with it: what failed the load fails the awaits (#653).
-						if (!this.____slothletInternal.state.materialized) {
-							this.____slothletInternal.pendingChanges = null;
-							WeakMapMethods.get(PENDING_CHANGES, this.____slothlet) == null
-								? undefined
-								: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, this.____slothlet), this);
-						}
-						// A re-point waiting for this load is spent whether the load ended or failed (#1486): after a failed load it runs with
-						// nothing to carry, so a reference held to the node still follows the node now at its path.
-						const waitingRepoint = this.____slothletInternal.repointAfterLoad ?? null;
-						this.____slothletInternal.repointAfterLoad = null;
-						// CRITICAL: Always clear inFlight flag and promise reference, before anything that can throw runs
-						this.____slothletInternal.state.inFlight = false;
-						this.____slothletInternal.materializationPromise = null;
-						// A reload that replaced this node while it loaded re-points it now that its changes have replayed and the flags are
-						// clear (#1486). After a failed load it runs with nothing to carry. A failure of the re-point is reported, not thrown:
-						// the load itself ended.
-						if (waitingRepoint !== null) {
-							try {
-								waitingRepoint(this.____slothletInternal.state.materialized === true);
-							} catch (error) {
-								new this.____SlothletWarning(
-									"WARNING_LAZY_REPOINT_FAILED",
-									{ path: filterList(splitText(String(this.____slothletInternal.apiPath ?? ""), "."), (segment) => segment !== "") },
-									{ cause: error }
-								);
+							throw error;
+						} finally {
+							// Changes queued for a node that did not load are dropped with it: what failed the load fails the awaits (#653).
+							if (!this.____slothletInternal.state.materialized) {
+								this.____slothletInternal.pendingChanges = null;
+								WeakMapMethods.get(PENDING_CHANGES, this.____slothlet) == null
+									? undefined
+									: SetMethods.delete(WeakMapMethods.get(PENDING_CHANGES, this.____slothlet), this);
+							}
+							// A re-point waiting for this load is spent whether the load ended or failed (#1486): after a failed load it runs with
+							// nothing to carry, so a reference held to the node still follows the node now at its path.
+							const waitingRepoint = this.____slothletInternal.repointAfterLoad ?? null;
+							this.____slothletInternal.repointAfterLoad = null;
+							// CRITICAL: Always clear inFlight flag and promise reference, before anything that can throw runs
+							this.____slothletInternal.state.inFlight = false;
+							this.____slothletInternal.materializationPromise = null;
+							// A reload that replaced this node while it loaded re-points it now that its changes have replayed and the flags are
+							// clear (#1486). After a failed load it runs with nothing to carry. A failure of the re-point is reported, not thrown:
+							// the load itself ended.
+							if (waitingRepoint !== null) {
+								try {
+									waitingRepoint(this.____slothletInternal.state.materialized === true);
+								} catch (error) {
+									new this.____SlothletWarning(
+										"WARNING_LAZY_REPOINT_FAILED",
+										{ path: filterList(splitText(String(this.____slothletInternal.apiPath ?? ""), "."), (segment) => segment !== "") },
+										{ cause: error }
+									);
+								}
 							}
 						}
-					}
-				};
-				// A refused load runs no module code, and the flows a load runs apart from went with the instance.
-				this.____slothletInternal.materializationPromise = refused ? run() : loadApart(this.____slothlet, run, this);
+					},
+					this
+				);
 
 				// Return the promise so the caller can await it
 				return this.____slothletInternal.materializationPromise;
@@ -2462,9 +2375,7 @@ export function MaterializeLayer(Base) {
 					this.____slothletInternal.userAssignedKeys == null ? undefined : SetMethods.has(this.____slothletInternal.userAssignedKeys, key)
 				)
 					return true;
-				// Told from the member's description: an accessor adopted from the module is never run to ask (#1469).
-				const held = Reflect.getOwnPropertyDescriptor(this, key);
-				return held !== undefined && "value" in held && resolveWrapper(held.value)?.____slothletInternal?.userAssigned === true;
+				return resolveWrapper(this[key])?.____slothletInternal?.userAssigned === true;
 			}
 
 			/**
@@ -2901,12 +2812,11 @@ export function MaterializeLayer(Base) {
 							SetMethods.add(observedKeys, key);
 							continue;
 						}
-						const descriptor = Objects.getOwnPropertyDescriptor(this, key);
-						// A child node is a data member of the wrapper; an accessor adopted from the module is not run to see (#1469).
-						const child = descriptor !== undefined && "value" in descriptor ? descriptor.value : undefined;
+						const child = this[key];
 						if (resolveWrapper(child) !== null) {
 							MapMethods.set(savedChildren, key, child);
 						}
+						const descriptor = Objects.getOwnPropertyDescriptor(this, key);
 						if (descriptor?.configurable) {
 							delete this[key];
 						}
@@ -3008,7 +2918,7 @@ export function MaterializeLayer(Base) {
 							delete this.____slothletInternal.impl[key];
 							continue;
 						}
-						defineAdoptedAccessor(this, key, descriptor, descriptor.enumerable, carriedAccessorHolder(this.____slothletInternal.impl, key));
+						defineAdoptedAccessor(this, key, descriptor, descriptor.enumerable);
 						continue;
 					}
 					const value = this.____slothletInternal.impl[key];
@@ -3580,7 +3490,7 @@ export function MaterializeLayer(Base) {
 				// still describe none for it.
 				if (descriptor === undefined) return;
 				if (!("value" in descriptor)) {
-					defineAdoptedAccessor(this, key, descriptor, true, carriedAccessorHolder(source, key) ?? layerUnderlying(source));
+					defineAdoptedAccessor(this, key, descriptor);
 					return;
 				}
 				const value = descriptor.value;
@@ -3729,36 +3639,32 @@ export function MaterializeLayer(Base) {
 				let childModuleId = null;
 
 				if (!childFilePath) {
-					// No existing metadata on child - try ____childFilePaths map from lazy materialization. The map rides on a
-					// folder's own impl; a module's own Proxy is never one, and asking it would run its get trap (#1469).
-					const parentImpl = this.____slothletInternal.impl;
-					const childFilePaths =
-						parentImpl &&
-						(typeof parentImpl === "object" || typeof parentImpl === "function") &&
-						!util.types.isProxy(layerUnderlying(parentImpl))
-							? parentImpl.____childFilePaths
-							: undefined;
+					// No existing metadata on child - try ____childFilePaths map from lazy materialization
 					// A symbol key is logged by its description.
 					const keyStr = typeof key === "symbol" ? String(key) : key;
 					this.____slothlet.debug("wrapper", {
 						key: "DEBUG_MODE_WRAP_CHILD_PATH_CHECK",
 						apiPath: this.____slothletInternal.apiPath,
 						propKey: keyStr,
-						has_impl: !!parentImpl,
-						has__childFilePaths: !!childFilePaths,
+						has_impl: !!this.____slothletInternal.impl,
+						has__childFilePaths: !!(this.____slothletInternal.impl && this.____slothletInternal.impl.____childFilePaths),
 						has__childFilePathsPreMaterialize: !!this.____slothletInternal.childFilePathsPreMaterialize,
 						parentFilePath: parentMetadata?.filePath
 					});
-					if (childFilePaths) {
+					if (this.____slothletInternal.impl && this.____slothletInternal.impl.____childFilePaths) {
 						this.____slothlet.debug("wrapper", {
 							key: "DEBUG_MODE_WRAP_CHILD_PATH_AVAILABLE",
-							keys: ArrayMethods.join(Objects.keys(childFilePaths), ","),
+							keys: ArrayMethods.join(Objects.keys(this.____slothletInternal.impl.____childFilePaths), ","),
 							propKey: keyStr,
-							found: !!childFilePaths[key]
+							found: !!this.____slothletInternal.impl.____childFilePaths[key]
 						});
 					}
-					if (childFilePaths && childFilePaths[key]) {
-						childFilePath = childFilePaths[key];
+					if (
+						this.____slothletInternal.impl &&
+						this.____slothletInternal.impl.____childFilePaths &&
+						this.____slothletInternal.impl.____childFilePaths[key]
+					) {
+						childFilePath = this.____slothletInternal.impl.____childFilePaths[key];
 						this.____slothlet.debug("wrapper", {
 							key: "DEBUG_MODE_WRAP_CHILD_PATH_USING",
 							childFilePath
@@ -3867,10 +3773,7 @@ export function MaterializeLayer(Base) {
 						__quiet: this.____slothletInternal.heldNode === true,
 						// Propagate lazy adoption down a wrap-on-set subtree so deep grafts never recurse (#329).
 						deferChildAdopt,
-						__position: position,
-						// A node standing for what a getter answered is not indexed at its file, nor is any node below it (see
-						// answerNode in values).
-						__unindexed: this.____slothletInternal.unindexed === true || this.____slothlet.____unindexedBuild > 0
+						__position: position
 					});
 				} finally {
 					if (trackCycle) {
@@ -3881,18 +3784,6 @@ export function MaterializeLayer(Base) {
 				// element its cached child fronts is still the one at that index (#602).
 				nestedWrapper.____slothletInternal.sourceValue = value;
 				nestedWrapper.____slothletInternal.instanceSource = false;
-				// A child belongs to the tree of the node it was made below, whenever it is made: one a read inside a run made
-				// below a node of the instance's tree (a member the module's code replaced since, a getter's answer) is the
-				// instance's node, which a run borrowing the key reads as itself, never forwarding back to it at its path
-				// (#1469). One made below a node a reload re-pointed was reached through that node answering as itself, and
-				// answers as itself too.
-				if (this.____slothletInternal.repointed !== true) {
-					nestedWrapper.____slothletInternal.epoch = this.____slothletInternal.epoch;
-					nestedWrapper.____slothletInternal.lazyTally = this.____slothletInternal.lazyTally;
-				}
-				// The node it was made below, which no file index finds it through: a read made through it in another tree finds
-				// the node standing for its own object there from it (see ownObjectSite in values).
-				if (nestedWrapper.____slothletInternal.unindexed === true) nestedWrapper.____slothletInternal.parentNode = this;
 				// A node standing for what a run held before the instance replaced it holds what that was, and so does every node below it.
 				if (this.____slothletInternal.heldNode === true) {
 					nestedWrapper.____slothletInternal.heldNode = true;

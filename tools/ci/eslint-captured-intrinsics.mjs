@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T06:45:23-08:00 (1797950723)
+ *	@Last modified time: 2026-11-30T22:34:42-08:00 (1796106882)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -838,9 +838,8 @@ const prototypeRule = {
 	create(context) {
 		const sourceCode = context.sourceCode;
 		const filename = context.filename ?? context.getFilename();
-		// helpers/intrinsics takes the built-ins themselves; the hash-list host takes the members its check runs with,
-		// at its own load, ahead of everything (it cannot import the intrinsics: the intrinsics runs its check).
-		if (/[\\/]helpers[\\/](?:intrinsics|framework-hashes-host)\.mjs$/.test(filename)) return {};
+		// helpers/intrinsics takes the built-ins themselves.
+		if (/[\\/]helpers[\\/]intrinsics\.mjs$/.test(filename)) return {};
 		const safeIterators = new Set([...SAFE_ITERATORS, ...(context.options[0]?.safeIterators ?? [])]);
 		/**
 		 * Whether an expression is a call of a helper that hands out a walk reading nothing module code can replace.

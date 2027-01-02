@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T13:09:02-08:00 (1798232942)
+ *	@Last modified time: 2026-12-20T11:06:22-08:00 (1797793582)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -73,10 +73,6 @@ import {
 	WeakMap,
 	WeakMapMethods
 } from "#helpers/intrinsics";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 const reservedKeysOwn = reservedKeysInternals("lib/handlers/permission-manager");
 const { selfModuleCeilings, selfModuleReader } = unifiedWrapperInternals("lib/handlers/permission-manager");
 const { markSlothletProxy } = frameworkInternalsInternals("lib/handlers/permission-manager");
@@ -619,45 +615,6 @@ export class PermissionManager extends ComponentBase {
 	#defaultPolicy = "allow";
 
 	/**
-	 * What each unread getter a resolution ran has done (#1606): whether it ran, and whether it threw, by the node
-	 * the getter belongs to and its key. A getter runs once, so its answer decides from then on; a getter that threw
-	 * answers nothing and is not run again. Kept beside the permission manager's own state, never cleared with the
-	 * rule caches: what a getter ran is not what the rules decide. Each state holds the module's ownership
-	 * generation it ran in, so a reload's getter — the node it belongs to is kept, its code is new — runs once more.
-	 * @type {WeakMap<object, Map<string, {state: string, generation: number}>>}
-	 * @private
-	 */
-	#unreadGetterRuns = new WeakMap();
-
-	/**
-	 * What a caller was told about the unread getters of a module (#1606), by the caller's module and the module's
-	 * id: the epoch and module version it was decided in, and whether its unidentified functions are refused (a
-	 * getter threw and none answered). The caller is its module, not the leaf that happens to run: every leaf of the
-	 * module is told the same. Kept until a rule changes (the epoch), the module changes (the version), or a read of
-	 * the module answers something (the version again).
-	 * @type {Map<string, Map<string, {epoch: number, version: number, refuse: string|null}>>}
-	 * @private
-	 */
-	#unreadGetterMemo = new Map();
-
-	/**
-	 * The answer count of each module whose unread getters a resolution looked at (#1606): bumped when a read of the
-	 * module records what a getter answered. A decision made about the module's unread getters holds for the version
-	 * it was made in — the module's ownership generation plus this count.
-	 * @type {Map<string, number>}
-	 * @private
-	 */
-	#unreadGetterVersions = new Map();
-
-	/**
-	 * Whether any rule of the kind a resolution answers to exists, kept for the rule epoch (#1606): the cheap first
-	 * question before a call's own gate looks at its arguments at all.
-	 * @type {{epoch: number, value: boolean}}
-	 * @private
-	 */
-	#unreadPossible = { epoch: -1, value: false };
-
-	/**
 	 * Whether the permission system is enabled globally.
 	 * Off by default — only enabled when a `permissions` config block is provided.
 	 * @type {boolean}
@@ -703,13 +660,6 @@ export class PermissionManager extends ComponentBase {
 	 * @private
 	 */
 	#audit = "default";
-
-	/**
-	 * Whether the decision being made now announces nothing (see {@link PermissionManager#silently}).
-	 * @type {boolean}
-	 * @private
-	 */
-	#silent = false;
 
 	/**
 	 * Whether terminal data-value property reads are permission-gated.
@@ -2168,41 +2118,11 @@ export class PermissionManager extends ComponentBase {
 
 		const ctx = runtimeContext ?? {};
 
-		// A condition is the host's own code: what it does inside is announced as it would be anywhere, whether or not
-		// the decision it serves is silent.
-		const silent = this.#silent;
-		this.#silent = false;
-		try {
-			if (Arrays.isArray(condition)) {
-				return ArrayMethods.some(condition, (entry) => this.#singleConditionMatches(entry, ctx, callMeta));
-			}
-
-			return this.#singleConditionMatches(condition, ctx, callMeta);
-		} finally {
-			this.#silent = silent;
+		if (Arrays.isArray(condition)) {
+			return ArrayMethods.some(condition, (entry) => this.#singleConditionMatches(entry, ctx, callMeta));
 		}
-	}
 
-	/**
-	 * Make a decision without announcing it: no audit event and no debug record for what it refuses or allows. For a
-	 * decision that only shapes what a description holds: nothing was asked to run, so the access it decides is
-	 * announced when it is made, by the call that makes it.
-	 *
-	 * @template T
-	 * @param {function(): T} decide - Makes the decision. It runs synchronously.
-	 * @returns {T} What it returned.
-	 *
-	 * @example
-	 * const decision = pm.silently(() => pm.decideWrite("reader", "acc"));
-	 */
-	silently(decide) {
-		const silent = this.#silent;
-		this.#silent = true;
-		try {
-			return decide();
-		} finally {
-			this.#silent = silent;
-		}
+		return this.#singleConditionMatches(condition, ctx, callMeta);
 	}
 
 	/**
@@ -2972,188 +2892,6 @@ export class PermissionManager extends ComponentBase {
 		}
 		MapMethods.set(this.#readSubtreeCache, cacheKey, refuses);
 		return refuses;
-	}
-
-	/**
-	 * Whether any rule, for any caller, could refuse an unread getter's answer (#1606), read from the rule set alone:
-	 * a deny `policy`, or a deny or conditional rule whose target pattern reaches some path. The cheap first question
-	 * of a resolution: no rule of the kind means no getter of any module is ever run for one, and the caller is never
-	 * resolved. Hook-target rules decide no read.
-	 *
-	 * @returns {boolean} True when some rule could refuse some answer.
-	 */
-	unreadGettersPossible() {
-		if (this.#unreadPossible.epoch === this.#ruleEpoch) return this.#unreadPossible.value;
-		let possible = false;
-		if (this.#enabled) {
-			if (this.#defaultPolicy !== "allow") possible = true;
-			else {
-				for (const entry of mapValues(this.#callRules)) {
-					if (entry.hookType != null || entry.id === this.#reachRuleId || entry.id === this.#globalMetadataRuleId) continue;
-					if (entry.effect !== "deny" && entry.condition == null && entry.requires == null) continue;
-					possible = true;
-					break;
-				}
-			}
-		}
-		this.#unreadPossible.epoch = this.#ruleEpoch;
-		this.#unreadPossible.value = possible;
-		return possible;
-	}
-
-	/**
-	 * Whether any rule, for any caller, could refuse the answer of the unread getter at `path` (#1606), read from the
-	 * rule set alone: a deny `policy`, or a deny or conditional rule whose target pattern reaches the path. The
-	 * per-getter question of a derivation: no rule of the kind means the getter is not listed as one that matters.
-	 * Hook-target rules decide no read.
-	 *
-	 * @param {string} path - Api path of the getter (`"ns.go"`).
-	 * @returns {boolean} True when some rule could refuse the answer.
-	 */
-	unreadGetterMayRefuse(path) {
-		if (!this.#enabled) return false;
-		if (this.#defaultPolicy !== "allow") return true;
-		const target = filterList(splitText(path, "."), Boolean);
-		for (const entry of mapValues(this.#callRules)) {
-			if (entry.hookType != null || entry.id === this.#reachRuleId || entry.id === this.#globalMetadataRuleId) continue;
-			if (entry.effect !== "deny" && entry.condition == null && entry.requires == null) continue;
-			if (runtime_patternReaches(entry.pathPattern, target)) return true;
-		}
-		return false;
-	}
-
-	/**
-	 * Whether `callerPath` may be refused the answer of the unread getter at `path` (#1606): a rule refuses the
-	 * caller the getter's own path, or — under an allow policy — some rule beneath it could refuse a read of what it
-	 * answers. Under a deny policy the getter counts unless the caller is allowed the whole subtree.
-	 *
-	 * @param {string} callerPath - Api path of the module using the function.
-	 * @param {string} path - Api path of the getter.
-	 * @returns {boolean} True when the caller may be refused the answer.
-	 */
-	unreadGetterRefuses(callerPath, path) {
-		if (!this.checkAccess(callerPath, path, null, null, null, { operation: "read" })) return true;
-		return this.#defaultPolicy === "allow"
-			? this.readMayRefuseBeneath(callerPath, path)
-			: !this.checkAccess(callerPath, `${path}.\u0000member`, null, null, null, { operation: "read" });
-	}
-
-	/**
-	 * What a resolution has done to the unread getter at `node`'s `key` (#1606): `"ran"` once it has run, `"threw"`
-	 * once it has run and thrown. A getter runs once; what it answers decides from then on — until the module's code
-	 * is another's: a reload keeps the node and replaces its code, and the getter the node holds now has not run, so
-	 * the state holds only for the module's ownership generation it ran in.
-	 *
-	 * @param {object} node - The node the getter belongs to.
-	 * @param {string} key - The getter's key.
-	 * @returns {string|undefined} The state, or undefined when it has not run, or its module's generation moved on.
-	 */
-	unreadGetterState(node, key) {
-		const runs = WeakMapMethods.get(this.#unreadGetterRuns, node);
-		const held = runs === undefined ? undefined : MapMethods.get(runs, key);
-		if (held === undefined) return undefined;
-		const moduleID = node.____slothletInternal?.moduleID;
-		if (typeof moduleID !== "string" || moduleID === "") return undefined;
-		return held.generation === this.unreadModuleGeneration(moduleID) ? held.state : undefined;
-	}
-
-	/**
-	 * Record that the unread getter at `node`'s `key` ran (#1606), and whether it threw, for the module's ownership
-	 * generation it ran in.
-	 *
-	 * @param {object} node - The node the getter belongs to.
-	 * @param {string} key - The getter's key.
-	 * @param {boolean} threw - Whether the getter threw.
-	 * @returns {void}
-	 */
-	unreadGetterMarkRun(node, key, threw) {
-		let runs = WeakMapMethods.get(this.#unreadGetterRuns, node);
-		if (runs === undefined) {
-			runs = new Map();
-			WeakMapMethods.set(this.#unreadGetterRuns, node, runs);
-		}
-		const moduleID = node.____slothletInternal?.moduleID;
-		const generation = typeof moduleID === "string" && moduleID !== "" ? this.unreadModuleGeneration(moduleID) : 0;
-		MapMethods.set(runs, key, { state: threw ? "threw" : "ran", generation });
-	}
-
-	/**
-	 * The generation of a module's unread-getter record (#1606): the count of the loads of the module's own
-	 * registrations, kept in the ownership stack and moved when the module's own registration is replaced — a
-	 * reload, a cross-module `replace` taking its entries off the api, or a removal (see
-	 * `moduleLoadCount` in `handlers/ownership`). Another module merging onto one of the module's paths moves no
-	 * generation, and a host `clock` option freezes no count. A reload keeps a module's nodes and replaces their
-	 * code, so what a getter ran, or what a caller was told, holds only for the generation its module's records
-	 * were touched in — the getter the node holds now has not run, whatever its predecessor did.
-	 *
-	 * @param {string} moduleID - The module's id.
-	 * @returns {number} The generation.
-	 */
-	unreadModuleGeneration(moduleID) {
-		const ownership = this.slothlet?.handlers?.ownership;
-		return ownership === undefined || ownership === null ? 0 : ownership.moduleLoadCount(moduleID);
-	}
-
-	/**
-	 * The version of a module's unread-getter record (#1606): the module's ownership generation, added to the
-	 * version a recorded getter answer bumped. A decision about the module's unread getters holds for the version
-	 * it was made in: a reload moves the generation, a recorded answer moves the count.
-	 *
-	 * @param {string} moduleID - The module's id.
-	 * @returns {number} The version.
-	 */
-	unreadModuleVersion(moduleID) {
-		return this.unreadModuleGeneration(moduleID) + (MapMethods.get(this.#unreadGetterVersions, moduleID) ?? 0);
-	}
-
-	/**
-	 * What a caller was last told about a module's unread getters (#1606), good for the epoch and module version
-	 * given: whether its unidentified functions are refused to the caller, and the getter whose throw said so. The
-	 * caller is named by its module: every leaf of the module is told the same.
-	 *
-	 * @param {string} callerID - The caller module's id.
-	 * @param {string} moduleID - The module's id.
-	 * @param {number} epoch - The rule epoch the decision would hold for.
-	 * @param {number} version - The module version the decision would hold for.
-	 * @returns {{refuse: string|null}|undefined} The decision, or undefined when none holds.
-	 */
-	unreadMemoGet(callerID, moduleID, epoch, version) {
-		const byModule = MapMethods.get(this.#unreadGetterMemo, callerID);
-		const held = byModule === undefined ? undefined : MapMethods.get(byModule, moduleID);
-		return held !== undefined && held.epoch === epoch && held.version === version ? held : undefined;
-	}
-
-	/**
-	 * Keep what a resolution told a caller about a module's unread getters (#1606), for the epoch and module version
-	 * it was decided in.
-	 *
-	 * @param {string} callerID - The caller module's id.
-	 * @param {string} moduleID - The module's id.
-	 * @param {number} epoch - The rule epoch it was decided in.
-	 * @param {number} version - The module version it was decided in.
-	 * @param {string|null} refuse - The path of the getter whose throw refuses the caller's unidentified functions,
-	 *   or null when nothing refuses them.
-	 * @returns {void}
-	 */
-	unreadMemoSet(callerID, moduleID, epoch, version, refuse) {
-		let byModule = MapMethods.get(this.#unreadGetterMemo, callerID);
-		if (byModule === undefined) {
-			byModule = new Map();
-			MapMethods.set(this.#unreadGetterMemo, callerID, byModule);
-		}
-		MapMethods.set(byModule, moduleID, { epoch, version, refuse });
-	}
-
-	/**
-	 * A read of a module recorded what one of its getters answered (#1606): decisions made about the module's unread
-	 * getters hold no more, and the next one is made again from the getters as they now stand.
-	 *
-	 * @param {string} moduleID - The module's id.
-	 * @returns {void}
-	 */
-	unreadGettersAnswered(moduleID) {
-		if (typeof moduleID !== "string" || moduleID === "") return;
-		MapMethods.set(this.#unreadGetterVersions, moduleID, (MapMethods.get(this.#unreadGetterVersions, moduleID) ?? 0) + 1);
 	}
 
 	/**
@@ -5091,7 +4829,6 @@ export class PermissionManager extends ComponentBase {
 	 * @private
 	 */
 	#emitAuditEvent(event, payload) {
-		if (this.#silent) return;
 		// Debug logging always fires
 		this.debug("permissions", {
 			key:

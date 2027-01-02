@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T10:15:23-08:00 (1798049723)
+ *	@Last modified time: 2026-11-28T04:32:02-08:00 (1795869122)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,10 +17,11 @@
  * @fileoverview Shutdown drain over a wrapper that owns a `__`-prefixed child (`_drainInFlightLoads()`).
  *
  * @description
- * Before the teardown, `_drainInFlightLoads()` waits for the lazy loads that have started.  When a user module exports a
+ * `_drainInFlightLoads()` walks `Object.keys(wrapper)` to collect pending
+ * materialization promises before shutdown.  When a user module exports a
  * `__`-prefixed name, `___adoptImplChildren` in unified-wrapper adopts it as an
  * own enumerable property on the wrapper, so `Object.keys(wrapper)` yields it
- * and shutdown must pass over it cleanly.
+ * during the drain walk and the drain must pass over it cleanly.
  *
  * The fixture `api_tests/api_test_quad_prefix/quadleaf.mjs` exports `__weird`
  * (plain object, not a wrapper) and `normal` (function).  Both modes (eager and
@@ -62,7 +63,7 @@ describe.each([{ mode: "eager" }, { mode: "lazy" }])("_drainInFlightLoads — __
 		api = await slothlet({ base: QUAD_PREFIX_DIR, mode, silent: true });
 
 		// Confirm __weird is an own enumerable property on the quadleaf wrapper
-		// so that Object.keys(wrapper) yields it.
+		// so that Object.keys(wrapper) yields it during _drainInFlightLoads.
 		const quadleafWrapper = api.quadleaf;
 		expect(quadleafWrapper).toBeDefined();
 
@@ -75,12 +76,15 @@ describe.each([{ mode: "eager" }, { mode: "lazy" }])("_drainInFlightLoads — __
 			expect(w).toBeDefined();
 		}
 
-		// __weird is now an own enumerable property on the wrapper, so Object.keys(wrapper) yields it.
+		// __weird is now an own enumerable property on the wrapper, so Object.keys(wrapper) yields it
+		// during _drainInFlightLoads.
 		const keys = Object.keys(quadleafWrapper);
 		expect(keys).toContain("__weird");
 		expect(keys).toContain("normal");
 
-		// shutdown() must resolve without throwing over a wrapper that owns "__weird".
+		// shutdown() → _drainInFlightLoads() → Object.keys(wrapper) yields "__weird"
+		// → the drain walk passes over it.
+		// The call must resolve without throwing.
 		await expect(api.shutdown()).resolves.toBeUndefined();
 		api = null; // afterEach guard already calls shutdown; clear to avoid double-call.
 	});

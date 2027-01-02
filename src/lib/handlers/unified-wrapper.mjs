@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-20T08:43:35-08:00 (1797785015)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -509,10 +509,6 @@ const wrapperDebugEnabled =
  * @public
  */
 export { IMPL_METADATA_KEYS } from "#helpers/reserved-keys";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /**
  * See {@link module:@cldmv/slothlet/helpers/reserved-keys.isFrameworkReservedKey}: the one check for
@@ -741,7 +737,6 @@ let isPrototypeHandle,
 	moduleObjectFor,
 	releaseModuleObjectNodes,
 	releaseReplacedSubtree,
-	subtreeChildUnder,
 	releaseFunctionRecords,
 	dropLeafFileRefsSubtree,
 	pruneDeadFunctionNodes,
@@ -1198,10 +1193,7 @@ function followPosition(internal, parent, key, byIndex) {
 	// An element the array holds no descriptor for at its index (a proxy's get trap supplied it) keeps the index it was
 	// read at once nothing else holds it. Recorded now, from what the array holds, not rediscovered by proxy detection.
 	const parentArray = parent.____slothletInternal.impl;
-	// A module's own Proxy over an array answers each element through its traps: resolving a path runs none of its code, so
-	// an element read from one keeps the index it was read at, as one it supplied from a trap does (#1469).
-	const proxied = byIndex && Arrays.isArray(parentArray) && util.types.isProxy(layerUnderlying(parentArray));
-	const isVirtual = byIndex && !proxied && Arrays.isArray(parentArray) && elementAt(parentArray, key) !== internal.sourceValue;
+	const isVirtual = byIndex && Arrays.isArray(parentArray) && elementAt(parentArray, key) !== internal.sourceValue;
 	Objects.defineProperty(internal, "apiPath", {
 		__proto__: null,
 		configurable: true,
@@ -1209,7 +1201,6 @@ function followPosition(internal, parent, key, byIndex) {
 		get() {
 			const base = parent.____slothletInternal.apiPath;
 			if (!byIndex) return `${base}.${typeof key === "symbol" ? String(key) : key}`;
-			if (proxied) return `${base}.${index}`;
 			const array = parent.____slothletInternal.impl;
 			// The array is read through its own descriptors, so resolving a path never runs the array's code:
 			// not an `indexOf` it holds, nor an element's getter (#603 review). An element held through a getter
@@ -1300,7 +1291,6 @@ class UnifiedWrapper extends TrapsLayer(
 			moduleObjectFor = methods.module.objectFor;
 			releaseModuleObjectNodes = methods.module.releaseModuleObjectNodes;
 			releaseReplacedSubtree = methods.module.releaseReplacedSubtree;
-			subtreeChildUnder = methods.module.subtreeChildUnder;
 			dropLeafFileRefsSubtree = methods.module.dropLeafFileRefsSubtree;
 			releaseFunctionRecords = methods.module.releaseFunctionRecords;
 			pruneDeadFunctionNodes = methods.module.pruneDeadFunctionNodes;
@@ -1428,8 +1418,6 @@ class UnifiedWrapper extends TrapsLayer(
 	 * @param {{parent: object, key: PropertyKey, byIndex: boolean, sourceValue: *}|null} [options.__position=null] - Internal:
 	 *   set by ___createChildWrapper for a child whose path follows an array position; applied before the constructor
 	 *   adopts members, so the child's own members are built under the position-following path too.
-	 * @param {boolean} [options.__unindexed=false] - Internal: the node stands for what a getter answered, or lies below
-	 *   one, so it is not indexed at its file nor recorded as its function's node.
 	 *
 	 * @description
 	 * Creates a unified wrapper instance for a specific API path. Extends ComponentBase
@@ -1473,9 +1461,6 @@ class UnifiedWrapper extends TrapsLayer(
 			// `{ parent, key, byIndex, sourceValue }`, applied before the constructor adopts members, so the
 			// child's own members are built under the position-following path too.
 			__position = null,
-			// Set by ___createChildWrapper for a node standing for what a getter answered, and every node below one: the node
-			// is not indexed at its file nor recorded as its function's node (see answerNode in unified-wrapper/values).
-			__unindexed = false,
 			// `{ value }` for a node built from a file whose module value is `null` or `undefined` (#792): a read of
 			// the node answers that value (see holdsNullish). initialImpl alone cannot say which it was.
 			nullishDefault = null
@@ -1499,7 +1484,6 @@ class UnifiedWrapper extends TrapsLayer(
 		internal.id = StringMethods.substr(NumberMethods.toString(Math.random(), 36), 2, 9); // Unique ID for debugging
 		internal.mode = mode;
 		internal.apiPath = apiPath;
-		if (__unindexed) internal.unindexed = true;
 		if (__position) {
 			internal.sourceValue = __position.sourceValue;
 			followPosition(internal, __position.parent, __position.key, __position.byIndex);
@@ -1600,9 +1584,6 @@ class UnifiedWrapper extends TrapsLayer(
 		internal.waitingProxyCacheByContext = new WeakMap(); // context object → inner Map of cache key → waiting proxy
 		internal.pendingChanges = null; // Changes made through stand-ins while it has not loaded, made once it has (#653)
 		internal.changeGeneration = 0; // Bumped when the node is reloaded or removed, so its old refusals are not its own (#653)
-		// Set while a module's write at the top of the api gives this new node its value: the root's placement announces
-		// that member, so the value set announces nothing in public (see ApiManager#setOwnedProperty, #1717).
-		internal.announcedByPlacement = false;
 		internal.proxy = null;
 		// The module's own object this node was built from a copy of, which a write through the node reaches (#746).
 		internal.moduleObject = null;
@@ -2061,15 +2042,7 @@ export async function isCallableValue(value) {
 	const wrapper = resolveWrapper(value);
 	if (!wrapper) return true;
 	const internal = wrapper.____slothletInternal;
-	if (internal.mode === "lazy" && !internal.state.materialized) {
-		try {
-			await wrapper.___materialize();
-		} catch (error) {
-			// What an ended instance will not load is nothing to call: a second shutdown() stays quiet (#2351).
-			if (wrapper.____slothlet._isLoadRefusal(error)) return false;
-			throw error;
-		}
-	}
+	if (internal.mode === "lazy" && !internal.state.materialized) await wrapper.___materialize();
 	return internal.isCallable === true;
 }
 
@@ -2331,7 +2304,6 @@ export function internals(consumer) {
 				releaseModuleMakers,
 				releaseModuleObjectNodes: releaseReplacedModuleObjectNodes,
 				releaseReplacedSubtree: releaseReplacedSubtreeRecords,
-				subtreeChildUnder,
 				dropLeafFileRefsSubtree: dropLeafFileRefsSubtreeOf,
 				pruneDeadLeafRefs: pruneDeadLeafReferences,
 				pruneDeadFunctionNodes: pruneDeadFunctionNodesOf,

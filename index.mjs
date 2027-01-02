@@ -18,15 +18,6 @@
  * @module @cldmv/slothlet
  */
 
-// The list of hashes the build wrote of the files of slothlet's own (#1756), imported before anything else of
-// slothlet's: the list is fixed when this entry loads — with the files it describes, which load after it — so files
-// replaced on disk after the import — an `npm update` or a deploy between the import and the first `slothlet()` call
-// — load from the new tree against the list the import read, and frame placement reads them as it reads a transformed
-// source, answering as it does before any update (#1756). Every file of slothlet's own checks its own script against
-// the list at its load, so the supply has to be ahead of them. This entry itself runs no check: the list covers the
-// files under the built tree, and this entry sits outside it, so there is no hash of its to compare with.
-import "#helpers/framework-hashes";
-
 // Single source of truth for the `slothlet.defaults` namespace (#341) — a helper module with no
 // node:* specifiers, safe for the browser bundle's static-import graph (#123).
 import { DEFAULT_ROUTINES, RESERVED_EXPORTS } from "#helpers/defaults";

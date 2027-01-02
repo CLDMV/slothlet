@@ -21,11 +21,6 @@
  * @internal
  */
 
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 let reads = 0;
 
 /**

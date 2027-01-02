@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T12:17:53-08:00 (1797970673)
+ *	@Last modified time: 2026-11-28T04:31:38-08:00 (1795869098)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -17,8 +17,8 @@
  * @fileoverview A module's own function that awaits `self.slothlet.reload()` / `restart()` and goes on after it, as a
  * plain async function awaiting any other call would: the call settles with what the function returns, and the reload
  * has happened (the instance is on its new copy), and code after the `await` reads the new copy through `self`, or no
- * instance once the instance has shut down while that code waited. Inside a run the reload and restart are refused and leave
- * the instance as it is. A module's function that opens a run of its own and mounts a module under its own path there
+ * instance once the instance has shut down while that code waited. Inside a run the reload acts on the run's copy and leaves the
+ * instance as it is. A module's function that opens a run of its own and mounts a module under its own path there
  * mounts it in the run. Eager and lazy, async and live, with no permission config and with the permission system on.
  *
  * Fixture (written at run time): `calls/calls.mjs`, whose `copyOf()` answers the copy number `globalThis[COPY]` held
@@ -193,17 +193,18 @@ describe.each([["async"], ["live"]])("a module awaiting its own reload — %s ru
 				}
 			});
 
-			it("reload() inside a run is refused and leaves the instance as it is", async () => {
+			it("reload() inside a run acts on the run's copy and leaves the instance as it is", async () => {
 				const api = await load();
 				try {
 					const id = api.slothlet.instance.id;
 					const inRun = await outcome(() =>
 						api.slothlet.context.run({ user: "u" }, async () => {
 							globalThis[COPY] = 3;
-							return outcome(() => api.admin.reloadAwait());
+							const answer = await api.admin.reloadAwait();
+							return [answer, await api.calls.copyOf(), await api.calls.user()];
 						})
 					);
-					expect(inRun).toBe("RUN_LIFECYCLE_REFUSED");
+					expect(inRun).toEqual(["reloaded", 3, "u"]);
 					expect(api.slothlet.instance.id).toBe(id);
 					expect(await api.calls.copyOf()).toBe(1);
 				} finally {
@@ -211,16 +212,17 @@ describe.each([["async"], ["live"]])("a module awaiting its own reload — %s ru
 				}
 			});
 
-			it("restart() inside a run is refused and leaves the instance as it is", async () => {
+			it("restart() inside a run acts on the run's copy and leaves the instance as it is", async () => {
 				const api = await load();
 				try {
 					const inRun = await outcome(() =>
 						api.slothlet.context.run({ user: "u" }, async () => {
 							globalThis[COPY] = 3;
-							return outcome(() => api.admin.restartAwait());
+							const answer = await api.admin.restartAwait();
+							return [answer, await api.calls.copyOf(), await api.calls.user()];
 						})
 					);
-					expect(inRun).toBe("RUN_LIFECYCLE_REFUSED");
+					expect(inRun).toEqual(["restarted", 3, "u"]);
 					expect(await api.calls.copyOf()).toBe(1);
 				} finally {
 					await api.slothlet.shutdown();

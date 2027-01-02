@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T15:21:12-08:00 (1798068072)
+ *	@Last modified time: 2026-12-09T03:35:26-08:00 (1796816126)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -48,10 +48,6 @@ import {
 	String
 } from "#helpers/intrinsics";
 import { ownThen } from "#helpers/promise-context";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 const unifiedWrapperOwn = unifiedWrapperInternals("lib/builders/api-assignment");
 const { resolveWrapper, frameworkWrite } = unifiedWrapperOwn;
 const { markFrameworkInternal } = frameworkInternalsInternals("lib/builders/api-assignment");
@@ -637,7 +633,6 @@ export class ApiAssignment extends ComponentBase {
 								// ownThen, not the patch: the reaction only warns on the materialization's failure — no user
 								// code, no self/context/caller read.
 								ownThen(valueWrapper.___materialize(), undefined, (err) => {
-									if (this.slothlet._isLoadRefusal(err)) return;
 									new this.slothlet.SlothletWarning(
 										"WARNING_COLLISION_TRIGGER_MATERIALIZE_ERROR",
 										{

@@ -33,10 +33,6 @@ import { internals as reservedKeysInternals } from "#helpers/reserved-keys";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { concatLists, FunctionMethods, Objects, Reflect, setFrom, setToArray, TypeError } from "#helpers/intrinsics";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
 const { enrollFront } = brandRecordInternals("lib/helpers/defaults");

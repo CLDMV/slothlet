@@ -89,10 +89,6 @@ import {
 } from "#helpers/intrinsics";
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { ownDerive, ownReaction } from "#helpers/promise-context";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /**
  * How many versions every instance keeps, across every instance: for the suite.

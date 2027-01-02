@@ -315,8 +315,6 @@ jobs:
             coverage_summary_path: ${{ github.event.inputs.coverage_summary_path || 'coverage/coverage-summary.json' }}
             badges_branch: ${{ github.event.inputs.badges_branch || 'badges' }}
             badge_filename: ${{ github.event.inputs.badge_filename || 'coverage.json' }}
-            # The function-level coverage index is over the 10 MB default. Allow 50 MB.
-            coverage_index_max_bytes: "52428800"
             upload_coverage_artifact: ${{ github.event.inputs.upload_coverage_artifact != 'false' }}
 
             # ── Type check ─────────────────────────────────────────────────────────

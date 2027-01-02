@@ -16,11 +16,6 @@
 /**
  * Date.prototype — every own brand method is wrapped; `toJSON` is generic (reads the receiver through its traps, so it already works on a fronted Date).
  */
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 export default [
 	{
 		host: "Date.prototype",

@@ -43,10 +43,6 @@ import { t } from "#i18n";
 // filesystem manifest validation.
 import { path } from "#helpers/platform";
 import { Arrays, copyList, Numbers, Objects, setFrom, SetMethods, String, StringMethods, splitText } from "#helpers/intrinsics";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /**
  * Reserved mount root segments. Mirror of the list in

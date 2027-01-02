@@ -30,7 +30,3 @@
  * translate("INVALID_ARGUMENT", { argument: "x", expected: "string", received: "number" });
  */
 export { init, language, t, translate } from "#i18n";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();

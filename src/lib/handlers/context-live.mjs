@@ -100,10 +100,6 @@ import {
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 const { setApiContextChecker } = eventemitterContextInternals("lib/handlers/context-live");
 const { setApiCallerPinner, recordRegisteredOwner } = callerPinningInternals("lib/handlers/context-live");
 const { reinstateSchedulerPatching } = schedulerContextInternals("lib/handlers/context-live");
@@ -127,8 +123,6 @@ const {
 	runtime_orphanDefiner,
 	runtime_frameInstanceTag,
 	runtime_captureBudget,
-	runtime_windowHoldsOnlyOwn,
-	runtime_ownFramePast,
 	stackHoldsInstanceCode,
 	supplierChainCeiling
 } = framePlacementInternals("lib/handlers/context-live");
@@ -2296,11 +2290,9 @@ export class LiveContextManager {
 			const loadFlow = this.#loadApartFlow(family);
 			const loadFamily = loadFlow === null ? null : (loadFlow.parentInstanceID ?? loadFlow.instanceID);
 			let loadTagged = false;
-			// Slothlet's own frames are passed over by their path and the script they run in, so they are read no
-			// further than that; code compiled under a file name of slothlet's own is read as the evaluated code it
-			// is, and places on nothing (#1756).
+			// Slothlet's own frames are passed over by their path alone, so they are read no further than that.
 			for (const frame of framesOf(frames)) {
-				if (isFrameworkPath(frame.path) && !frame.evaluated) continue;
+				if (isFrameworkPath(frame.path)) continue;
 				// Code compiled under another module's location runs in a script of its own: it places on nothing (#597).
 				if (isForeignScript(frame)) continue;
 				if (frame.async) syncEnded = true;
@@ -2416,22 +2408,7 @@ export class LiveContextManager {
 		// that still reaches the end of nothing the access is refused.
 		if (answer === CUT_OFF) {
 			far = true;
-			// The window is cut off with the stack going on. When it holds only slothlet's and Node's own frames — a
-			// pass over its raw call sites tells, before any frame is converted (see
-			// runtime_windowHoldsOnlyOwn) — the record's frame is past it and nothing of anyone's is in it, so the
-			// walk reads on to the whole stack, where the frame is (#2051). When the window holds a frame of
-			// someone's or of no one's (a package recursing past it, say), the window's own reading stands, and the
-			// read is refused, not taken to be a suspended call's.
-			const farFrames = capture(FAR_FRAMES);
-			if (farFrames.truncated && runtime_windowHoldsOnlyOwn(farFrames, FAR_FRAMES)) {
-				// Only a suspended call's own code settles it there: none found is not the host's either.
-				const past = runtime_ownFramePast((frame) => {
-					const placement = place(frame);
-					return placement?.matches.length > 0 && !isUnverifiedCode(frame, placement);
-				});
-				if (past && read) read.capture = past;
-				answer = (past && walk(past, true)) ?? AMBIGUOUS;
-			} else answer = walk(farFrames, true);
+			answer = walk(capture(FAR_FRAMES), true);
 		}
 		// A text stack an engine cuts short of the budget it was given does not report itself as cut: Firefox stops
 		// its own capture a few frames before the budget on a stack that resumes across `await`s, so fewer frames
@@ -3940,9 +3917,7 @@ export class LiveContextManager {
 		const walk = Arrays.isArray(frames) ? listSteps(frames) : frames[Symbol.iterator]();
 		for (let step = walk.next(); !step.done; step = walk.next()) {
 			const frame = step.value;
-			// Code compiled under a file name of slothlet's own is read as the evaluated code it is, and names no run
-			// body of slothlet's (#1756).
-			if (!isFrameworkPath(frame.path) || frame.evaluated) continue;
+			if (!isFrameworkPath(frame.path)) continue;
 			if (StringMethods.includes(frame.head ?? "", "slothlet_liveRunBody")) return true;
 		}
 		return false;

@@ -16,11 +16,6 @@
 /**
  * WeakMap / WeakSet / WeakRef prototypes — brand methods are wrapped; `[Symbol.toStringTag]` is data (non-function own property) and left generic on each.
  */
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 export default [
 	{
 		host: "WeakMap.prototype",

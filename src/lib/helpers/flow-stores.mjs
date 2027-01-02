@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:36:47-08:00 (1797975407)
+ *	@Last modified time: 2026-12-19T21:44:51-08:00 (1797745491)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -41,7 +41,9 @@ import {
 	setImmediate,
 	setTimeout,
 	Set,
+	setFrom,
 	SetMethods,
+	setToArray,
 	setValues,
 	Symbol,
 	WeakMap,
@@ -50,10 +52,6 @@ import {
 	WeakRefMethods
 } from "#helpers/intrinsics";
 import { openRunSnapshot } from "#helpers/run-snapshot";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /**
  * The key a `run()` / `scope()` store records its copy of the instance under. Every run gets a record of its own (see
@@ -75,7 +73,11 @@ checkFrameworkScript();
  * write from code in a run forks the written handler into the run's `ns` (see `Slothlet#writeTarget`), which the run
  * then reads first. A nested run starts with its own copy of its parent's `ns`. A run that changes its api tree holds a
  * whole set of its own in `values` (its tree and the handlers that go with it, see `Slothlet#ownTree`), which it reads
- * before anything else; a nested run opened in it reads that tree until either one changes it.
+ * before anything else; a nested run opened in it reads that tree until either one changes it. `restart` tells of the
+ * run's last `restart()` (null when it made none): `epoch` is the epoch of the tree it built, which the nodes of every
+ * tree the run read before it are above (see `ApiManager#isRestartReplaced`), and `stamps` the reload stamps the files
+ * of the trees built for the run since were imported under, which code of those earlier trees does not carry. A nested
+ * run starts with a copy of its parent's.
  * @type {symbol}
  * @internal
  */
@@ -230,6 +232,15 @@ export const HOST_IN_RELOAD = Symbol("slothlet.hostInReload");
  * @internal
  */
 export const COPY_SOURCE_URL = Symbol("slothlet.copySourceURL");
+
+/**
+ * The key of the instance's method that hands a run's own build the seal its CommonJS leaves' scripts are sealed for:
+ * one per `restart()` of the run, shared by the reloads in the run after it (see `SEALED_BUILDS` in
+ * helpers/instance-imports).
+ * @type {symbol}
+ * @internal
+ */
+export const RUN_BUILD_SEAL = Symbol("slothlet.runBuildSeal");
 
 /**
  * The record of the run whose view is answering now for an instance, while one of that view's traps runs (the instance's
@@ -683,7 +694,15 @@ export function newRecord(from, parent, ns, owner) {
 		stores: null,
 		tracked: null,
 		owner: owner ?? null,
-		snap: null
+		snap: null,
+		restart: parent?.restart
+			? {
+					epoch: parent.restart.epoch,
+					stamps: setFrom(setToArray(parent.restart.stamps)),
+					seal: parent.restart.seal ?? null,
+					seals: parent.restart.seals ?? []
+				}
+			: null
 	};
 }
 

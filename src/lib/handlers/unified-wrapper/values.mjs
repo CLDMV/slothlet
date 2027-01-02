@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T22:34:23-08:00 (1798007663)
+ *	@Last modified time: 2026-12-21T11:24:09-08:00 (1797881049)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -32,16 +32,7 @@
 import { isNode, util, EventEmitter, inheritsFrom } from "#helpers/platform";
 import { treeBorrow } from "#helpers/tree-borrow";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
-import {
-	isCompositionLayer,
-	isRevokedProxy,
-	layerForwards,
-	layerHeldKeys,
-	layerMethodOriginal,
-	layerUnderlying,
-	copySourceOf,
-	VALUE_REVOKED
-} from "#helpers/composition";
+import { isCompositionLayer, layerForwards, layerHeldKeys, layerMethodOriginal, layerUnderlying, copySourceOf } from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
@@ -138,10 +129,6 @@ const { recordSharedExports } = sharedValuesInternals("lib/handlers/unified-wrap
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { codeLabel, dataName, isLanguageNameDescriptor } from "#helpers/builtin-forms";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 // This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
 const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/values");
@@ -1358,320 +1345,6 @@ function isPrivateFunctionMember(wrapper, prop, value) {
 }
 
 /**
- * The nodes made for what the getters of a node answered (#1469), by the node, then the member, then the object or
- * function the getter answered: the same answer read at the same member is the same node every time.
- * @type {WeakMap<object, Map<string, WeakMap<object, object|null>>>}
- * @private
- */
-const ANSWER_NODES = new WeakMap();
-
-/**
- * The last node made for what each getter of a node answered (#1469), with the getter it was made for, by the node and
- * the member: what {@link isDataMemberAt} decides a path that holds an accessor by, while the node holds that getter.
- * @type {WeakMap<object, Map<string, {getter: Function, node: object}>>}
- * @private
- */
-const ANSWER_RECORDS = new WeakMap();
-
-/**
- * The getter a member of a node answers through: the one the wrapper adopted (its own descriptor holds it), or one its
- * impl holds or inherits that adoption did not put on the wrapper. Found by descriptors alone, so no code of the
- * module's runs to find it (#597). A member a module's own Proxy answers has none: the Proxy answers it.
- * @param {object} wrapper - The node's wrapper.
- * @param {string|symbol} prop - The member's key.
- * @returns {Function|null} The getter, or null when the member answers through none.
- * @private
- */
-function accessorGetterOf(wrapper, prop) {
-	const own = Reflect.getOwnPropertyDescriptor(wrapper, prop);
-	if (own && typeof own.get === "function") return own.get;
-	if (typeof wrapper.___implAccessor !== "function") return null;
-	const accessor = wrapper.___implAccessor(prop);
-	return typeof accessor?.descriptor?.get === "function" ? accessor.descriptor.get : null;
-}
-
-/**
- * The node standing for an object or function a getter of a node answered (#1469): what the same value stored at the
- * getter's path would be, a node at that path, so every read, call, write and listing through it is decided by the
- * machinery that decides a data member's, for the module that read it. It is made live over the value (a change made
- * through it is a change to the object the getter answers, which the getter's next read answers), emits no event and
- * registers no owner: the member is the getter's module's as the getter is.
- * @param {object} wrapper - The wrapper of the node the getter belongs to.
- * @param {string} prop - The member the getter answered.
- * @param {object|Function} raw - What the getter answered.
- * @returns {object|null} The node, or null for a value no node stands for (a built-in data object, an error).
- * @private
- *
- * @example
- * // ns.mjs: export default { d: { s: "value" }, get n() { return held; } }
- * answerNode(nsWrapper, "n", held); // a node at ns.n over held, as nsWrapper's child at ns.d is over its object
- */
-function answerNode(wrapper, prop, raw) {
-	const node = heldAnswerNode(wrapper, prop, raw);
-	if (node !== null) noteAnswerNode(wrapper, prop, node);
-	return node;
-}
-
-/**
- * The node standing for an object or function at a member of a node (see {@link answerNode}), made once per node, member
- * and object, without recording it as what the member answers now: a node kept from before the member moved on to
- * another object finds the node standing for its own object here (see {@link ownObjectNode}).
- * @param {object} wrapper - The wrapper of the node the member belongs to.
- * @param {string} prop - The member.
- * @param {object|Function} raw - The object or function.
- * @returns {object|null} The node, or null for a value no node stands for.
- * @private
- */
-function heldAnswerNode(wrapper, prop, raw) {
-	let byMember = WeakMapMethods.get(ANSWER_NODES, wrapper);
-	if (byMember === undefined) {
-		byMember = new Map();
-		WeakMapMethods.set(ANSWER_NODES, wrapper, byMember);
-	}
-	let byValue = MapMethods.get(byMember, prop);
-	if (byValue === undefined) {
-		byValue = new WeakMap();
-		MapMethods.set(byMember, prop, byValue);
-	}
-	let node = WeakMapMethods.get(byValue, raw);
-	if (node === undefined) {
-		const slothlet = wrapper.____slothlet;
-		// A node standing for what a getter answered is no new member: it emits no event and registers no owner. It is not
-		// indexed at its file, nor is any node made below it: a getter that answers a new object on each read makes a node on
-		// each read, and the index's reference to each would hold every one of them until the code reading them returns.
-		// Code running from the file is the module's, found through the nodes its build indexed.
-		slothlet.____quietBuild = (slothlet.____quietBuild ?? 0) + 1;
-		slothlet.____unindexedBuild = (slothlet.____unindexedBuild ?? 0) + 1;
-		try {
-			// A wrap-on-set subtree stays lazy below the answer as below any other member (#329).
-			node = wrapper.___createChildWrapper(prop, raw, null, wrapper.____slothletInternal.deferChildAdopt);
-		} finally {
-			slothlet.____quietBuild -= 1;
-			slothlet.____unindexedBuild -= 1;
-		}
-		if (node === undefined || node === null || resolveWrapper(node) === null) node = null;
-		else {
-			const held = resolveWrapper(node);
-			// The member it stands at, for a read made through it once the member holds another object (see ownObjectSite).
-			held.____slothletInternal.answerOf = prop;
-			adoptAnswerMembers(held, raw);
-		}
-		WeakMapMethods.set(byValue, raw, node);
-	}
-	return node;
-}
-
-/**
- * Where a node stands for its own object, when a read made through it in a tree other than its own must find that object
- * rather than whatever the node's path holds there (#1469): a node made for what a getter answered, any node below one,
- * and a data member's node whose object the module has since replaced in its export. Plain JavaScript reads the object a
- * reference holds, whatever the property it was read from holds now. Decided from descriptions alone: no getter runs.
- * @param {object} wrapper - The node's wrapper.
- * @returns {{parent: object, prop: string, raw: object|Function}|null} The node above it, the member it stands at and
- *   its object, or null for a node that answers for its path (one a reload re-pointed, one removed, an element that
- *   follows its position, one whose object its path still holds).
- * @private
- */
-function ownObjectSite(wrapper) {
-	const internal = wrapper.____slothletInternal;
-	if (internal.repointed === true || internal.invalid === true || internal.removed === true || internal.followsPosition === true)
-		return null;
-	const raw = internal.sourceValue !== undefined ? internal.sourceValue : internal.impl;
-	if (raw === null || (typeof raw !== "object" && typeof raw !== "function")) return null;
-	const path = internal.apiPath;
-	if (typeof path !== "string" || !StringMethods.includes(path, ".")) return null;
-	const segments = splitText(path, ".");
-	const prop = segments[segments.length - 1];
-	if (internal.unindexed === true) {
-		const parent = internal.parentNode;
-		return parent === undefined || parent === null ? null : { parent, prop, raw };
-	}
-	// A data member's node: its object is still what the module's object holds at the member, or it is no longer.
-	const parent = nodeAtPath(wrapper.____slothlet, ArrayMethods.join(copyList(segments, 0, -1), "."));
-	if (parent === null || parent === wrapper) return null;
-	const impl = parent.____slothletInternal.impl;
-	const holder =
-		moduleObjectOf(parent) ??
-		(impl !== null && typeof impl === "object" && !util.types.isProxy(impl) && !isTerminalData(impl) ? impl : null);
-	if (holder === null) return null;
-	const held = Reflect.getOwnPropertyDescriptor(holder, prop);
-	if (held === undefined || !("value" in held) || held.value === raw) return null;
-	return { parent, prop, raw };
-}
-
-/**
- * The node standing for an object at a member of a node, for a node kept from before the member moved on to another
- * object (see {@link ownObjectSite}): the node the member holds when it still holds that object, or the node made for the
- * object there (see {@link heldAnswerNode}), never recorded as what the member answers. No getter runs.
- * @param {object} parent - The wrapper of the node the member belongs to, in the tree reading it.
- * @param {string} prop - The member.
- * @param {object|Function} raw - The object.
- * @returns {object|null} The node, or null for a value no node stands for.
- * @private
- */
-function ownObjectNode(parent, prop, raw) {
-	const held = Reflect.getOwnPropertyDescriptor(parent, prop);
-	if (held !== undefined && "value" in held) {
-		const child = resolveWrapper(held.value);
-		if (child !== null) {
-			const childInternal = child.____slothletInternal;
-			if ((childInternal.sourceValue !== undefined ? childInternal.sourceValue : childInternal.impl) === raw) return held.value;
-		}
-	}
-	return heldAnswerNode(parent, prop, raw);
-}
-
-/**
- * Give the node made for a getter's answer a node for each object or function member the answer holds of its own, as a
- * data member's node holds them once it is built: an instance of a class has its members made when they are first read,
- * so the node made for a getter's answer would list and decide them as members no node stands for yet. Each is made as
- * its first read makes it, from the description alone, so no code of the module's runs.
- * @param {object} held - The node's wrapper.
- * @param {object|Function} raw - What the getter answered.
- * @returns {void}
- * @private
- */
-function adoptAnswerMembers(held, raw) {
-	if (util.types.isProxy(raw) || !isClassInstance(raw)) return;
-	for (let index = 0, keys = Reflect.ownKeys(raw); index < keys.length; index++) {
-		const key = keys[index];
-		if (typeof key !== "string" || hasOwn(held, key)) continue;
-		const described = Reflect.getOwnPropertyDescriptor(raw, key);
-		if (described === undefined || !("value" in described) || !described.enumerable) continue;
-		const value = described.value;
-		if (value === null || (typeof value !== "object" && typeof value !== "function") || isTerminalData(value) || util.types.isProxy(value))
-			continue;
-		const child = held.___createChildWrapper(key, value, null, held.____slothletInternal.deferChildAdopt);
-		if (child === null || child === undefined || resolveWrapper(child) === null) continue;
-		Reflect.defineProperty(held, key, { __proto__: null, value: child, writable: false, enumerable: true, configurable: true });
-	}
-}
-
-/**
- * Record the node made for what a getter of a node answered (see {@link ANSWER_RECORDS}), with the getter it answered
- * through: wherever the node was made, the path below the getter is then decided by it (see {@link isAnswerDataMemberAt}).
- * @param {object} wrapper - The wrapper of the node the getter belongs to.
- * @param {string|symbol} prop - The member the getter answered.
- * @param {object} node - The node made for the answer.
- * @returns {void}
- * @private
- */
-function noteAnswerNode(wrapper, prop, node) {
-	const getter = accessorGetterOf(wrapper, prop);
-	const held = resolveWrapper(node);
-	if (getter === null || held === null) return;
-	// What the getter answered is recorded (#1606): decisions made about the unread getters of the module it belongs
-	// to hold no more, and the next one is made again from the getters as they now stand. The node keeps the
-	// module's ownership generation it was noted in: a reload keeps the node and replaces the code, and the answer
-	// the getter holds now is another's (see recordWithoutStanding).
-	const permissionManager = wrapper.____slothlet?.handlers?.permissionManager;
-	if (permissionManager?.unreadModuleGeneration !== undefined && typeof wrapper.____slothletInternal?.moduleID === "string")
-		held.____slothletInternal.unreadGeneration = permissionManager.unreadModuleGeneration(wrapper.____slothletInternal.moduleID);
-	wrapper.____slothlet?.handlers?.permissionManager?.unreadGettersAnswered?.(wrapper.____slothletInternal?.moduleID);
-	let records = WeakMapMethods.get(ANSWER_RECORDS, wrapper);
-	if (records === undefined) {
-		records = new Map();
-		WeakMapMethods.set(ANSWER_RECORDS, wrapper, records);
-	}
-	MapMethods.set(records, prop, { getter, node: held });
-}
-
-/**
- * Forget the node recorded for what a getter of a node last answered (see {@link noteAnswerNode}): the getter answered
- * something no node stands for (a primitive, a built-in data object, an error), so the path below it holds no object of
- * the module's data any more, as the same value stored as data would hold none.
- * @param {object} wrapper - The wrapper of the node the getter belongs to.
- * @param {string|symbol} prop - The member the getter answered.
- * @returns {void}
- * @private
- */
-function forgetAnswerNode(wrapper, prop) {
-	const records = WeakMapMethods.get(ANSWER_RECORDS, wrapper);
-	if (records !== undefined) MapMethods.delete(records, prop);
-}
-
-/**
- * Whether the member at a path is an object member of a module's data by what a getter on the way to it last answered
- * (#1469): the path is walked as {@link nodeAtPath} walks it, and a member held as an accessor is passed through the node
- * made for its getter's last answer (see {@link answerNode}), so the node found is the one standing at the path below
- * the getter, as a data member's node stands below its own. Decided from the live members: once a node on the way holds
- * another getter there, or none (a reload, a removal, a node standing at the path), the answer no longer decides it.
- * @param {object} slothlet - The instance.
- * @param {string[]} segments - The path's segments.
- * @returns {boolean} Whether it is.
- * @private
- */
-function isAnswerDataMemberAt(slothlet, segments) {
-	let current = nodeAtPath(slothlet, segments[0]);
-	let passed = false;
-	for (let index = 1; index < segments.length && current !== null; index++) {
-		const prop = segments[index];
-		const described = Reflect.getOwnPropertyDescriptor(current, prop);
-		if (described !== undefined && "value" in described) {
-			current = resolveWrapper(described.value);
-			continue;
-		}
-		const record = MapMethods.get(WeakMapMethods.get(ANSWER_RECORDS, current) ?? NO_ANSWER_RECORDS, prop);
-		if (record !== undefined && record.getter === accessorGetterOf(current, prop)) {
-			current = record.node;
-			passed = true;
-			continue;
-		}
-		// The last member, below a getter's answer, that its node has made no node for yet (an instance's members are made
-		// when read) is decided by what the object holds there, by its description: no code of the module's runs.
-		if (!passed || described !== undefined || index !== segments.length - 1) return false;
-		const impl = current.____slothletInternal.impl;
-		if (impl === null || (typeof impl !== "object" && typeof impl !== "function") || util.types.isProxy(impl)) return false;
-		const held = Reflect.getOwnPropertyDescriptor(impl, prop);
-		return held !== undefined && "value" in held && held.value !== null && typeof held.value === "object" && !isTerminalData(held.value);
-	}
-	if (!passed || current === null) return false;
-	// Below a getter's answer every object is a member of an object the module answered, as a data member's are of the
-	// object it exports: what the node holds decides it, as it does for a data member's node.
-	const internal = current.____slothletInternal;
-	return !internal.isCallable && internal.impl !== null && typeof internal.impl === "object" && !isTerminalData(internal.impl);
-}
-
-/** The empty table {@link isAnswerDataMemberAt} reads for a node no getter of which answered a node. @type {Map<string, object>} @private */
-const NO_ANSWER_RECORDS = new Map();
-
-/**
- * The nodes standing for what the getters of a node last answered (see {@link noteAnswerNode}), with every node made
- * below them and for what their own getters last answered: the nodes no file index holds (see answerNode), for a run's
- * checkpoint of the node's file to save with the nodes the file's build made.
- * @param {object} wrapper - The node's wrapper.
- * @param {Set<object>} [found=new Set()] - The nodes found so far, added to: each is listed once, however many of the nodes
- *   asked about lead to it.
- * @returns {Set<object>} Their wrappers.
- * @private
- */
-function answerNodesBelow(wrapper, found = new Set()) {
-	// Walked with a list of the nodes still to visit, so a long chain of answers runs in a loop, not a call per node.
-	const pending = [wrapper];
-	while (pending.length !== 0) {
-		const current = ArrayMethods.pop(pending);
-		const records = WeakMapMethods.get(ANSWER_RECORDS, current);
-		if (records !== undefined) {
-			for (let index = 0, entries = mapEntriesToArray(records); index < entries.length; index++) {
-				const node = entries[index][1].node;
-				if (SetMethods.has(found, node)) continue;
-				SetMethods.add(found, node);
-				listPush(pending, node);
-			}
-		}
-		if (current.____slothletInternal.unindexed !== true) continue;
-		for (let index = 0, keys = Reflect.ownKeys(current); index < keys.length; index++) {
-			const described = Reflect.getOwnPropertyDescriptor(current, keys[index]);
-			const child = described !== undefined && "value" in described ? resolveWrapper(described.value) : null;
-			if (child === null || child.____slothletInternal.unindexed !== true || SetMethods.has(found, child)) continue;
-			SetMethods.add(found, child);
-			listPush(pending, child);
-		}
-	}
-	return found;
-}
-
-/**
  * Whether the path is an object member of a module's data: the node standing there is one (see {@link isDataMemberNode}),
  * or it lies beneath an object the host assigned to the api after it was built, whatever flags its own construction
  * left on it, or no node stands there yet (a member of assigned data is built when it is first read).
@@ -1683,8 +1356,6 @@ function answerNodesBelow(wrapper, found = new Set()) {
 function isDataMemberAt(slothlet, apiPath) {
 	const node = nodeAtPath(slothlet, apiPath);
 	if (isDataMemberNode(node)) return true;
-	// An object a getter answers at the path is the data a node there would hold (#1469).
-	if (node === null && isAnswerDataMemberAt(slothlet, splitText(String(apiPath), "."))) return true;
 	if (node !== null) {
 		const held = node.____slothletInternal;
 		if (held.isCallable || held.impl === null || typeof held.impl !== "object" || isTerminalData(held.impl)) return false;
@@ -3050,34 +2721,12 @@ function unwrapLeafValue(value) {
 		// registry, since wrappers are handed out only as proxies; the arm is a backstop for an internal
 		// construction that has not been proxied yet.
 		/* v8 ignore next */
-		const inner = registeredWrapper(current) ?? (holdsWrapperRecord(current) ? current : null);
+		const inner = registeredWrapper(current) ?? (hasOwn(current, "____slothletInternal") ? current : null);
 		if (!inner) return current;
 		current = inner.____slothletInternal?.impl;
 	}
 	/* v8 ignore next — depth bound is a backstop; real wrapper chains never nest this deep. */
 	return current;
-}
-
-/**
- * Whether a value holds the framework's internal record as its own, asked as `hasOwn` asks it — a Proxy's traps
- * included, as any ask of it is — except a proxy revoked after it was held: it refuses every ask, so the ask is
- * followed by the one ask of it a live Proxy's traps can neither answer nor refuse, and a proxy that refuses
- * that too is revoked, which is no wrapper (#2001). A live Proxy whose own trap threw is rethrown, as the ask
- * was before.
- * @param {*} value - The value.
- * @returns {boolean} Whether it holds the record.
- * @private
- *
- * @example
- * holdsWrapperRecord(layerOver(revokedProxy)); // false, where `hasOwn` threw
- */
-function holdsWrapperRecord(value) {
-	try {
-		return Objects.hasOwn(value, "____slothletInternal");
-	} catch (error) {
-		if (isRevokedProxy(value)) return false;
-		throw error;
-	}
 }
 
 /**
@@ -3691,26 +3340,6 @@ function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModul
 	// module's to read (#1395).
 	{
 		const own = wrapper.___valueInspectHook();
-		// A proxy revoked after it was held answers nothing — the ask above is what proved it, and the one ask of
-		// it a live proxy's traps cannot answer or refuse decided it (#2001) — so the node shows the text plain
-		// JavaScript shows: `util.inspect` prints a revoked proxy `<Revoked Proxy>`, as it prints the value a
-		// plain object holds. Every later ask of the value — the members, the prototype — would throw, so the
-		// label is what is shown, for a module's ask as for the host's, and it runs nothing.
-		if (own === VALUE_REVOKED) return inspectLabel("<Revoked Proxy>");
-		// A value revoked after it was held (#2001) that the hook ask did not reach — one a layer of the
-		// build's now stands over, whose traps answer for it — shows the text plain JavaScript shows: the
-		// ask is the one of the value itself a live proxy's traps cannot answer or refuse, and it runs none.
-		{
-			const revokedImpl = internal.impl;
-			if (
-				revokedImpl !== null &&
-				revokedImpl !== undefined &&
-				(typeof revokedImpl === "object" || typeof revokedImpl === "function") &&
-				util.types.isProxy(revokedImpl) &&
-				isRevokedProxy(revokedImpl)
-			)
-				return inspectLabel("<Revoked Proxy>");
-		}
 		if (own !== null) {
 			if (!forModule) return ownHookShown(wrapper, own, inspectReceiver(wrapper), args);
 			try {
@@ -3806,7 +3435,7 @@ function inspectShown(wrapper, args, forModule = wrapper.___inspectReaderIsModul
 // what that object was built from — the same keys, in the same order, each holding the same value — and builds it
 // again from the members as they are now when anything differs (#1275). The hook used to hand `util.inspect` a
 // fresh object for every ask, so a node that reads as itself through a member (a folder whose only file composes as
-// the folder) was never seen twice and the render ran on until the stack ran out, where plain JS prints `[Circular *N]`.
+// the folder) was never seen twice and the render ran on until the stack ran out, where plain JS prints [Circular.
 // Within one render nothing changes, so a node asked for twice hands back the very object the render is walking,
 // which Node's own cycle detection marks, with the depth, the line breaking and the `[Circular *N]` / `<ref *N>`
 // markers plain JS gets. Across renders any change rebuilds, so a render always shows the node as it is now, and
@@ -3868,14 +3497,10 @@ function shownMembersUnchanged(cached, members) {
  * (#1275). A member handed as a node collapses when the node's own value, or an ancestor node's, is what it holds; a
  * plain (non-instance, non-proxy) value handed unwrapped collapses the same way when it is that same object. A
  * self-referring object assigned at the api root therefore prints its cycle once, and a deep render finishes, where
- * plain JS prints the cycle and an exported one already prints it. Reached through a plain value or an array, the
- * same holds for an array's elements, which the array's own listing collapses the way a member is. A plain value
- * a node holds, a Map, a Set or a typed array shows as the read hands it, and nothing but what the inspection shows
- * changes.
+ * plain JS prints the cycle and an exported one already prints it. Everything else is shown as the read hands it, and
+ * nothing but what the inspection shows changes.
  * @param {object} wrapper - The node being inspected.
  * @param {*} value - What the member read handed.
- * @param {object|null} [context=null] - The ask's collapse context (see {@link memberShownContext}), when the
- *   caller built it already for a listing that asks per member; one is built for the ask when it is not given.
  * @returns {*} The value to show.
  * @private
  *
@@ -3885,7 +3510,7 @@ function shownMembersUnchanged(cached, members) {
  * const o = { a: 1, kids: [] }; o.kids.push({ i, up: o }); api.r = o;
  * util.inspect(api.r, { depth: 10 }); // `[Circular *1]` where `up` leads back, as the plain value prints
  */
-function inspectMemberShown(wrapper, value, context = null) {
+function inspectMemberShown(wrapper, value) {
 	const childWrapper = resolveWrapper(value);
 	let source;
 	if (childWrapper) {
@@ -3906,111 +3531,32 @@ function inspectMemberShown(wrapper, value, context = null) {
 	}
 	const path = String(wrapper.____slothletInternal.apiPath ?? "");
 	if (path === "") return value;
-	if (context === null) context = memberShownContext(wrapper);
+	const segments = splitText(path, ".");
 	// The node itself: a member whose value is the node's own value (`o.self = o`) shows as the node itself, where
 	// the read's fresh view below the node prints the node a second time (#1420). When the node is the value passed
 	// to util.inspect, the proxy returned is the object the render has in its seen-set already, so Node's own cycle
 	// detection marks the repeat.
-	const node = shownNodeFor(context, source);
-	if (node === null) {
-		// The member is a node handed whole, shown as itself: the render descends into it, and its own ask walks the
-		// path above it from the root — the one walk per ask (#1845).
-		return value;
+	const wrapperInternal = wrapper.____slothletInternal;
+	const wrapperImpl = wrapperInternal.impl;
+	const wrapperOriginal = copySourceOf(wrapperImpl) ?? wrapperImpl;
+	const wrapperUnderlying = wrapperImpl === null || wrapperImpl === undefined ? null : layerUnderlying(wrapperImpl);
+	if (wrapperInternal.sourceValue === source || wrapperOriginal === source || wrapperUnderlying === source) {
+		return wrapperInternal.proxy;
 	}
-	return node;
-}
-
-/**
- * The collapse one ask of {@link inspectMemberShown} matches by: the node's own value, as the read hands it, as the
- * node's impl is, and as the value the impl is a copy of (#1891), each against the node's proxy; and the same three
- * for every node above it on the api path, nearest first, each against that node's proxy. Built once per ask and
- * carried through the collapse's recursion, so a deep display does not walk the node's path again for every member
- * or every entry (#1845).
- * @param {object} wrapper - The node being inspected.
- * @returns {{wrapper: object, proxy: object, own: Array<*>, ancestors: Array<{proxy: object, own: Array<*>}>}} The context.
- * @private
- *
- * @example
- * const context = memberShownContext(wrapper); // built once, then per member: inspectMemberShown(wrapper, value, context)
- */
-function memberShownContext(wrapper) {
-	const internal = wrapper.____slothletInternal;
-	const impl = internal.impl;
-	const original = copySourceOf(impl) ?? impl;
-	const own = [internal.sourceValue, original, impl === null || impl === undefined ? null : layerUnderlying(impl)];
-	// The path is walked once, from the root: the tree is the one record, and nothing above the node is held across
-	// asks (#1845). One pass down the segments — each node on the way is an ancestor of the node asked for.
-	const ancestors = [];
-	const segments = splitText(String(internal.apiPath ?? ""), ".");
-	if (segments.length > 1) {
-		const slothlet = wrapper.____slothlet;
-		let current = slothlet?.api;
-		let throughRoot = false;
-		// The api path of the member the pass is at, built as it goes down.
-		let prefix = "";
-		const chain = [];
-		try {
-			for (let at = 0; at < segments.length - 1; at++) {
-				prefix = at === 0 ? segments[0] : `${prefix}.${segments[at]}`;
-				const holder = resolveWrapper(current) ?? current;
-				if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) break;
-				if (util.types.isProxy(holder)) {
-					if (current !== slothlet.api) break;
-					throughRoot = true;
-				}
-				const descriptor = Reflect.getOwnPropertyDescriptor(holder, segments[at]);
-				if (!descriptor || !("value" in descriptor)) break;
-				current = descriptor.value;
-				const node = resolveWrapper(current);
-				if (node === null) continue;
-				// A root read through the api's own Proxy has to land on the node whose path is the prefix asked for.
-				if (throughRoot && String(node.____slothletInternal.apiPath ?? "") !== prefix) continue;
-				listPush(chain, node);
-			}
-		} catch {
-			// A tree that refuses to be read has no ancestors to offer.
-		}
-		// Nearest first, the order the collapse matches by.
-		for (let at = chain.length - 1; at >= 0; at--) {
-			const ancestorInternal = chain[at].____slothletInternal;
-			const ancestorImpl = ancestorInternal?.impl;
-			// The original the ancestor's node was built from: a cloned node's impl is a copy, whose origin (#484) is the
-			// value the member's node was built from.
-			const ancestorOriginal = copySourceOf(ancestorImpl) ?? ancestorImpl;
-			listPush(ancestors, {
-				proxy: ancestorInternal?.proxy,
-				own: [
-					ancestorInternal?.sourceValue,
-					ancestorOriginal,
-					ancestorImpl === null || ancestorImpl === undefined ? null : layerUnderlying(ancestorImpl)
-				]
-			});
+	for (let depth = segments.length - 1; depth > 0; depth--) {
+		const node = nodeAtPath(wrapper.____slothlet, ArrayMethods.join(copyList(segments, 0, depth), "."));
+		if (node === null) continue;
+		const ancestorInternal = node.____slothletInternal;
+		const impl = ancestorInternal?.impl;
+		// The original the ancestor's node was built from: a cloned node's impl is a copy, whose origin (#484) is the
+		// value the member's node was built from.
+		const original = copySourceOf(impl) ?? impl;
+		const underlying = impl === null || impl === undefined ? null : layerUnderlying(impl);
+		if (ancestorInternal?.sourceValue === source || original === source || underlying === source) {
+			return node.____slothletInternal.proxy;
 		}
 	}
-	return { wrapper, proxy: internal.proxy, own, ancestors };
-}
-
-/**
- * The node whose value `source` is: the node the ask is for when one of its three values is it, else the nearest
- * node above it that holds it (see {@link memberShownContext}). Its proxy is what the render shows, the object it
- * has in its seen-set already, so its own cycle detection marks the repeat (#1420 #1275).
- * @param {{proxy: object, own: Array<*>, ancestors: Array<{proxy: object, own: Array<*>}>}} context - The ask's collapse context.
- * @param {*} source - The value as the read handed it.
- * @returns {object|null} The node's proxy, or null when no node holds it.
- * @private
- *
- * @example
- * shownNodeFor(context, wrapper.____slothletInternal.impl); // the node's own proxy
- */
-function shownNodeFor(context, source) {
-	const own = context.own;
-	for (let ofIndex = 0; ofIndex < own.length; ofIndex++) if (own[ofIndex] === source) return context.proxy;
-	for (let ofIndex = 0, ofList = context.ancestors; ofIndex < ofList.length; ofIndex++) {
-		const ancestor = ofList[ofIndex];
-		const ancestorOwn = ancestor.own;
-		for (let at = 0; at < ancestorOwn.length; at++) if (ancestorOwn[at] === source) return ancestor.proxy;
-	}
-	return null;
+	return value;
 }
 
 /**
@@ -4129,7 +3675,7 @@ function defineProxyInspect(wrapper, target) {
 			// `inspect` is not trusted with the backing array, which a callback that returns its argument would take.
 			value: registerInspectHook(function (...args) {
 				const own = wrapper.___valueInspectHook();
-				if (own !== null && own !== VALUE_REVOKED) {
+				if (own !== null) {
 					try {
 						enforceCodeMember(wrapper, own, null);
 						// A module's ask runs the hook once, with the receiver the reader's hold of the value answers
@@ -4146,21 +3692,12 @@ function defineProxyInspect(wrapper, target) {
 				}
 				const node = wrapper.____slothletInternal.proxy;
 				const shown = [];
-				// The ask's collapse context, built once: the elements' collapse matches by the node's own value and
-				// its ancestors, which the walk does not read again per element (#1845).
-				const context = memberShownContext(wrapper);
 				for (let ofIndex = 0, ofList = Objects.keys(node); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
-					// An element read as the caller reading it may, collapsed the way a member's display is (#1845): an
-					// element whose value is the node's own value or an ancestor node's reads as a plain copy of it, and
-					// shown as the copy it prints the node a second time where plain JS prints `[Circular *N]`.
-					shown[key] = inspectMemberShown(wrapper, node[key], context);
+					shown[key] = node[key];
 				}
 				shown.length = node.length;
-				// Held as the members are (#1275): an element the collapse hands back to the node itself is asked again
-				// by the render, and one ask of the node must answer with the very display the render is walking, or
-				// the element's copy is printed a second time at every level without end.
-				return stableShown(wrapper.____slothletInternal.impl ?? wrapper, shown, () => shown);
+				return shown;
 			}),
 			writable: false,
 			enumerable: false,
@@ -4258,13 +3795,6 @@ export function ValuesLayer(Base) {
 					NODE_VALUE_OFS,
 					frontedDataMember,
 					dataReadOptions,
-					answerNode,
-					ownObjectSite,
-					ownObjectNode,
-					noteAnswerNode,
-					forgetAnswerNode,
-					answerNodesBelow,
-					accessorGetterOf,
 					ASSIGNED_DATA,
 					valueHoldsName,
 					ownsPrototype,
@@ -4730,9 +4260,6 @@ export function ValuesLayer(Base) {
 
 				const node = wrapper.____slothletInternal.proxy;
 				const shown = {};
-				// The ask's collapse context, built once: the members' collapse matches by the node's own value and
-				// its ancestors, which the walk does not read again per member (#1845).
-				const context = memberShownContext(wrapper);
 				// Every enumerable member, a symbol-keyed one included, as `util.inspect` shows an object's own (#971).
 				for (let ofIndex = 0, ofList = Reflect.ownKeys(node); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
@@ -4742,7 +4269,7 @@ export function ValuesLayer(Base) {
 						// An accessor is shown by its form, as `util.inspect` shows one, and not run: it is the module's code.
 						const descriptor = Reflect.getOwnPropertyDescriptor(node, key);
 						if (!descriptor?.enumerable) continue;
-						shown[key] = !("value" in descriptor) ? accessorLabel(descriptor) : inspectMemberShown(wrapper, node[key], context);
+						shown[key] = !("value" in descriptor) ? accessorLabel(descriptor) : inspectMemberShown(wrapper, node[key]);
 					} catch (error) {
 						if (error?.code !== "PERMISSION_DENIED") throw error;
 					}

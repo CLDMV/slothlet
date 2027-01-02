@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T07:17:37-08:00 (1798039057)
+ *	@Last modified time: 2026-12-06T00:34:38-08:00 (1796546078)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -52,7 +52,7 @@
  * node tools/prepend-license.mjs .
  */
 
-import { promises as fs, realpathSync } from "node:fs";
+import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -412,23 +412,6 @@ async function prependLicenseToFile(file, banner, watermark, watermarkPattern) {
 }
 
 /**
- * Stamp one JavaScript-family file with the version watermark and the Apache header the build's other files get,
- * with the owner and year resolved the way the command line run resolves them (#2331). A file already carrying the
- * header is re-stamped in place, so running the step twice writes the same bytes.
- * @internal
- * @private
- * @param {string} file - The file to stamp.
- * @returns {Promise<void>}
- */
-export async function stampModuleFile(file) {
-	const pkg = await loadPackageInfo();
-	const owner = await resolveOwner();
-	const year = getYear();
-	const banner = await loadTemplate(owner, year);
-	await prependLicenseToFile(file, banner, makeWatermark(pkg), makeWatermarkPattern(pkg.name));
-}
-
-/**
  * Main entry point for the license prepending utility.
  * Processes command line arguments, resolves owner information, and applies license headers
  * to all applicable files in the target directory.
@@ -472,20 +455,7 @@ async function main() {
 	}
 }
 
-// The command line run stamps the whole target directory; an import of this file (the framework hashes step stamps
-// its own file through `stampModuleFile`) must not run it. Both sides are real paths: the module loader hands
-// import.meta.url resolved, while the script was invoked by whatever path reached it, a symlink included (#2337).
-let invokedFrom = null;
-if (process.argv[1] !== undefined) {
-	try {
-		invokedFrom = realpathSync(process.argv[1]);
-	} catch {
-		// Not a file on disk (inline evaluation): not this script's command line run.
-	}
-}
-if (invokedFrom !== null && invokedFrom === fileURLToPath(import.meta.url)) {
-	main().catch((err) => {
-		console.error(err);
-		process.exit(1);
-	});
-}
+main().catch((err) => {
+	console.error(err);
+	process.exit(1);
+});

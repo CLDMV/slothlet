@@ -73,14 +73,8 @@
 		"HINT_API_MEMBER_THEN_RESERVED": "A then method on an api node would be called by every await of the node instead of resolving it. A then holding data is fine. Use a different name for the method.",
 		"RUN_PROXY_WRITE_REFUSED": "Cannot change '{path}' inside an isolated run: it is a Proxy its module made, and a run cannot keep a copy of it. Call a function the module exports to change it; that change reaches the app.",
 		"HINT_RUN_PROXY_WRITE_REFUSED": "A run reads a module Proxy's members live, so a write through it cannot stay inside the run. Changing the member from outside the run, or calling a function the module exports from inside it, reaches the app.",
-		"RETIRED_NODE_PUT_BACK": "Cannot store '{path}' back into the api: the node was deleted or removed, and a node that is no longer part of the api cannot be stored again. Store a fresh value at the key instead, or add the module again.",
-		"HINT_RETIRED_NODE_PUT_BACK": "Deleting an api member by code retires the node, the way api.slothlet.api.remove() does: a reference held to it reads as after a removal, and storing that node back would put a removed node onto the tree. A fresh value at the key works, and a new add brings a module's value back.",
-		"RUN_LIFECYCLE_REFUSED": "Cannot run '{operation}' inside an isolated run: a run is a snapshot of the instance as of its start, and reload(), restart(), shutdown() and destroy() are refused inside one. Make the call outside the run.",
-		"HINT_RUN_LIFECYCLE_REFUSED": "The call would rebuild, start over or tear down a copy of the instance, which a snapshot does not do. Ask for it from code that runs outside any run() / scope(); work a run left behind (timers, promise chains, listeners) counts as inside it.",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "Cannot define '{path}' read-only and non-configurable holding an object or function in one step while permissions are on: it would have to be handed out as it is, unchecked.",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "Assign the member first, then lock it: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
-		"PERMISSION_MEMBER_FIXED_ACCESSOR": "Cannot define '{path}' non-configurable holding a getter or a setter while permissions are on: it would have to be described exactly as it is held, getter and setter included, to every reader.",
-		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "Define the accessor with configurable: true — pass it explicitly, as an omitted configurable is false for a member that does not exist yet: the description then decides its setter by the rules, and a reader that may not write is handed none.",
 		"MODULE_RESERVED_EXPORT": "Module export '{name}' uses a reserved name and cannot be loaded.",
 		"HINT_MODULE_RESERVED_EXPORT": "Reserved export names are the framework's own wrapper handles (___materialize, ____impl, ...), which such an export could only ever be shadowed by. Rename the export.",
 		"MODULE_THENABLE_EXPORT": "'{location}' has a callable 'then', which would make its api node awaitable, and cannot be loaded.",
@@ -464,7 +458,6 @@
 		"DEBUG_VERSION_UNREGISTERED": "Version {version} unregistered from {logicalPath}",
 		"PERMISSION_DENIED": "Access denied: caller '{caller}' is not permitted to access '{target}'",
 		"HINT_PERMISSION_DENIED": "Check permission rules for this caller/target pair. Use api.slothlet.permissions.global.rules.path('{target}') to inspect active rules.",
-		"HINT_UNREAD_GETTER_REFUSED": "The getter at '{target}' was run to decide a function nobody could name, and it failed. The call is refused until a read of the module answers the function.",
 		"PERMISSION_CAPABILITY_REFUSED": "Built-in capability '{capability}' ({route}) is refused to '{caller}' while the permission system is on: {reason}.",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "The host opens it for a caller with a rule whose target is 'capability:{capability}' and effect 'allow', naming '{caller}' or a pattern matching it.",
 		"PERMISSION_CAPABILITY_REASON_NOT_OPENED": "no rule opens it for this caller",
@@ -590,9 +583,7 @@
 		"INVALID_CONFIG_UNKNOWN_KEY": "Unknown key '{key}' in {where}. It is not an option slothlet v4 has. [{path|list}]",
 		"HINT_INVALID_CONFIG_UNKNOWN_KEY": "Check the key for a typo. Code written for slothlet v3 can be moved to the v4 names with npx @cldmv/slothlet-migrate.",
 		"API_DELEGATION_CYCLE_REFUSED": "Cannot change '{path}': the node fronts nodes fronting it again, past the depth a chain of nodes holding one another can be answered at. Change the member on the node that holds it.",
-		"HINT_API_DELEGATION_CYCLE_REFUSED": "A node a module handed to another key fronts the node it came from, and each of those fronts its own value; a chain that returns to a node it already passed cannot be answered. Change the member where the node holds it.",
-		"SLOTHLET_UPGRADED_ON_DISK": "slothlet was upgraded on disk since this process started; restart the process to use {feature}.",
-		"HINT_SLOTHLET_UPGRADED_ON_DISK": "The files of slothlet's own on the disk are newer than the ones this process loaded. Restart the process to run them."
+		"HINT_API_DELEGATION_CYCLE_REFUSED": "A node a module handed to another key fronts the node it came from, and each of those fronts its own value; a chain that returns to a node it already passed cannot be answered. Change the member where the node holds it."
 	},
 	"metadata": {
 		"code": "en-us",

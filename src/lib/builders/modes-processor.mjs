@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T20:43:24-08:00 (1798087404)
+ *	@Last modified time: 2026-12-12T03:07:16-08:00 (1797073636)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,7 +37,7 @@ import {
 	internals as unifiedWrapperInternals
 } from "#handlers/unified-wrapper";
 import { getInstanceToken } from "#handlers/lifecycle-token";
-import { isCompositionLayer, copyForComposition, holdMember, carryAccessorHolder, carriedAccessorHolder } from "#helpers/composition";
+import { isCompositionLayer, copyForComposition, holdMember } from "#helpers/composition";
 import {
 	ArrayMethods,
 	Arrays,
@@ -62,27 +62,9 @@ import {
 	WeakMapMethods
 } from "#helpers/intrinsics";
 import { internals as instanceImportsInternals } from "#helpers/instance-imports";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 const unifiedWrapperOwn = unifiedWrapperInternals("lib/builders/modes-processor");
 const { setInstanceSelfKind, defaultExportLooksCallable } = instanceImportsInternals("lib/builders/modes-processor");
 const { resolveWrapper, frameworkWrite } = unifiedWrapperOwn;
-/**
- * Pass on, from one plain object to another it was copied onto, where the accessor at a key was taken from (see
- * `carryAccessorHolder`).
- * @param {object} from - The object the member was copied from.
- * @param {object} to - The object it was copied onto.
- * @param {PropertyKey} key - The member's key.
- * @returns {void}
- * @private
- */
-function carryHolderFrom(from, to, key) {
-	const holder = carriedAccessorHolder(from, key);
-	if (holder !== undefined) carryAccessorHolder(to, key, holder);
-}
-
 /**
  * The generic file names a folder's ONLY file goes under the folder as: the file is the folder's
  * module, not a member of it, exactly as a file named like the folder is (see the single-file
@@ -449,11 +431,10 @@ export class ModesProcessor extends ComponentBase {
 			// gives children (non-writable, enumerable, configurable) rather than assigned.
 			if (isFrameworkReservedKey(key) || Objects.hasOwn(fn, key)) continue;
 			const accessor = this.#accessorToCarry(sourceWrapper, key);
-			unifiedWrapperOwn.UnifiedWrapper._placeMember(
+			Objects.defineProperty(
 				fn,
 				key,
-				accessor ?? { __proto__: null, value: sourceWrapper[key], writable: false, enumerable: true, configurable: true },
-				sourceWrapper
+				accessor ?? { __proto__: null, value: sourceWrapper[key], writable: false, enumerable: true, configurable: true }
 			);
 		}
 	}
@@ -492,7 +473,7 @@ export class ModesProcessor extends ComponentBase {
 			const key = ofList[ofIndex];
 			if (SetMethods.has(unifiedWrapperOwn.UnifiedWrapper.INTERNAL_KEYS, key) || Reflect.getOwnPropertyDescriptor(composed, key)) continue;
 			const accessor = this.#accessorToCarry(moduleWrapper, key);
-			if (accessor) unifiedWrapperOwn.UnifiedWrapper._placeMember(copy, key, accessor, moduleWrapper);
+			if (accessor) Objects.defineProperty(copy, key, accessor);
 			else holdMember(copy, key, moduleWrapper[key]);
 		}
 		return copy;
@@ -1481,8 +1462,7 @@ export class ModesProcessor extends ComponentBase {
 									SetMethods.add(modes_carryWinners, existingKey);
 								}
 								const existingAccessor = this.#accessorToCarry(existingCategory, existingKey);
-								if (existingAccessor)
-									unifiedWrapperOwn.UnifiedWrapper._placeMember(callableModule, existingKey, existingAccessor, existingCategory);
+								if (existingAccessor) Objects.defineProperty(callableModule, existingKey, existingAccessor);
 								else holdMember(callableModule, existingKey, existingCategory[existingKey]);
 							}
 						}
@@ -2467,17 +2447,11 @@ export class ModesProcessor extends ComponentBase {
 													if (!(k in implToWrap)) {
 														// Copied as described, not read: a getter adoption left on the impl stays a
 														// getter, and runs on the node it lands on (#585 review).
-														unifiedWrapperOwn.UnifiedWrapper._placeMember(
-															implToWrap,
-															k,
-															{
-																__proto__: null,
-																...Objects.getOwnPropertyDescriptor(modes_existingImpl, k),
-																configurable: true
-															},
-															modes_existingWrapper,
-															true
-														);
+														Objects.defineProperty(implToWrap, k, {
+															__proto__: null,
+															...Objects.getOwnPropertyDescriptor(modes_existingImpl, k),
+															configurable: true
+														});
 													}
 												}
 												// A function default (a folder whose self-named file exports one) takes this arm.
@@ -2497,11 +2471,10 @@ export class ModesProcessor extends ComponentBase {
 										for (let ofIndex = 0, ofList = modes_existingChildKeys; ofIndex < ofList.length; ofIndex++) {
 											const ck = ofList[ofIndex];
 											if (typeof implToWrap === "object" && implToWrap !== null && !(ck in implToWrap)) {
-												unifiedWrapperOwn.UnifiedWrapper._placeMember(
+												Objects.defineProperty(
 													implToWrap,
 													ck,
-													unifiedWrapperOwn.UnifiedWrapper._memberDescriptor(modes_existingWrapper, ck),
-													modes_existingWrapper
+													unifiedWrapperOwn.UnifiedWrapper._memberDescriptor(modes_existingWrapper, ck)
 												);
 											} else if (typeof implToWrap === "function" && implToWrap[ck] === undefined) {
 												implToWrap[ck] = modes_existingWrapper[ck];
@@ -2737,17 +2710,11 @@ export class ModesProcessor extends ComponentBase {
 							modes_fileFolderImpl = {};
 							for (let ofIndex = 0, ofList = Objects.keys(existImpl); ofIndex < ofList.length; ofIndex++) {
 								const key = ofList[ofIndex];
-								unifiedWrapperOwn.UnifiedWrapper._placeMember(
-									modes_fileFolderImpl,
-									key,
-									{
-										__proto__: null,
-										...Objects.getOwnPropertyDescriptor(existImpl, key),
-										configurable: true
-									},
-									modes_lazyExistingW,
-									true
-								);
+								Objects.defineProperty(modes_fileFolderImpl, key, {
+									__proto__: null,
+									...Objects.getOwnPropertyDescriptor(existImpl, key),
+									configurable: true
+								});
 							}
 						}
 						// Also capture child properties from the existing wrapper
@@ -2761,11 +2728,10 @@ export class ModesProcessor extends ComponentBase {
 							// safety net for future edge cases where impl may not yet exist.
 							if (!modes_fileFolderImpl) modes_fileFolderImpl = {};
 							if (!(ck in modes_fileFolderImpl)) {
-								unifiedWrapperOwn.UnifiedWrapper._placeMember(
+								Objects.defineProperty(
 									modes_fileFolderImpl,
 									ck,
-									unifiedWrapperOwn.UnifiedWrapper._memberDescriptor(modes_lazyExistingW, ck),
-									modes_lazyExistingW
+									unifiedWrapperOwn.UnifiedWrapper._memberDescriptor(modes_lazyExistingW, ck)
 								);
 							}
 						}
@@ -3227,7 +3193,6 @@ export class ModesProcessor extends ComponentBase {
 										...Objects.getOwnPropertyDescriptor(fileFolderCollisionImpl, k),
 										configurable: true
 									});
-									carryHolderFrom(fileFolderCollisionImpl, implToWrap, k);
 								} else if (collisionMode === "merge" || collisionMode === "warn") {
 									this.#mergeCollisionNamespace(Objects.getOwnPropertyDescriptor(fileFolderCollisionImpl, k).value, implToWrap[k]);
 								}
@@ -3241,7 +3206,6 @@ export class ModesProcessor extends ComponentBase {
 										...Objects.getOwnPropertyDescriptor(fileFolderCollisionImpl, k),
 										configurable: true
 									});
-									carryHolderFrom(fileFolderCollisionImpl, implToWrap, k);
 								}
 							}
 						}
@@ -3406,7 +3370,7 @@ export class ModesProcessor extends ComponentBase {
 					}
 					if (collisionMode === "merge-replace" && Objects.hasOwn(mainValue, key)) continue;
 					const lazy_accessor = this.#accessorToCarry(materialized, key);
-					if (lazy_accessor) unifiedWrapperOwn.UnifiedWrapper._placeMember(mainValue, key, lazy_accessor, materialized);
+					if (lazy_accessor) Objects.defineProperty(mainValue, key, lazy_accessor);
 					else holdMember(mainValue, key, materialized[key]);
 				}
 				if (this.slothlet.config.debug?.modes) {

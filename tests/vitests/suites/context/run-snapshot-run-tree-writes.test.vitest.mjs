@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T12:17:41-08:00 (1797970661)
+ *	@Last modified time: 2026-11-30T13:00:42-08:00 (1796072442)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -393,7 +393,7 @@ describe.each(CONFIGS)(
 			expect(readView(api)).toEqual(report({}));
 		});
 
-		it("a reload() in the run after its own add() is refused, keeps what the run wrote, and leaves the instance as it is", async () => {
+		it("a reload() in the run after its own add() rebuilds the run's copy from disk, keeps what the run wrote, and leaves the instance as it is", async () => {
 			await load();
 			const first = gate();
 			const reloaded = gate();
@@ -402,7 +402,9 @@ describe.each(CONFIGS)(
 				await first.wait;
 				await view.slothlet.api.add("extra", EXTRA);
 				view.cfg.data.n = 9;
-				await expect(view.slothlet.reload()).rejects.toMatchObject({ code: "RUN_LIFECYCLE_REFUSED" });
+				await view.slothlet.reload();
+				// A lazy tree rebuilt from disk loads its files again on first use.
+				await view.cfg.ping();
 				const before = { n: view.cfg.data.n, hi: await view.extra.greet.hi() };
 				reloaded.open();
 				await last.wait;
@@ -420,19 +422,21 @@ describe.each(CONFIGS)(
 			expect(readView(api)).toEqual(report({ n: 5 }));
 		});
 
-		it("a restart() in the run after its own add() is refused, keeps the run's add, and leaves the instance as it is", async () => {
+		it("a restart() in the run after its own add() starts the run's copy over and leaves the instance as it is", async () => {
 			await load();
 			const first = gate();
 			const done = api.slothlet.context.run.self({}, async (view) => {
 				await first.wait;
 				await view.slothlet.api.add("extra", EXTRA);
-				await expect(view.slothlet.restart()).rejects.toMatchObject({ code: "RUN_LIFECYCLE_REFUSED" });
+				await view.slothlet.restart();
+				// A lazy tree rebuilt from the config loads its files again on first use.
+				await view.cfg.ping();
 				return readView(view);
 			});
 			api.cfg.data.n = 2;
 			first.open();
 			const seen = await done;
-			expect(seen).toEqual(report({ extra: true, hi: "hi" }));
+			expect(seen).toEqual(report({ top: undefined }));
 			expect(readView(api)).toEqual(report({ n: 2 }));
 		});
 	}

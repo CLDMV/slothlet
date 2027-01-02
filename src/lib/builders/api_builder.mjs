@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T19:24:32-08:00 (1798082672)
+ *	@Last modified time: 2026-12-20T14:10:44-08:00 (1797804644)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -33,7 +33,6 @@
 import { segmentsOf } from "#helpers/segments";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isNode, AsyncResource, loadJson, util } from "#helpers/platform";
-import { ownThen } from "#helpers/promise-context";
 import { ComponentBase } from "#factories/component-base";
 import { TYPE_STATES, isCallableValue, internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
 import { DELIVERY_REASONS } from "#handlers/event-manager";
@@ -66,7 +65,6 @@ import {
 	NumberMethods,
 	Objects,
 	Promise,
-	Promises,
 	Reflect,
 	RegExpMethods,
 	Set,
@@ -86,10 +84,6 @@ import {
 	WeakSetMethods
 } from "#helpers/intrinsics";
 import { codeLabel, inheritsBuiltin, isLanguageNameDescriptor } from "#helpers/builtin-forms";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
 const { enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/builders/api_builder");
@@ -437,40 +431,6 @@ function describeScopeReceived(value) {
 		return "array";
 	}
 	return typeof value;
-}
-
-/**
- * Wrap an `api.slothlet.api` call that loads files, so a load the ended instance refuses (see {@link Slothlet#_loadsRefused})
- * answers under the call's own name, and the rejection of a call the caller dropped reports nothing: it is marked handled on
- * the promise the caller gets, as a shutdown's rejection of a waiting call is (#1132). Whoever awaits the promise still sees
- * the rejection (#2351).
- * @param {object} slothlet - The instance.
- * @param {string[]} operation - The call's name as an error reports it.
- * @param {function(...*): Promise<*>} fn - The call.
- * @returns {function(...*): Promise<*>} The call, with `fn`'s name and length.
- * @private
- *
- * @example
- * add: refusedLoadsNamed(slothlet, ["slothlet", "api", "add"], async function slothlet_api_add() {});
- */
-function refusedLoadsNamed(slothlet, operation, fn) {
-	const wrapped = {
-		[fn.name](...args) {
-			const run = Reflect.apply(fn, this, args);
-			const answer = ownThen(run, undefined, (error) => {
-				if (!slothlet._isLoadRefusal(error)) throw error;
-				// Marked handled before it rejects, so a dropped call ends nothing; a caller that awaits it still gets it.
-				ownThen(answer, undefined, () => {});
-				throw new slothlet.SlothletError("INSTANCE_SHUT_DOWN", { operation });
-			});
-			return answer;
-		}
-	}[fn.name];
-	// The same function to whoever looks at it: its length, its members and its prototype.
-	for (let ofIndex = 0, ofList = Reflect.ownKeys(fn); ofIndex < ofList.length; ofIndex++)
-		Reflect.defineProperty(wrapped, ofList[ofIndex], Reflect.getOwnPropertyDescriptor(fn, ofList[ofIndex]));
-	Reflect.setPrototypeOf(wrapped, Reflect.getPrototypeOf(fn));
-	return wrapped;
 }
 
 /**
@@ -1893,85 +1853,81 @@ export class ApiBuilder extends ComponentBase {
 				 * await api.slothlet.api.add("auth", "./api/v1", { version: { tag: "v1", default: true } });
 				 * await api.slothlet.api.add("auth", "./api/v2", { version: { tag: "v2" } });
 				 */
-				add: refusedLoadsNamed(
-					slothlet,
-					["slothlet", "api", "add"],
-					async function slothlet_api_add(apiPath, folderPath, options = {}, ...extra) {
-						// Check if add mutation is allowed
-						if (!config.api?.mutations?.add) {
-							throw new slothlet.SlothletError("API_MUTATION_DISABLED", { operation: ["slothlet", "api", "add"] });
-						}
-						// api.add takes (path, source, options); a further argument would otherwise be dropped unread.
-						if (extra.length > 0 && extra[0] !== undefined) {
-							throw new slothlet.SlothletError("INVALID_ARGUMENT", {
-								argument: "arguments",
-								expected: "(path, source, options)",
-								received: `${3 + extra.length} arguments`
-							});
-						}
-						const read = runtime_readAddOptions(slothlet, folderPath, options);
-						folderPath = read.source;
-						const versionConfig = read.versionConfig;
-						// collision.mode / collision.mutate / replay are init-time or internal policy, not
-						// per-call knobs — honoring a per-call override could bypass the instance's collision
-						// config (#380). Locked by default: they are IGNORED (kept out of the mount) but WARN
-						// loudly instead of the old silent strip — a throw here could break a live app that
-						// still passes them. Opt in with config.api.collision.override to honor
-						// them. collision.force stays the always-available targeted escape hatch regardless.
-						let effectiveOptions = read.options;
-						if (!config.api?.collision?.override) {
-							const passed = filterList(LOCKED_ADD_OPTIONS, (entry) => entry[0] in effectiveOptions);
-							if (passed.length > 0) {
-								// The warning prints unless the instance is silent (decided inside the warning, #838).
-								new slothlet.SlothletWarning("WARNING_COLLISION_OPTION_LOCKED", {
-									option: ArrayMethods.join(
-										mapList(passed, (entry) => entry[1]),
-										", "
-									)
-								});
-								// Strip the locked options so the override does not take effect.
-								const unlocked = {};
-								for (let ofIndex = 0, ofList = Objects.keys(effectiveOptions); ofIndex < ofList.length; ofIndex++) {
-									const key = ofList[ofIndex];
-									if (!ArrayMethods.some(passed, (entry) => entry[0] === key)) unlocked[key] = effectiveOptions[key];
-								}
-								effectiveOptions = unlocked;
-							}
-						}
-						// When allowed (or none passed) forward options as-is so a per-call override is honored;
-						// collision.force / id / metadata pass through in every case.
-						// Building the module runs its code — its top level, and its exports' getters and Proxy traps as the
-						// build reads them — which is the module's, never the code of a module that asked for the add (#597).
-						// Where the add was asked from and who asked for it are read from the running call, before anything
-						// awaits: past an await the caller's own frames are gone.
-						const resolvedFolder = runtime_resolveAddFolder(slothlet, folderPath);
-						// The module asking for the add is read here, before the build runs as no module: the add's ownership
-						// checks are that module's (#625).
-						const writer = selfModuleReader(slothlet);
-						const writerCeilings = selfModuleCeilings(slothlet, writer);
-						// A run() / scope() changes a tree of its own, and a copy still reading this tree gets one before it changes.
-						await treeWrite(slothlet);
-						const build = () =>
-							slothlet.handlers.apiManager.addApiComponent({
-								apiPath,
-								folderPath: resolvedFolder,
-								options: effectiveOptions,
-								versionConfig: versionConfig || null,
-								writer,
-								writerCeilings
-							});
-						const addResult = await runtime_buildAsNoModule(slothlet, build, resolvedFolder);
-						// Stackable lifecycle routines (#341): a runtime mount can introduce new contributors
-						// to an already-established routine chain — re-derive every chain's stacked callable
-						// and root cascade so they reflect the newly mounted module(s). Does not re-fire
-						// `mode: "startup"` routines (those run once, at the end of initial compose).
-						// Without a RoutineManager there are no chains to rebuild.
-						if (slothlet.handlers.routineManager) {
-							await slothlet.handlers.routineManager.rebuildStacks(slothlet.api);
-						}
-						return addResult;
+				add: async function slothlet_api_add(apiPath, folderPath, options = {}, ...extra) {
+					// Check if add mutation is allowed
+					if (!config.api?.mutations?.add) {
+						throw new slothlet.SlothletError("API_MUTATION_DISABLED", { operation: ["slothlet", "api", "add"] });
 					}
-				),
+					// api.add takes (path, source, options); a further argument would otherwise be dropped unread.
+					if (extra.length > 0 && extra[0] !== undefined) {
+						throw new slothlet.SlothletError("INVALID_ARGUMENT", {
+							argument: "arguments",
+							expected: "(path, source, options)",
+							received: `${3 + extra.length} arguments`
+						});
+					}
+					const read = runtime_readAddOptions(slothlet, folderPath, options);
+					folderPath = read.source;
+					const versionConfig = read.versionConfig;
+					// collision.mode / collision.mutate / replay are init-time or internal policy, not
+					// per-call knobs — honoring a per-call override could bypass the instance's collision
+					// config (#380). Locked by default: they are IGNORED (kept out of the mount) but WARN
+					// loudly instead of the old silent strip — a throw here could break a live app that
+					// still passes them. Opt in with config.api.collision.override to honor
+					// them. collision.force stays the always-available targeted escape hatch regardless.
+					let effectiveOptions = read.options;
+					if (!config.api?.collision?.override) {
+						const passed = filterList(LOCKED_ADD_OPTIONS, (entry) => entry[0] in effectiveOptions);
+						if (passed.length > 0) {
+							// The warning prints unless the instance is silent (decided inside the warning, #838).
+							new slothlet.SlothletWarning("WARNING_COLLISION_OPTION_LOCKED", {
+								option: ArrayMethods.join(
+									mapList(passed, (entry) => entry[1]),
+									", "
+								)
+							});
+							// Strip the locked options so the override does not take effect.
+							const unlocked = {};
+							for (let ofIndex = 0, ofList = Objects.keys(effectiveOptions); ofIndex < ofList.length; ofIndex++) {
+								const key = ofList[ofIndex];
+								if (!ArrayMethods.some(passed, (entry) => entry[0] === key)) unlocked[key] = effectiveOptions[key];
+							}
+							effectiveOptions = unlocked;
+						}
+					}
+					// When allowed (or none passed) forward options as-is so a per-call override is honored;
+					// collision.force / id / metadata pass through in every case.
+					// Building the module runs its code — its top level, and its exports' getters and Proxy traps as the
+					// build reads them — which is the module's, never the code of a module that asked for the add (#597).
+					// Where the add was asked from and who asked for it are read from the running call, before anything
+					// awaits: past an await the caller's own frames are gone.
+					const resolvedFolder = runtime_resolveAddFolder(slothlet, folderPath);
+					// The module asking for the add is read here, before the build runs as no module: the add's ownership
+					// checks are that module's (#625).
+					const writer = selfModuleReader(slothlet);
+					const writerCeilings = selfModuleCeilings(slothlet, writer);
+					// A run() / scope() changes a tree of its own, and a copy still reading this tree gets one before it changes.
+					await treeWrite(slothlet);
+					const build = () =>
+						slothlet.handlers.apiManager.addApiComponent({
+							apiPath,
+							folderPath: resolvedFolder,
+							options: effectiveOptions,
+							versionConfig: versionConfig || null,
+							writer,
+							writerCeilings
+						});
+					const addResult = await runtime_buildAsNoModule(slothlet, build, resolvedFolder);
+					// Stackable lifecycle routines (#341): a runtime mount can introduce new contributors
+					// to an already-established routine chain — re-derive every chain's stacked callable
+					// and root cascade so they reflect the newly mounted module(s). Does not re-fire
+					// `mode: "startup"` routines (those run once, at the end of initial compose).
+					// Without a RoutineManager there are no chains to rebuild.
+					if (slothlet.handlers.routineManager) {
+						await slothlet.handlers.routineManager.rebuildStacks(slothlet.api);
+					}
+					return addResult;
+				},
 
 				/**
 				 * @param {string} target - API path or module ID to remove.
@@ -1994,7 +1950,7 @@ export class ApiBuilder extends ComponentBase {
 				 * @example
 				 * await api.slothlet.api.remove("plugins.tools", "plugins-core"); // just that module's node
 				 */
-				remove: refusedLoadsNamed(slothlet, ["slothlet", "api", "remove"], async function slothlet_api_remove(target, id) {
+				remove: async function slothlet_api_remove(target, id) {
 					// Check if remove mutation is allowed
 					if (!config.api?.mutations?.remove) {
 						throw new slothlet.SlothletError("API_MUTATION_DISABLED", { operation: ["slothlet", "api", "remove"] });
@@ -2038,7 +1994,7 @@ export class ApiBuilder extends ComponentBase {
 						await slothlet.handlers.routineManager.rebuildStacks(slothlet.api);
 					}
 					return removeResult;
-				}),
+				},
 
 				/**
 				 * @param {string} key - A moduleID returned by {@link add}, a mount endpoint or any api
@@ -2079,7 +2035,7 @@ export class ApiBuilder extends ComponentBase {
 				 * await api.slothlet.api.leaves("shop"); // same, by mount endpoint
 				 * await api.slothlet.api.leaves("shop", { details: true }); // [{ path: ["shop", "connect"], kind }, ...]
 				 */
-				leaves: refusedLoadsNamed(slothlet, ["slothlet", "api", "leaves"], async function slothlet_api_leaves(key, options = {}) {
+				leaves: async function slothlet_api_leaves(key, options = {}) {
 					enforceInternalPermission("slothlet.api.leaves");
 					if (typeof key !== "string") {
 						// A moduleID or a mount endpoint — an address into the api either way (#1358).
@@ -2361,7 +2317,7 @@ export class ApiBuilder extends ComponentBase {
 						filterList(visiblePaths, (path) => kindOf(path) === "function"),
 						(path) => segmentsOf(path)
 					);
-				}),
+				},
 
 				/**
 				 * @param {string|null} [pathOrModuleId] - API path, module ID, or base module identifier.
@@ -2397,7 +2353,7 @@ export class ApiBuilder extends ComponentBase {
 				 * // Reload by module ID
 				 * await api.slothlet.api.reload("myModule_abc123");
 				 */
-				reload: refusedLoadsNamed(slothlet, ["slothlet", "api", "reload"], async function slothlet_api_reload(pathOrModuleId, options) {
+				reload: async function slothlet_api_reload(pathOrModuleId, options) {
 					// Check if reload mutation is allowed
 					if (!config.api?.mutations?.reload) {
 						throw new slothlet.SlothletError("API_MUTATION_DISABLED", { operation: ["slothlet", "api", "reload"] });
@@ -2467,7 +2423,7 @@ export class ApiBuilder extends ComponentBase {
 					return runtime_buildAsNoModule(slothlet, () =>
 						slothlet.handlers.apiManager.reloadApiComponent({ apiPath: normalizedPath, options })
 					);
-				}),
+				},
 
 				/**
 				 * Module discovery + mount sub-namespace. Wraps the ModuleManager handler.
@@ -2510,7 +2466,7 @@ export class ApiBuilder extends ComponentBase {
 					 * await api.slothlet.api.modules.add(["@org/a", "@org/b"], { concurrency: 2 });
 					 * await api.slothlet.api.modules.add({ discover: { prefix: "@org/" } });
 					 */
-					add: refusedLoadsNamed(slothlet, ["slothlet", "api", "modules", "add"], async function slothlet_modules_add(target, options) {
+					add: async function slothlet_modules_add(target, options) {
 						if (!config.api?.mutations?.add) {
 							throw new slothlet.SlothletError("API_MUTATION_DISABLED", { operation: ["slothlet", "api", "modules", "add"] });
 						}
@@ -2542,7 +2498,7 @@ export class ApiBuilder extends ComponentBase {
 						}
 						if (Arrays.isArray(target)) return manager.addModules(target, options, writer);
 						return manager.addModule(target, options, writer);
-					}),
+					},
 
 					/**
 					 * @param {string} name
@@ -3568,8 +3524,6 @@ export class ApiBuilder extends ComponentBase {
 			 * code runs. `api.shutdown()` is the entry point that also calls the root `shutdown` hook.
 			 */
 			shutdown: async () => {
-				// A run's call is refused before any routine runs: the refusal leaves the modules untouched.
-				slothlet._refuseRunLifecycle?.(["slothlet", "shutdown"]);
 				// Stackable lifecycle routines (#341): this is the OTHER of the two shutdown entry
 				// points (the root `api.shutdown()` built by `createShutdownFunction()` is the other) —
 				// it skips user hooks / collectLifecycleHooks by design, but must still run every
@@ -3721,26 +3675,12 @@ export class ApiBuilder extends ComponentBase {
 				 * @example
 				 * await api.slothlet.materialize.wait();
 				 */
-				// Marks the promise it hands on as handled, so a caller that dropped a wait the shutdown rejects reports nothing;
-				// whoever awaits it still sees the rejection (#2351). Not an `async` function, which would hand on a further
-				// promise nobody marked; it is given an async function's prototype below, so it reads as one.
-				const waitForMaterialization = () => {
-					try {
-						enforceInternalPermission("slothlet.materialize.wait");
-					} catch (error) {
-						return Promises.reject(error);
-					}
+				const waitForMaterialization = async () => {
+					enforceInternalPermission("slothlet.materialize.wait");
 					// No MaterializeManager: nothing to wait for.
-					if (!mgr) return Promises.resolve();
-					const answer = mgr.wait();
-					// ownThen, not the patch: the reaction only marks the rejection handled.
-					ownThen(answer, undefined, () => {});
-					return answer;
+					if (!mgr) return;
+					return mgr.wait();
 				};
-				Reflect.setPrototypeOf(
-					waitForMaterialization,
-					Reflect.getPrototypeOf(async () => {})
-				);
 				// No MaterializeManager: the same members, answering from the fallbacks above.
 				if (!mgr) {
 					return {
@@ -5016,9 +4956,6 @@ export class ApiBuilder extends ComponentBase {
 		slothlet._runShutdown = runShutdown;
 		const shutdownFunction = {
 			shutdown: async () => {
-				// A shutdown asked for inside a run() / scope() is refused at entry, before the teardown runs as the
-				// host: a run is a snapshot of the instance as of its start, and it does not tear a copy of it down.
-				slothlet._refuseRunLifecycle?.(["shutdown"]);
 				// #529: the root `shutdown` path is permission-checked at entry, like a call to any other api
 				// path — ordinary rules on `shutdown` govern it, and while the default `shutdown` routine is
 				// configured a built-in rule makes it host-only. Entry only: internal teardown is not gated.
@@ -5474,9 +5411,6 @@ export class ApiBuilder extends ComponentBase {
 			// Framework-internal teardown runs as the host (#529), so a module that may call destroy() is
 			// not refused halfway by a routine contribution's own call gate.
 			destroy: async () => {
-				// A destroy asked for inside a run() / scope() is refused at entry, before the teardown runs as the
-				// host: a run is a snapshot of the instance as of its start, and it does not tear a copy of it down.
-				slothlet._refuseRunLifecycle?.(["destroy"]);
 				// #529: the root `destroy` path is permission-checked at entry against ordinary rules on
 				// `destroy` (it is not a default routine, so no built-in rule applies). Entry only.
 				slothlet._enforceInternalPermission?.("destroy");

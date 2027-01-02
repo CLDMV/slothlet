@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T14:53:14-08:00 (1798239194)
+ *	@Last modified time: 2026-12-18T23:41:02-08:00 (1797666062)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -49,10 +49,6 @@ import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { segmentsOf } from "#helpers/segments";
 import { identityCeilings } from "#handlers/trusted-root";
 import { isBoxedPrimitive } from "#helpers/clone-context";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
 const { delegateFront } = brandRecordInternals("lib/handlers/unified-wrapper/runtime-bridge");
@@ -62,7 +58,6 @@ const { delegateFront } = brandRecordInternals("lib/handlers/unified-wrapper/run
  * registered (see `WrapperBase.linkLayer`), before any wrapper exists.
  */
 let trustedRootOwn,
-	readerDescriptor,
 	contextRead,
 	RUNTIME_CONTEXTS,
 	selfChangeTarget,
@@ -371,9 +366,9 @@ function runtimeTraps(contextManager, runtime) {
 	 * @param {PropertyKey} prop - The member.
 	 * @returns {PropertyDescriptor|undefined} The description.
 	 */
-	const describeOwn = (root, target, prop, slothlet) => {
+	const describeOwn = (root, target, prop) => {
 		if (!root) return undefined;
-		let desc = Reflect.getOwnPropertyDescriptor(root, prop);
+		const desc = Reflect.getOwnPropertyDescriptor(root, prop);
 		// A function root's `prototype` (writable, not configurable) is described so through a `self` made for one instance:
 		// its target holds it fixed from the first description, as the root's own does (#1656). The value is never read from
 		// the target. The `self` the host and other code share is never given one, and a class root's `prototype`, which is
@@ -403,11 +398,6 @@ function runtimeTraps(contextManager, runtime) {
 			const held = Reflect.getOwnPropertyDescriptor(target, prop);
 			if (held && held.configurable === false) return held;
 		}
-		// An accessor is decided for the reader it is handed to (see rootReaderDescriptor): the root's own
-		// description decided one it reports configurable already, and one the invariants bind — which the root
-		// reports exactly as its target holds it, the engine requiring that of it — is decided here, over this
-		// `self`'s own target, which holds none of it (#1921).
-		if (desc && !("value" in desc) && desc.configurable === false && slothlet?.api) desc = readerDescriptor(slothlet, prop, desc, true);
 		// If the property exists on root, return a descriptor that's always configurable
 		// to avoid proxy invariant violations (since the proxy target is an empty object)
 		if (desc) {
@@ -447,9 +437,9 @@ function runtimeTraps(contextManager, runtime) {
 			return prop in ctx.self;
 		},
 		getOwnPropertyDescriptor(target, prop) {
-			const { ctx, read } = asDefiner(prop, () => describeOwn(current(null)?.self, target, prop, current(null)?.slothlet));
+			const { ctx, read } = asDefiner(prop, () => describeOwn(current(null)?.self, target, prop));
 			if (read) return read.value;
-			return describeOwn(ctx?.self, target, prop, ctx?.slothlet);
+			return describeOwn(ctx?.self, target, prop);
 		},
 		// A change to `self` itself follows the rule a top-level `self.X = …` does and lands on the running
 		// instance's api, never on the object behind `self`, which every module of every instance shares (#625).
@@ -689,7 +679,6 @@ export function RuntimeBridgeLayer(Base) {
 				Base.linkLayer(this, (methods, registered) => {
 					realClass = registered;
 					trustedRootOwn = methods.uw.trustedRootOwn;
-					readerDescriptor = methods.root.readerDescriptor;
 					contextRead = methods.rules.contextRead;
 					RUNTIME_CONTEXTS = methods.rules.RUNTIME_CONTEXTS;
 					selfChangeTarget = methods.self.changeTarget;

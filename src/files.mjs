@@ -49,10 +49,6 @@ import { createManifestResolver } from "#helpers/manifest-resolver";
 import { isNode } from "#helpers/platform";
 import { SlothletError } from "#errors";
 import { Objects } from "#helpers/intrinsics";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /**
  * The Node-only half of this namespace, loaded the first time one of its functions is called.

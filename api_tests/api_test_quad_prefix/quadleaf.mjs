@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T10:15:23-08:00 (1798049723)
+ *	@Last modified time: 2026-11-28T04:29:16-08:00 (1795868956)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -19,8 +19,10 @@
  * @description
  * When slothlet adopts this module's exports, the `__weird` key becomes an own
  * enumerable property on the UnifiedWrapper (a two-underscore prefix passes the
- * `___adoptImplChildren` filter).  `Object.keys(wrapper)` on the `quadleaf` wrapper then yields `__weird`, and
- * `api.shutdown()` must resolve over it without error.
+ * `___adoptImplChildren` filter).  During
+ * `api.shutdown()` → `_drainInFlightLoads()`, the child-walk iterates
+ * `Object.keys(wrapper)` on the `quadleaf` wrapper and encounters `__weird`.
+ * The drain walk must pass over it without error.
  * This fixture exists solely to exercise that path.
  *
  * @module api_test_quad_prefix.quadleaf
@@ -28,7 +30,9 @@
  */
 
 /**
- * A `__`-prefixed export. slothlet adopts it as an own enumerable child of the wrapper.
+ * A `__`-prefixed export. slothlet adopts it as an own enumerable child of the
+ * wrapper, which the drain walk in `_drainInFlightLoads`
+ * meets during shutdown.
  * @type {{sub: function(): number}}
  */
 export const __weird = {

@@ -56,10 +56,6 @@ import { holdForCurrentFlow, pinToCurrentFlow, releaseAfterCall } from "#helpers
 import { openLayer, closeLayer, holdsValue, markLayer } from "#helpers/boundary-patch-layers";
 import { copyList, listPush, listSplice, Objects, Processes, Reflect } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /**
  * The functions patched: the object carrying them (a key of {@link HOSTS}) and their names. A name the running Node does

@@ -21,10 +21,6 @@
  */
 import { translate } from "#i18n";
 import { ArrayMethods, filterList, Objects, StringMethods } from "#helpers/intrinsics";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /**
  * Debug utility class for centralized conditional console output with i18n

@@ -25,10 +25,6 @@ import regexp from "./regexp.mjs";
 import primitives from "./primitives.mjs";
 import statics from "./statics.mjs";
 import constructors from "./constructors.mjs";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /**
  * The built-in families the registry wraps, in install order. Plain data; nothing here imports

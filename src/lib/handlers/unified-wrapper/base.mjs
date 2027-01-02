@@ -35,10 +35,6 @@ import { ComponentBase } from "#factories/component-base";
 import { DEFAULT_CLOCK } from "#helpers/clock";
 import { listPush, Objects, Reflect, WeakMap, WeakMapMethods, WeakSet, WeakSetMethods } from "#helpers/intrinsics";
 import { ownBindingsRefusal } from "#helpers/instance-imports";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /** The registered class (`UnifiedWrapper`). @type {Function|undefined} */
 let wrapperClass;

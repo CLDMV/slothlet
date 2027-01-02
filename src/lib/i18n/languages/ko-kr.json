@@ -73,14 +73,8 @@
 		"HINT_API_MEMBER_THEN_RESERVED": "API 노드의 then 메서드는 노드를 확인하는 대신 노드를 await할 때마다 호출됩니다. 데이터를 담은 then은 괜찮습니다. 메서드에 다른 이름을 사용하십시오.",
 		"RUN_PROXY_WRITE_REFUSED": "격리된 실행 안에서 '{path}'를(을) 변경할 수 없습니다: 모듈이 만든 Proxy이며 실행은 그 복사본을 유지할 수 없습니다. 변경하려면 모듈이 내보낸 함수를 호출하세요. 그 변경은 앱에 전달됩니다.",
 		"HINT_RUN_PROXY_WRITE_REFUSED": "실행은 모듈 Proxy의 멤버를 라이브로 읽으므로 그를 통한 쓰기는 실행 안에 머물 수 없습니다. 실행 밖에서 멤버를 변경하거나 안에서 모듈이 내보낸 함수를 호출하면 앱에 전달됩니다.",
-		"RETIRED_NODE_PUT_BACK": "'{path}'을(를) api에 다시 저장할 수 없습니다: 노드가 삭제되었거나 제거되었으며, 더 이상 api의 일부가 아닌 노드는 다시 저장할 수 없습니다. 대신 해당 키에 새 값을 저장하거나 모듈을 다시 추가하세요.",
-		"HINT_RETIRED_NODE_PUT_BACK": "코드로 api 멤버를 삭제하면 api.slothlet.api.remove()와 마찬가지로 노드가 제거됩니다: 보관한 참조는 제거 후와 같이 동작하며, 그 노드를 다시 저장하면 제거된 노드가 트리에 들어가게 됩니다. 키에 새 값을 저장하면 동작하고, 새로 추가하면 모듈의 값이 돌아옵니다.",
-		"RUN_LIFECYCLE_REFUSED": "'{operation}'은(는) 격리된 run 내부에서 실행할 수 없습니다. run은 시작 시점 인스턴스의 스냅샷이며, 그 내부에서는 reload(), restart(), shutdown(), destroy()가 거부됩니다. run 밖에서 호출하세요.",
-		"HINT_RUN_LIFECYCLE_REFUSED": "이 호출은 인스턴스 복사본을 다시 빌드하거나 다시 시작하거나 종료하게 되는데, 스냅샷은 그렇게 하지 않습니다. run() / scope() 밖에서 실행되는 코드에서 요청하세요. run이 남겨둔 작업(타이머, 프로미스 체인, 리스너)도 내부로 간주됩니다.",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "권한이 켜져 있는 동안에는 '{path}'을(를) 객체나 함수를 담은 읽기 전용, 구성 불가 멤버로 한 번에 정의할 수 없습니다. 값을 검사 없이 그대로 넘겨야 하기 때문입니다.",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "먼저 멤버를 할당한 다음 잠그세요: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
-		"PERMISSION_MEMBER_FIXED_ACCESSOR": "권한이 켜져 있는 동안에는 '{path}'을(를) 게터나 세터를 담은 구성 불가 멤버로 정의할 수 없습니다. 모든 읽는 쪽에 게터와 세터를 포함해 담긴 그대로 정확히 기술해야 하기 때문입니다.",
-		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "접근자를 configurable: true로 정의하세요 — 아직 존재하지 않는 멤버에 대해 생략된 configurable은 false이므로 반드시 명시하세요: 기술이 그때 규칙에 따라 세터를 결정하고, 쓸 수 없는 읽는 쪽에는 아무것도 넘기지 않습니다.",
 		"MODULE_RESERVED_EXPORT": "모듈 내보내기 '{name}'은(는) 예약된 이름을 사용하므로 로드할 수 없습니다.",
 		"HINT_MODULE_RESERVED_EXPORT": "예약된 내보내기 이름은 프레임워크 자체의 래퍼 핸들(___materialize, ____impl, ...)이며, 그러한 내보내기는 항상 이것에 가려집니다. 내보내기 이름을 바꾸십시오.",
 		"MODULE_THENABLE_EXPORT": "'{location}'에 호출 가능한 'then'이 있어 해당 API 노드를 await할 수 있게 되므로 로드할 수 없습니다.",
@@ -464,7 +458,6 @@
 		"DEBUG_VERSION_UNREGISTERED": "버전 {version}이(가) {logicalPath}에서 등록 취소됨",
 		"PERMISSION_DENIED": "접근 거부: 호출자 '{caller}'은(는) '{target}'에 접근할 권한이 없습니다",
 		"HINT_PERMISSION_DENIED": "이 호출자/대상 쌍의 권한 규칙을 확인하세요. api.slothlet.permissions.global.rules.path('{target}')를 사용하여 활성 규칙을 검사할 수 있습니다.",
-		"HINT_UNREAD_GETTER_REFUSED": "'{target}'의 게터를 아무도 식별할 수 없는 함수를 결정하려고 실행했지만 실패했습니다. 모듈을 읽어 함수가 답변될 때까지 호출은 거부됩니다.",
 		"PERMISSION_CAPABILITY_REFUSED": "권한 시스템이 켜져 있는 동안 기본 제공 기능 '{capability}' ({route})은(는) '{caller}'에게 거부됩니다: {reason}.",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "호스트는 target이 'capability:{capability}'이고 effect가 'allow'이며 '{caller}' 또는 이와 일치하는 패턴을 지정하는 규칙으로 이를 허용합니다.",
 		"PERMISSION_CAPABILITY_REASON_NOT_OPENED": "이 호출자에게 이를 허용하는 규칙이 없습니다",
@@ -590,9 +583,7 @@
 		"INVALID_CONFIG_UNKNOWN_KEY": "{where}에 알 수 없는 키 '{key}'가 있습니다. slothlet v4에는 이 옵션이 없습니다. [{path|list}]",
 		"HINT_INVALID_CONFIG_UNKNOWN_KEY": "키에 오타가 없는지 확인하십시오. slothlet v3용으로 작성된 코드는 npx @cldmv/slothlet-migrate로 v4 이름으로 옮길 수 있습니다.",
 		"API_DELEGATION_CYCLE_REFUSED": "'{path}'을(를) 변경할 수 없습니다: 노드가 다른 노드에 위임하고 그 노드가 다시 같은 노드로 되돌아가 서로를 보유하는 노드 체인을 해결할 수 있는 깊이를 넘었습니다. 해당 멤버는 이를 보유한 노드에서 변경하십시오.",
-		"HINT_API_DELEGATION_CYCLE_REFUSED": "모듈이 다른 키에 넘긴 노드는 그 노드가 온 노드를 앞세우고, 그 각각이 자신의 값을 앞세웁니다. 이미 지나간 노드로 되돌아가는 체인은 해결할 수 없습니다. 멤버는 노드가 이를 보유한 위치에서 변경하십시오.",
-		"SLOTHLET_UPGRADED_ON_DISK": "이 프로세스가 시작된 후 slothlet이 디스크에서 업데이트되었습니다. {feature}을(를) 사용하려면 프로세스를 다시 시작하세요.",
-		"HINT_SLOTHLET_UPGRADED_ON_DISK": "디스크의 slothlet 파일은 이 프로세스가 로드한 파일보다 새것입니다. 실행하려면 프로세스를 다시 시작하세요."
+		"HINT_API_DELEGATION_CYCLE_REFUSED": "모듈이 다른 키에 넘긴 노드는 그 노드가 온 노드를 앞세우고, 그 각각이 자신의 값을 앞세웁니다. 이미 지나간 노드로 되돌아가는 체인은 해결할 수 없습니다. 멤버는 노드가 이를 보유한 위치에서 변경하십시오."
 	},
 	"metadata": {
 		"code": "ko-kr",

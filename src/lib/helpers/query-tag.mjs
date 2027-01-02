@@ -34,10 +34,6 @@
  */
 
 import { decodeURIComponent, encodeURIComponent, NumberMethods, regExpReplace, String, StringMethods } from "#helpers/intrinsics";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /**
  * One level of escaping: encodeURIComponent, plus the `!'()*` it leaves as they are (a stack frame's location is read

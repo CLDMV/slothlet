@@ -47,10 +47,6 @@ import {
 } from "#helpers/intrinsics";
 import { createClock } from "#helpers/clock";
 import { markNormalized } from "#helpers/config-schema";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /** Valid `mode` values for a routines entry. @type {ReadonlySet<string>} */
 const VALID_ROUTINE_MODES = setFrom(["manual", "startup", "shutdown", "destroy"]);

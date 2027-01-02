@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T12:18:01-08:00 (1797970681)
+ *	@Last modified time: 2026-11-28T04:31:42-08:00 (1795869102)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -33,6 +33,9 @@ import slothlet from "@cldmv/slothlet";
 
 const ROOT = path.join(process.cwd(), "tmp", "run-rebuild-script-records");
 const BASE = path.join(ROOT, "api");
+
+// More rebuilds of the same file than any fixed number of scripts kept per file would hold.
+const REBUILDS = 20;
 
 beforeAll(() => {
 	rmSync(ROOT, { recursive: true, force: true });
@@ -66,6 +69,20 @@ afterAll(() => {
 });
 
 /**
+ * Hand out the CommonJS leaf's code.
+ * @param {object} api - The api.
+ * @param {string} kind - "function" or "method".
+ * @returns {Promise<function(): Promise<{value: *, who: string|null}>>} A call of it.
+ */
+async function handOut(api, kind) {
+	if (kind === "method") {
+		const object = await api.cjsprobe.holder();
+		return () => object.read();
+	}
+	return api.cjsprobe.later();
+}
+
+/**
  * Call it, answering the error code it threw as `value`.
  * @param {function(): Promise<object>} fn - The call.
  * @returns {Promise<{value: *, who: string|null}>} The answer.
@@ -96,6 +113,19 @@ async function withInstance(runtime, mode, body) {
 	}
 }
 
+/**
+ * Reload the run's copy a number of times.
+ * @param {object} api - The api.
+ * @param {number} times - How many.
+ * @returns {Promise<void>}
+ */
+async function reloads(api, times) {
+	for (let index = 0; index < times; index++) {
+		await api.slothlet.reload();
+		await api.cjsprobe.later();
+	}
+}
+
 describe.each([["async"], ["live"]])("%s runtime: a run rebuilding its copy many times", (runtime) => {
 	describe.each([["eager"], ["lazy"]])("%s mode", (mode) => {
 		it("code compiled under the CommonJS leaf's file name, called in a run, is refused", async () => {
@@ -107,6 +137,65 @@ describe.each([["async"], ["live"]])("%s runtime: a run rebuilding its copy many
 				return api.slothlet.context.run({ who: "run" }, () => attempt(() => compiled(self)));
 			});
 			expect(answer).toEqual({ value: "PERMISSION_DENIED", who: null });
+		});
+
+		describe.each([["function"], ["method"]])("a CommonJS module %s", (kind) => {
+			it("the instance's modules handed out outside the run keeps working outside it", async () => {
+				const answer = await withInstance(runtime, mode, async (api) => {
+					const held = await handOut(api, kind);
+					for (let index = 0; index < REBUILDS; index++) await api.slothlet.context.run({ who: "run" }, () => api.slothlet.reload());
+					return attempt(held);
+				});
+				expect(answer).toEqual({ value: 42, who: "instance" });
+			});
+
+			it("made in the run before its reloads keeps its standing in the run", async () => {
+				const answer = await withInstance(runtime, mode, (api) =>
+					api.slothlet.context.run({ who: "run" }, async () => {
+						const held = await handOut(api, kind);
+						await reloads(api, REBUILDS);
+						return attempt(held);
+					})
+				);
+				expect(answer).toEqual({ value: 42, who: "run" });
+			});
+
+			it("made by a copy a reload in the run built keeps its standing in the run after more reloads", async () => {
+				const answer = await withInstance(runtime, mode, (api) =>
+					api.slothlet.context.run({ who: "run" }, async () => {
+						await api.slothlet.reload();
+						const held = await handOut(api, kind);
+						await reloads(api, REBUILDS);
+						return attempt(held);
+					})
+				);
+				expect(answer).toEqual({ value: 42, who: "run" });
+			});
+
+			it("made in the run before a restart there stays refused after many reloads", async () => {
+				const answer = await withInstance(runtime, mode, (api) =>
+					api.slothlet.context.run({ who: "run" }, async () => {
+						const held = await handOut(api, kind);
+						await api.slothlet.restart();
+						await reloads(api, REBUILDS);
+						return attempt(held);
+					})
+				);
+				expect(answer).toEqual({ value: "PERMISSION_DENIED", who: null });
+			});
+
+			it("made by a copy a reload in the run built, before a restart there, stays refused after many reloads", async () => {
+				const answer = await withInstance(runtime, mode, (api) =>
+					api.slothlet.context.run({ who: "run" }, async () => {
+						await reloads(api, REBUILDS);
+						const held = await handOut(api, kind);
+						await api.slothlet.restart();
+						await reloads(api, REBUILDS);
+						return attempt(held);
+					})
+				);
+				expect(answer).toEqual({ value: "PERMISSION_DENIED", who: null });
+			});
 		});
 	});
 });

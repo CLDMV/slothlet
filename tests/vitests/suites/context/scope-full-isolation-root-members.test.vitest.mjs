@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T12:17:46-08:00 (1797970666)
+ *	@Last modified time: 2026-11-28T04:31:35-08:00 (1795869095)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -264,18 +264,33 @@ describe.each(CONFIGS)(
 		});
 
 		describe.each(["shutdown", "destroy"])("calling self.%s() from the run", (name) => {
-			it.each(Object.keys(FLOWS))("the host's own code inside %s: refused, and the instance still answers", async (flowName) => {
+			it.each(Object.keys(FLOWS))("the host's own code inside %s: as the same call in a partial scope", async (flowName) => {
+				reference = await make(config);
+				const callIn = async (target, flow) => {
+					let outcome;
+					try {
+						outcome = { outcome: "ok", value: await flow(target, () => self[name]()) };
+					} catch (error) {
+						outcome = { outcome: error?.code ?? String(error) };
+					}
+					let after;
+					try {
+						after = { outcome: "ok", value: typeof (await target.writer.attempt("shutdown", "after")) };
+					} catch (error) {
+						after = { outcome: error?.code ?? String(error) };
+					}
+					return { outcome, after };
+				};
+				const expected = await callIn(reference, partial);
 				api = await make(config);
-				await FLOWS[flowName](api, async () => {
-					await expect(self[name]()).rejects.toMatchObject({ code: "RUN_LIFECYCLE_REFUSED" });
-				});
-				expect(typeof (await api.writer.attempt("shutdown", "after"))).toBe("object");
+				expect(await callIn(api, FLOWS[flowName])).toEqual(expected);
 			});
 
-			it.each(Object.keys(FLOWS))("module code inside %s: refused, and the instance still answers", async (flowName) => {
+			it.each(Object.keys(FLOWS))("module code inside %s: as the same call in a partial scope", async (flowName) => {
+				reference = await make(config);
+				const expected = await partial(reference, () => reference.writer.call(name));
 				api = await make(config);
-				expect(await FLOWS[flowName](api, () => api.writer.call(name))).toEqual({ outcome: "RUN_LIFECYCLE_REFUSED" });
-				expect(typeof (await api.writer.attempt("shutdown", "after"))).toBe("object");
+				expect(await FLOWS[flowName](api, () => api.writer.call(name))).toEqual(expected);
 			});
 		});
 	}

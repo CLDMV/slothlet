@@ -48,10 +48,6 @@
  */
 
 import { Buffers, Map, MapMethods, Objects, Reflect, RegExpMethods, StringMethods, Symbols } from "#helpers/intrinsics";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /**
  * What vitest 5.1.1 puts between a module's code and its source map in the file a reply's `tmp` names.

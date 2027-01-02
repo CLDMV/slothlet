@@ -51,10 +51,6 @@ import { internals as trustedRootInternals } from "#handlers/trusted-root";
 import { internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { Objects, String, SymbolMethods } from "#helpers/intrinsics";
 import { resolvedAccess } from "#helpers/access-record";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 const { registerOwnModule, registerSelfForms, bindInstanceSelf, SELF_BIND_KEY } =
 	instanceImportsInternals("lib/runtime/runtime-livebindings");
 const { runtimeTraps } = unifiedWrapperInternals("lib/runtime/runtime-livebindings");

@@ -73,14 +73,8 @@
 		"HINT_API_MEMBER_THEN_RESERVED": "Eine then-Methode auf einem API-Knoten würde bei jedem await des Knotens aufgerufen, statt ihn aufzulösen. Ein then mit Daten ist unproblematisch. Verwenden Sie für die Methode einen anderen Namen.",
 		"RUN_PROXY_WRITE_REFUSED": "'{path}' kann innerhalb eines isolierten Laufs nicht geändert werden: Es ist ein Proxy, den sein Modul erstellt hat, und ein Lauf kann keine Kopie davon behalten. Rufen Sie eine exportierte Funktion des Moduls auf, um es zu ändern; diese Änderung erreicht die App.",
 		"HINT_RUN_PROXY_WRITE_REFUSED": "Ein Lauf liest die Mitglieder eines Modul-Proxys live, sodass ein Schreibvorgang darüber nicht im Lauf bleiben kann. Eine Änderung von außerhalb des Laufs oder der Aufruf einer exportierten Funktion erreicht die App.",
-		"RETIRED_NODE_PUT_BACK": "'{path}' kann nicht wieder in die API gespeichert werden: Der Knoten wurde gelöscht oder entfernt, und ein Knoten, der nicht mehr zur API gehört, kann nicht erneut gespeichert werden. Speichern Sie stattdessen einen neuen Wert unter dem Schlüssel oder fügen Sie das Modul erneut hinzu.",
-		"HINT_RETIRED_NODE_PUT_BACK": "Das Löschen eines API-Members per Code zieht den Knoten aus dem Baum, wie api.slothlet.api.remove(): Eine gehaltene Referenz verhält sich wie nach einer Entfernung, und den Knoten zurückzuspeichern würde einen entfernten Knoten in den Baum setzen. Ein neuer Wert unter dem Schlüssel funktioniert, und ein erneutes Hinzufügen bringt den Wert eines Moduls zurück.",
-		"RUN_LIFECYCLE_REFUSED": "Der Aufruf '{operation}' kann innerhalb eines isolierten Laufs nicht ausgeführt werden: Ein Lauf ist ein Schnappschuss der Instanz zu ihrem Start, und reload(), restart(), shutdown() und destroy() werden darin abgelehnt. Machen Sie den Aufruf außerhalb des Laufs.",
-		"HINT_RUN_LIFECYCLE_REFUSED": "Der Aufruf würde die Kopie der Instanz neu aufbauen, sie neu starten oder sie abbauen, was ein Schnappschuss nicht tut. Fragen Sie danach von Code, der außerhalb jedes run() / scope() läuft; Arbeit, die der Lauf zurücklässt (Timer, Promise-Ketten, Listener), zählt weiterhin als innerhalb.",
 		"PERMISSION_MEMBER_FIXED_OBJECT": "'{path}' kann bei aktivierten Berechtigungen nicht in einem Schritt schreibgeschützt und nicht konfigurierbar mit einem Objekt oder einer Funktion definiert werden: Der Wert müsste ungeprüft herausgegeben werden.",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "Weisen Sie das Mitglied zuerst zu und sperren Sie es dann: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
-		"PERMISSION_MEMBER_FIXED_ACCESSOR": "'{path}' kann bei aktivierten Berechtigungen nicht als nicht konfigurierbares Mitglied mit einem Getter oder Setter definiert werden: Es müsste jedem Leser genau so beschrieben werden, wie es gehalten wird, Getter und Setter eingeschlossen.",
-		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "Definieren Sie den Accessor mit configurable: true — geben Sie es ausdrücklich an, denn ein ausgelassenes configurable ist false für ein Mitglied, das es noch nicht gibt: Die Beschreibung entscheidet dann seinen Setter nach den Regeln, und ein Leser, der nicht schreiben darf, erhält keinen.",
 		"MODULE_RESERVED_EXPORT": "Der Modulexport '{name}' verwendet einen reservierten Namen und kann nicht geladen werden.",
 		"HINT_MODULE_RESERVED_EXPORT": "Reservierte Exportnamen sind die eigenen Wrapper-Handles des Frameworks (___materialize, ____impl, ...), von denen ein solcher Export stets verdeckt würde. Benennen Sie den Export um.",
 		"MODULE_THENABLE_EXPORT": "'{location}' hat ein aufrufbares 'then', das seinen API-Knoten awaitbar machen würde, und kann nicht geladen werden.",
@@ -464,7 +458,6 @@
 		"DEBUG_VERSION_UNREGISTERED": "Version {version} von {logicalPath} abgemeldet",
 		"PERMISSION_DENIED": "Zugriff verweigert: Aufrufer '{caller}' darf nicht auf '{target}' zugreifen",
 		"HINT_PERMISSION_DENIED": "Prüfen Sie die Berechtigungsregeln für dieses Aufrufer/Ziel-Paar. Verwenden Sie api.slothlet.permissions.global.rules.path('{target}'), um die aktiven Regeln einzusehen.",
-		"HINT_UNREAD_GETTER_REFUSED": "Der Getter bei '{target}' wurde ausgeführt, um eine Funktion zu bestimmen, die niemand zuordnen konnte, und er ist fehlgeschlagen. Der Aufruf wird abgelehnt, bis ein Lesezugriff auf das Modul die Funktion beantwortet.",
 		"PERMISSION_CAPABILITY_REFUSED": "Die eingebaute Fähigkeit '{capability}' ({route}) wird '{caller}' verweigert, solange das Berechtigungssystem aktiv ist: {reason}.",
 		"HINT_PERMISSION_CAPABILITY_REFUSED": "Der Host gibt sie mit einer Regel frei, deren target 'capability:{capability}' und effect 'allow' ist und die '{caller}' oder ein passendes Muster nennt.",
 		"PERMISSION_CAPABILITY_REASON_NOT_OPENED": "keine Regel gibt sie für diesen Aufrufer frei",
@@ -590,9 +583,7 @@
 		"INVALID_CONFIG_UNKNOWN_KEY": "Unbekannter Schlüssel '{key}' in {where}. Diese Option gibt es in slothlet v4 nicht. [{path|list}]",
 		"HINT_INVALID_CONFIG_UNKNOWN_KEY": "Prüfen Sie den Schlüssel auf Tippfehler. Für slothlet v3 geschriebener Code lässt sich mit npx @cldmv/slothlet-migrate auf die v4-Namen umstellen.",
 		"API_DELEGATION_CYCLE_REFUSED": "'{path}' kann nicht geändert werden: Der Knoten steht vor Knoten, die erneut vor ihm stehen, tiefer als die Tiefe, bis zu der eine Kette von Knoten, die einander halten, beantwortet werden kann. Ändern Sie das Mitglied auf dem Knoten, der es hält.",
-		"HINT_API_DELEGATION_CYCLE_REFUSED": "Ein Knoten, den ein Modul unter einem anderen Schlüssel abgelegt hat, steht vor dem Knoten, aus dem er kam, und jeder davon steht vor seinem eigenen Wert; eine Kette, die zu einem bereits durchlaufenen Knoten zurückkehrt, kann nicht beantwortet werden. Ändern Sie das Mitglied dort, wo der Knoten es hält.",
-		"SLOTHLET_UPGRADED_ON_DISK": "slothlet wurde auf der Festplatte aktualisiert, seit dieser Prozess gestartet ist; starte den Prozess neu, um {feature} zu nutzen.",
-		"HINT_SLOTHLET_UPGRADED_ON_DISK": "Die Dateien von slothlet auf der Festplatte sind neuer als die, die dieser Prozess geladen hat. Starte den Prozess neu, um sie auszuführen."
+		"HINT_API_DELEGATION_CYCLE_REFUSED": "Ein Knoten, den ein Modul unter einem anderen Schlüssel abgelegt hat, steht vor dem Knoten, aus dem er kam, und jeder davon steht vor seinem eigenen Wert; eine Kette, die zu einem bereits durchlaufenen Knoten zurückkehrt, kann nicht beantwortet werden. Ändern Sie das Mitglied dort, wo der Knoten es hält."
 	},
 	"metadata": {
 		"code": "de-de",

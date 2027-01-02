@@ -78,10 +78,6 @@ import {
 	splitText,
 	StringMethods
 } from "#helpers/intrinsics";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 // --- API-RULES condition markers (see docs/API-RULES/API-DISCOVERY-CONDITIONS.md) ---
 // Rule 15 (G09): Reserved mount-root rejection — module-manifest-validator.mjs ~L189

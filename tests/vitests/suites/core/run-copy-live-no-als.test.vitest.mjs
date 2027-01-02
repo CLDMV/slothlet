@@ -7,19 +7,18 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T12:17:58-08:00 (1797970678)
+ *	@Last modified time: 2026-11-28T04:31:41-08:00 (1795869101)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview On the live runtime, `api.slothlet.api.add()` / `remove()` asked for in a `run()` act on the run's
- * copy, while `reload()`, `restart()` and `shutdown()` in a run are refused, with `AsyncLocalStorage` and
- * `AsyncResource` taken away from slothlet's platform layer: the live runtime tells the run apart with its own flows,
- * as it does a run's context and caller, so it needs no `node:async_hooks` for it. Each is asked for synchronously in
- * the run's callback, after an `await`, after an `await` of a timer, and from a timer the run set; each time the
- * instance is left as it was.
+ * @fileoverview On the live runtime, `api.slothlet.api.add()` / `remove()`, `reload()`, `restart()` and `shutdown()`
+ * asked for in a `run()` act on the run's copy, with `AsyncLocalStorage` and `AsyncResource` taken away from slothlet's
+ * platform layer: the live runtime tells the run apart with its own flows, as it does a run's context and caller, so it
+ * needs no `node:async_hooks` for it. Each is asked for synchronously in the run's callback, after an `await`, after an
+ * `await` of a timer, and from a timer the run set; each time the instance is left as it was.
  *
  * Fixture (written at run time): `calls/calls.mjs`, whose `stamp()` answers the value `globalThis[STAMP]` held when the
  * file loaded and whose `bump()` counts in module state; `data/data.mjs` (a data member `n`); `extra/extra.mjs` to add.
@@ -146,33 +145,37 @@ describe.each([["off"], ["on"]])(
 					}
 				});
 
-				it("reload() in a run is refused and leaves the instance as it is", async () => {
+				it("reload() rebuilds the run's tree and leaves the instance as it is", async () => {
 					const api = await make();
 					try {
 						expect(await api.calls.stamp()).toBe(1);
 						globalThis[STAMP] = 2;
-						await api.slothlet.context.run({ user: "r" }, () =>
+						const inside = await api.slothlet.context.run({ user: "r" }, () =>
 							when(async () => {
-								await expect(api.slothlet.reload()).rejects.toMatchObject({ code: "RUN_LIFECYCLE_REFUSED" });
+								await api.slothlet.reload();
+								return { stamp: await api.calls.stamp(), bump: await api.calls.bump() };
 							})
 						);
+						expect(inside).toEqual({ stamp: 2, bump: 1 });
 						expect(await api.calls.stamp()).toBe(1);
 					} finally {
 						await api.slothlet.shutdown();
 					}
 				});
 
-				it("restart() in a run is refused and leaves the instance as it is", async () => {
+				it("restart() starts the run's copy over and leaves the instance as it is", async () => {
 					const api = await make();
 					try {
 						await api.slothlet.api.add("extra", EXTRA, { id: "extra" });
 						expect(await api.calls.bump()).toBe(1);
 						globalThis[STAMP] = 3;
-						await api.slothlet.context.run({ user: "r" }, () =>
+						const inside = await api.slothlet.context.run({ user: "r" }, () =>
 							when(async () => {
-								await expect(api.slothlet.restart()).rejects.toMatchObject({ code: "RUN_LIFECYCLE_REFUSED" });
+								await api.slothlet.restart();
+								return { stamp: await api.calls.stamp(), bump: await api.calls.bump(), extra: typeof api.extra };
 							})
 						);
+						expect(inside).toEqual({ stamp: 3, bump: 1, extra: "undefined" });
 						expect(await api.calls.stamp()).toBe(1);
 						expect(await api.calls.bump()).toBe(2);
 						expect(await api.extra.hello()).toBe("hello");
@@ -181,14 +184,10 @@ describe.each([["off"], ["on"]])(
 					}
 				});
 
-				it("shutdown() in a run is refused and leaves the instance up", async () => {
+				it("shutdown() shuts down the run's copy only", async () => {
 					const api = await make();
 					try {
-						await api.slothlet.context.run({ user: "r" }, () =>
-							when(async () => {
-								await expect(api.slothlet.shutdown()).rejects.toMatchObject({ code: "RUN_LIFECYCLE_REFUSED" });
-							})
-						);
+						await api.slothlet.context.run({ user: "r" }, () => when(() => api.slothlet.shutdown()));
 						expect(await api.calls.bump()).toBe(1);
 						await api.slothlet.api.add("extra", EXTRA, { id: "extra" });
 						expect(await api.extra.hello()).toBe("hello");

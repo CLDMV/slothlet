@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T00:53:07-08:00 (1797929587)
+ *	@Last modified time: 2026-12-14T10:01:57-08:00 (1797271317)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -46,7 +46,6 @@
  */
 import { util } from "#helpers/platform";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
-import { isRawRunView, rawBehind } from "#helpers/run-snapshot";
 import {
 	ArrayMethods,
 	Arrays,
@@ -64,7 +63,6 @@ import {
 	Reflect,
 	RegExpMethods,
 	Set,
-	Symbol,
 	setFrom,
 	SetMethods,
 	setToArray,
@@ -72,10 +70,6 @@ import {
 	WeakMapMethods
 } from "#helpers/intrinsics";
 import { guardInternal, isOwnTopLevelOf, ownBindingsRefusal } from "#helpers/instance-imports";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
 const { enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/helpers/composition");
@@ -108,53 +102,6 @@ const LAYERS = new WeakMap();
  * @private
  */
 const COPY_SOURCES = new WeakMap();
-
-/**
- * Where each accessor an object carries was taken from: the object that held it, by the object carrying it and then the
- * member's key. A merge of two modules' members puts one module's accessor on an object made for the other (see
- * {@link carryAccessorHolder}), so the object it sits on says nothing of where it came from.
- * @type {WeakMap<object, Map<PropertyKey, object>>}
- * @private
- */
-const CARRIED_HOLDERS = new WeakMap();
-
-/**
- * Record that the accessor an object carries at a key was taken from `holder`, which keeps deciding what the accessor
- * is while it holds one there (see `implAccessorAt`).
- * @param {object} carrier - The object now carrying the accessor.
- * @param {PropertyKey} key - The member's key.
- * @param {object} holder - The object the accessor was taken from.
- * @returns {void}
- * @package
- *
- * @example
- * carryAccessorHolder(merged, "total", fileObject);
- */
-export function carryAccessorHolder(carrier, key, holder) {
-	if (carrier === null || (typeof carrier !== "object" && typeof carrier !== "function")) return;
-	let held = WeakMapMethods.get(CARRIED_HOLDERS, carrier);
-	if (held === undefined) {
-		held = new Map();
-		WeakMapMethods.set(CARRIED_HOLDERS, carrier, held);
-	}
-	MapMethods.set(held, key, holder);
-}
-
-/**
- * The object the accessor an object carries at a key was taken from (see {@link carryAccessorHolder}).
- * @param {unknown} carrier - The object carrying the accessor.
- * @param {PropertyKey} key - The member's key.
- * @returns {object|undefined} The holder, or undefined when none was recorded for the key.
- * @package
- *
- * @example
- * carriedAccessorHolder(merged, "total") === fileObject; // true
- */
-export function carriedAccessorHolder(carrier, key) {
-	if (carrier === null || (typeof carrier !== "object" && typeof carrier !== "function")) return undefined;
-	const held = WeakMapMethods.get(CARRIED_HOLDERS, carrier);
-	return held === undefined ? undefined : MapMethods.get(held, key);
-}
 
 /**
  * Recognizes an api node: a slothlet wrapper proxy, which a layer hands back as it is rather than
@@ -282,50 +229,6 @@ export function layerForwards(layer, key) {
 export function layerUnderlying(layer) {
 	return WeakMapMethods.get(LAYERS, layer)?.underlying ?? layer;
 }
-
-/**
- * Whether a value is, or fronts through the build's own layers, a Proxy that was revoked after it was held,
- * decided in a way a live Proxy's own traps can neither answer nor refuse (#2001): `Array.isArray` runs no
- * trap of a live Proxy — it reads the target through, as the language's own `IsArray` does — so a trap's own
- * throw can never stand in for a refusal, and a Proxy revoked after it was held refuses it as it refuses
- * every ask. It is the one ask of a Proxy that only a revoked one refuses, so a throw here is revocation,
- * and no throw is not. The layers the build put over the value come off first: their targets are the
- * framework's own shells, which answer, so the ask is of the value itself as far as it is reachable.
- * @param {*} value - The value asked.
- * @returns {boolean} True when the value is a Proxy revoked after it was held.
- * @package
- *
- * @example
- * const { proxy, revoke } = Proxy.revocable({}, {}); revoke();
- * isRevokedProxy(proxy); // true
- * isRevokedProxy(layerOver(proxy)); // true
- */
-export function isRevokedProxy(value) {
-	let raw = value;
-	// The layers the build put over the value come off first: a composition layer's target is the framework's
-	// own shell, and a run's view fronts the value for the run reading it — both answer, so the ask is of the
-	// value itself as far as it is reachable (#2001).
-	for (let depth = 0; depth < 8; depth++) {
-		if (isCompositionLayer(raw)) raw = layerUnderlying(raw);
-		else if (isRawRunView(raw)) raw = rawBehind(raw);
-		else break;
-	}
-	try {
-		Arrays.isArray(raw);
-	} catch {
-		return true;
-	}
-	return false;
-}
-
-/**
- * What {@link module:@cldmv/slothlet/helpers/composition} answers when a node's hook ask proved its value a
- * Proxy revoked after it was held (#2001): the node holds no hook, and its print is the text plain JavaScript
- * shows for the value a plain object holds.
- * @type {symbol}
- * @package
- */
-export const VALUE_REVOKED = Symbol("slothlet.value.revoked");
 
 /** Whether {@link setApiNodeCheck} has run. @type {boolean} */
 let apiNodeCheckSet = false;
@@ -664,14 +567,7 @@ export function copyForComposition(value, { addsMembers = false } = {}) {
 			}),
 			layered.removed
 		);
-	if (util.types.isProxy(value)) {
-		// A proxy revoked after it was held answers nothing (#2001): no layer is laid over it, and it is kept
-		// as itself — every ask of it throws, as plain JavaScript's does, and the print decides revocation by
-		// the one ask of it a live Proxy's traps can neither answer nor refuse. `layerOver` would ask it
-		// `Array.isArray` to build, and the layer it built would hold nothing worth a layer.
-		if (isRevokedProxy(value)) return value;
-		return layerOver(value);
-	}
+	if (util.types.isProxy(value)) return layerOver(value);
 	// A function default with named exports is the node itself (`api.x()` calls it, `api.x.extra` is the
 	// named export): the exports go on a callable layer, so the module's own function is never written to.
 	if (typeof value === "function") return addsMembers ? layerOver(value) : value;
@@ -695,15 +591,6 @@ export function copyForComposition(value, { addsMembers = false } = {}) {
 		}
 	const copy = Objects.create(Objects.getPrototypeOf(value), descriptors);
 	WeakMapMethods.set(COPY_SOURCES, copy, value);
-	// A copy of an object that carries accessors taken from other objects carries them from the same ones.
-	const carried = WeakMapMethods.get(CARRIED_HOLDERS, value);
-	if (carried !== undefined) {
-		const carriedCopy = new Map();
-		for (let ofIndex = 0, ofList = mapEntriesToArray(carried); ofIndex < ofList.length; ofIndex++) {
-			MapMethods.set(carriedCopy, ofList[ofIndex][0], ofList[ofIndex][1]);
-		}
-		WeakMapMethods.set(CARRIED_HOLDERS, copy, carriedCopy);
-	}
 	return copy;
 }
 

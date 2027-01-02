@@ -21,10 +21,6 @@
  */
 import { ArrayMethods, Arrays, concatLists, Objects, Symbol, WeakSet, WeakSetMethods } from "#helpers/intrinsics";
 import { SlothletError } from "#errors";
-import { checkFrameworkScript } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /**
  * A value whose own keys are not checked: user data (`context`, `reference`, `metadata`), maps keyed by the user

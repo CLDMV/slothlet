@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T12:20:56-08:00 (1797970856)
+ *	@Last modified time: 2026-12-11T22:04:25-08:00 (1797055465)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -373,6 +373,27 @@ Object.assign(SCENARIOS, {
 				`(Object.defineProperty(self.extra.obj, 'x', ${NONCONFIG}), [self.extra.obj.x, Object.getOwnPropertyDescriptor(self.extra.obj, 'x').configurable])`
 			)
 	},
+	// The registry: a reload or a restart inside the run, then the counts at run end and at shutdown.
+	"REG reload in the run": {
+		inRun: async ({ api, ev }) => (await api.slothlet.reload(), [await ev("self.data.obj.x").catch(() => null), api.data.obj.x]),
+		after: (api) => api.data.obj.x
+	},
+	"REG restart in the run": {
+		inRun: async ({ api }) => {
+			api.data.obj.x = 3;
+			await api.slothlet.restart();
+			return api.data.obj.x;
+		},
+		after: (api) => api.data.obj.x
+	},
+	"REG module write then restart": {
+		inRun: async ({ api }) => {
+			await api.calls.setSelfN(4);
+			await api.slothlet.restart();
+			return [api.data.cfg.n, await api.calls.getSelfN()];
+		},
+		after: (api) => api.data.cfg.n
+	},
 	"REG nested run reads and writes": {
 		inRun: async ({ api, view }) =>
 			api.slothlet.context.run.self({}, async (inner) => {
@@ -380,6 +401,15 @@ Object.assign(SCENARIOS, {
 				return [inner.data.cfg.n, view.data.cfg.n];
 			}),
 		after: (api) => api.data.cfg.n
+	},
+	"REG nested run restart": {
+		inRun: async ({ api }) =>
+			api.slothlet.context.run.self({}, async (inner) => {
+				inner.data.obj.x = 2;
+				await api.slothlet.restart();
+				return typeof api.data;
+			}),
+		after: (api) => api.data.obj.x
 	}
 });
 
@@ -710,6 +740,24 @@ Object.assign(SCENARIOS, {
 		},
 		after: (api) => [api.data.obj.x, api.data.cfg.n, api.data.obj2.q ?? null, api.data.cfg.m ?? null]
 	},
+	"R4-1c a nested run's write, then the parent restarts": {
+		inRun: async ({ api, view, variant }) => {
+			const first = await nested(api, async (inner) => {
+				await withExtra(api, inner, variant);
+				inner.data.obj.x = 51;
+				return [inner.data.obj.x, inner.data.cfg.n];
+			});
+			await api.slothlet.restart();
+			view.data.obj.x = 52;
+			api.data.cfg.n = 53;
+			const second = await nested(api, async (inner) => {
+				await withExtra(api, inner, variant);
+				return [inner.data.obj.x, inner.data.cfg.n];
+			});
+			return [first, second, view.data.obj.x, view.data.cfg.n];
+		},
+		after: (api) => [api.data.obj.x, api.data.cfg.n]
+	},
 	"R4-1d three runs deep, a write through a node a getter returns": {
 		// Guard, lazy mode only: marks the scenario so expectedFor reports a throwing outer read of the lent node (see the branch in expectedFor).
 		lazyOuterLent: true,
@@ -764,6 +812,18 @@ Object.assign(SCENARIOS, {
 				return [inner.data.obj.x, view.data.obj.x, api.data.obj.x];
 			}),
 		after: (api) => api.data.obj.x
+	},
+	"R4-4b parent writes after a restart inside a nested run": {
+		inRun: async ({ api, view, variant }) =>
+			nested(api, async (inner) => {
+				await withExtra(api, inner, variant);
+				view.data.obj.x = 51;
+				await api.slothlet.restart();
+				view.data.obj.x = 54;
+				view.data.cfg.n = 55;
+				return [inner.data.obj.x, inner.data.cfg.n, view.data.obj.x, view.data.cfg.n];
+			}),
+		after: (api) => [api.data.obj.x, api.data.cfg.n]
 	}
 });
 
@@ -1112,6 +1172,25 @@ describe("the host's Proxy of a module's own is one object across runs, and rout
 			const owned = await acrossRuns(cfg, "owned", body);
 			expect(await acrossRuns(cfg, "borrow", body)).toEqual(owned);
 			expect(owned[1][0]).toBe(true);
+		}, 60000);
+		it(`${at}: a Proxy kept across a restart in the run, written after it`, async () => {
+			const body = async ({ api, enter }) => {
+				let h;
+				const out = await enter(async () => {
+					h = api.data.prox2;
+					h.k = 1;
+					const early = api.data.cfg.ps ?? null;
+					await api.slothlet.restart();
+					await api.calls.capture();
+					await api.calls.captureMore();
+					const before = api.data.cfg.ps ?? null;
+					h.k = 5;
+					return [early, before, api.data.cfg.ps ?? null];
+				});
+				return [out, api.data.cfg.ps ?? null];
+			};
+			const owned = await acrossRuns(cfg, "owned", body);
+			expect(await acrossRuns(cfg, "borrow", body)).toEqual(owned);
 		}, 60000);
 		it(`${at}: a Proxy the host keeps after its run ended answers as it does with the run's keys owned`, async () => {
 			const body = async ({ api, enter }) => {

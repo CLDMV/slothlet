@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T08:03:02-08:00 (1797955382)
+ *	@Last modified time: 2026-12-12T04:22:09-08:00 (1797078129)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -32,10 +32,6 @@ import {
 	WeakMap,
 	WeakMapMethods
 } from "#helpers/intrinsics";
-import { checkFrameworkScript, useFrameworkHashErrorMaker } from "#helpers/framework-hashes";
-// This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
-// stands the pinned comparison down for the whole run (#1756).
-checkFrameworkScript();
 
 /**
  * Custom error class for Slothlet-specific errors with details and i18n
@@ -255,8 +251,3 @@ export class SlothletWarning {
 
 // The i18n module cannot import this one, so the process-level class is handed to it for the warnings it raises (#820).
 registerWarningClass(SlothletWarning);
-
-// The load-time check of the hash list throws the upgrade refusal from the host file, which imports nothing of
-// slothlet's (see framework-hashes-host.mjs): the maker is registered here, where the error classes live, so the
-// error carries the code's translated message like every error of the framework's own (#1756, #2111).
-useFrameworkHashErrorMaker((feature) => new SlothletError("SLOTHLET_UPGRADED_ON_DISK", { feature }));

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T02:31:14-08:00 (1798021874)
+ *	@Last modified time: 2026-12-03T01:16:57-08:00 (1796289417)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,7 +22,7 @@
  * keys it held when it closed, their descriptors as the object holds them now. The plain-JS answer for the node is what
  * the instance's node at its path answers, and the closed one is held to what it can still take.
  *
- * The run gets its tree of its own with an `api.slothlet.api.add()` of a small folder. Eager and lazy, async and
+ * The run gets its tree of its own with `reload("data")`, as the reported scenario does. Eager and lazy, async and
  * live, under full isolation.
  *
  * Fixture: `api_tests/api_test_run_kept_traps` (`data.list` is the node kept).
@@ -34,7 +34,6 @@ import { describe, it, expect, afterEach } from "vitest";
 import slothlet from "@cldmv/slothlet";
 
 const BASE = path.resolve("api_tests/api_test_run_kept_traps/api");
-const EXTRA = path.resolve("api_tests/api_test_run_kept_traps/extra");
 
 const CONFIGS = ["eager", "lazy"].flatMap((mode) => ["async", "live"].map((runtime) => ({ mode, runtime })));
 
@@ -66,7 +65,7 @@ describe.each(CONFIGS)("a node the host keeps past its run ($mode, $runtime)", (
 	async function keep(api, closed) {
 		let kept;
 		await api.slothlet.context.run({}, async () => {
-			await api.slothlet.api.add("extra", EXTRA);
+			await api.slothlet.reload("data");
 			kept = api.data.list;
 			if (closed) Object.preventExtensions(kept);
 		});
@@ -110,7 +109,7 @@ describe.each(CONFIGS)("a node the host keeps past its run ($mode, $runtime)", (
 			ready = resolve;
 		});
 		const second = api.slothlet.context.run({}, async () => {
-			await api.slothlet.api.add("extra", EXTRA);
+			await api.slothlet.reload("data");
 			ready();
 			await hold;
 		});
