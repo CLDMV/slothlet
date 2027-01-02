@@ -6882,19 +6882,14 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			});
 		};
 		/**
-		 * Whether a member the run fixed (see fixOnShell) takes a definition: the one an ordinary object holding it so takes.
-		 * Always true for a member the shell does not hold fixed.
+		 * Whether a member the run fixed (see fixOnShell) takes a definition: the one an ordinary object holding it so
+		 * takes. Always true for a member the shell does not hold fixed. The refusal it turns around is the one
+		 * {@link refusedAgainstHeld} answers, so the two are one decision.
 		 * @param {string|symbol} prop - The member.
 		 * @param {object} descriptor - The definition.
 		 * @returns {boolean} Whether it is taken.
 		 */
-		const fixedTakes = (prop, descriptor) => {
-			const held = Reflect.getOwnPropertyDescriptor(shell, prop);
-			if (held === undefined || held.configurable || descriptor === null || typeof descriptor !== "object") return true;
-			const probe = {};
-			Reflect.defineProperty(probe, prop, held);
-			return Reflect.defineProperty(probe, prop, descriptor);
-		};
+		const fixedTakes = (prop, descriptor) => !refusedAgainstHeld(Reflect.getOwnPropertyDescriptor(shell, prop), descriptor);
 		/**
 		 * Whether a member the run fixed takes an assignment: not one fixed read-only, nor an accessor with no setter.
 		 * @param {string|symbol} prop - The member.
