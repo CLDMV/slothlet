@@ -583,6 +583,19 @@ function redactSerialized(wrapper, data, basePath, node, seen, callerOverride, k
 }
 
 /**
+ * The node a call of a node runs its code as, which is who the code is named as when it calls on: the node itself,
+ * or, for a member the value under a composition layer holds, the node that value stands behind, since a class
+ * instance's methods are enforced as the module that made it (#1437). The call itself is still checked at the
+ * member's own path.
+ * @param {UnifiedWrapper} wrapper - The node called.
+ * @returns {UnifiedWrapper} The node its code runs as.
+ * @private
+ */
+function codeNodeOf(wrapper) {
+	return wrapper.____slothletInternal.codeNode ?? wrapper;
+}
+
+/**
  * Keep the node made for a member a node inherits (see {@link inheritedMemberNode}).
  * @param {object} wrapper - The node's wrapper.
  * @param {PropertyKey} prop - The member's key.
@@ -1011,7 +1024,7 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 				impl,
 				thisArg,
 				targetArgs,
-				wrapper,
+				codeNodeOf(wrapper),
 				true,
 				false,
 				null,
@@ -3602,7 +3615,7 @@ export function TrapsLayer(Base) {
 													runImpl,
 													effectiveThisArg,
 													args,
-													wrapper,
+													codeNodeOf(wrapper),
 													true,
 													false,
 													null,
@@ -3771,7 +3784,7 @@ export function TrapsLayer(Base) {
 														runImpl,
 														effectiveThisArg,
 														args,
-														wrapper,
+														codeNodeOf(wrapper),
 														true,
 														false,
 														null,
@@ -3868,7 +3881,7 @@ export function TrapsLayer(Base) {
 									runImpl,
 									effectiveThisArg,
 									args,
-									wrapper,
+									codeNodeOf(wrapper),
 									true,
 									false,
 									null,

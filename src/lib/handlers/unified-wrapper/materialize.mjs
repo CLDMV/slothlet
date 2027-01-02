@@ -26,6 +26,7 @@ import { internals as brandRecordInternals } from "#handlers/unified-wrapper/bra
 import {
 	copyForComposition,
 	isCompositionLayer,
+	layerForwards,
 	layerHeldKeys,
 	layerMethodOriginal,
 	layerUnderlying,
@@ -4111,6 +4112,11 @@ export function MaterializeLayer(Base) {
 				// The node it was made below, which no file index finds it through: a read made through it in another tree finds
 				// the node standing for its own object there from it (see ownObjectSite in values).
 				if (nestedWrapper.____slothletInternal.unindexed === true) nestedWrapper.____slothletInternal.parentNode = this;
+				// A member a value under a composition layer holds (a class instance's method, what its data holds) is part of
+				// that value: its code runs as the node the layer stands behind, and so does everything below it (see
+				// `codeNodeOf` in traps). A named export the layer holds itself is its own node (#1437).
+				const uw_codeNode = this.____slothletInternal.codeNode ?? (layerForwards(this.____slothletInternal.impl, key) ? this : undefined);
+				if (uw_codeNode !== undefined) nestedWrapper.____slothletInternal.codeNode = uw_codeNode;
 				// A node standing for what a run held before the instance replaced it holds what that was, and so does every node below it.
 				if (this.____slothletInternal.heldNode === true) {
 					nestedWrapper.____slothletInternal.heldNode = true;
