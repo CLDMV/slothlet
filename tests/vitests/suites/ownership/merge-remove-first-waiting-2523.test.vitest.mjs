@@ -55,7 +55,12 @@ describe.each(getMatrixConfigs())(
 	"Ownership > a removed module's member goes to the first module waiting > $name (#2523)",
 	({ config }) => {
 		it("with three modules merged at one path, removing the first hands the member to the second, and a reload keeps it", async () => {
-			const api = await slothlet({ ...config, base: path.join(ROOT, "api_test_2523_first_waiting/base"), silent: true });
+			const api = await slothlet({
+				...config,
+				base: path.join(ROOT, "api_test_2523_first_waiting/base"),
+				api: { collision: { override: true } },
+				silent: true
+			});
 			for (const id of ["a", "b", "c"])
 				await api.slothlet.api.add("h", path.join(ROOT, `api_test_2523_first_waiting/${id}`), { id, collision: { mode: "merge" } });
 			await api.slothlet.api.remove("a");
@@ -68,7 +73,12 @@ describe.each(getMatrixConfigs())(
 		it("with the adds overlapping and the files finishing b, a, c, removing b hands the member to a", async () => {
 			delete globalThis.__g2523a;
 			delete globalThis.__g2523c;
-			const api = await slothlet({ ...config, base: path.join(ROOT, "api_test_2523_first_waiting_overlap/base"), silent: true });
+			const api = await slothlet({
+				...config,
+				base: path.join(ROOT, "api_test_2523_first_waiting_overlap/base"),
+				api: { collision: { override: true } },
+				silent: true
+			});
 			const adds = Promise.all(
 				["a", "b", "c"].map((id) =>
 					api.slothlet.api.add("h", path.join(ROOT, `api_test_2523_first_waiting_overlap/${id}`), { id, collision: { mode: "merge" } })
@@ -92,7 +102,12 @@ describe.each(getMatrixConfigs())(
 		});
 
 		it("removing the replace holder of a composed container hands the container back to the module its merge joined", async () => {
-			const api = await slothlet({ ...config, base: path.join(ROOT, "api_test_2523_first_waiting_privacy/base"), silent: true });
+			const api = await slothlet({
+				...config,
+				base: path.join(ROOT, "api_test_2523_first_waiting_privacy/base"),
+				api: { collision: { override: true } },
+				silent: true
+			});
 			await api.slothlet.api.add("h", path.join(ROOT, "api_test_2523_first_waiting_privacy/a"), { id: "a" });
 			await api.slothlet.api.add("h", path.join(ROOT, "api_test_2523_first_waiting_privacy/b"), { id: "b", collision: { mode: "merge" } });
 			await api.slothlet.api.add("h", path.join(ROOT, "api_test_2523_first_waiting_privacy/c"), {
@@ -105,6 +120,29 @@ describe.each(getMatrixConfigs())(
 			expect(await settle(() => api.h.acta())).toBe("s-a1");
 			await api.slothlet.shutdown();
 		});
+
+		it("after the replace holder and the merge are removed in either order, the last module left keeps its own member", async () => {
+			for (const [first, second] of [
+				["c", "b"],
+				["b", "c"]
+			]) {
+				const api = await slothlet({
+					...config,
+					base: path.join(ROOT, "api_test_2523_last_member_left/base"),
+					api: { collision: { override: true } },
+					silent: true
+				});
+				await api.slothlet.api.add("h", path.join(ROOT, "api_test_2523_last_member_left/a"), { id: "a" });
+				await api.slothlet.api.add("h", path.join(ROOT, "api_test_2523_last_member_left/b"), { id: "b", collision: { mode: "merge" } });
+				await api.slothlet.api.add("h", path.join(ROOT, "api_test_2523_last_member_left/c"), { id: "c", collision: { mode: "replace" } });
+				await api.slothlet.api.remove(first);
+				await api.slothlet.api.remove(second);
+				const box = await api.h.box;
+				expect(await settle(() => box.name())).toBe("a");
+				expect(await settle(() => box.onlya())).toBe("a");
+				await api.slothlet.shutdown();
+			}
+		});
 	}
 );
 
@@ -115,6 +153,7 @@ describe("Ownership > the first waiter takes the member with its owner, lazy wit
 			mode: "lazy",
 			runtime: "async",
 			silent: true,
+			api: { collision: { override: true } },
 			permissions: { mode: "on", policy: "deny", owner: true, rules: [] }
 		});
 		await api.slothlet.api.add("h", path.join(ROOT, "api_test_2523_first_waiting_privacy/a"), { id: "a" });
@@ -134,6 +173,7 @@ describe("Ownership > the first waiter takes the member with its owner, lazy wit
 			mode: "lazy",
 			runtime: "async",
 			silent: true,
+			api: { collision: { override: true } },
 			permissions: { mode: "on", policy: "deny", owner: true, rules: [] }
 		});
 		await api.slothlet.api.add("h", path.join(ROOT, "api_test_2523_first_waiting_privacy/a"), { id: "a" });
