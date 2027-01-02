@@ -19,7 +19,7 @@
  *
  * @description
  * Fixture (written at run time): a base with one file, and a module folder of 30 files with 5 exported functions each,
- * mounted at a new top-level key per add. Timing rows compare ratios of the minimum over several samples, never
+ * mounted at a new top-level key per add. The timing row compares the median of several back-to-back pairs' ratios, never
  * milliseconds.
  */
 import path from "node:path";
@@ -37,6 +37,12 @@ const MODULE = path.join(ROOT, "module");
  * @type {number}
  */
 const FILES = 30;
+
+/**
+ * How many back-to-back pairs of adds the cost row compares.
+ * @type {number}
+ */
+const SAMPLES = 21;
 
 /**
  * How many adds come before the one measured.
@@ -96,23 +102,37 @@ describe.each(["async", "live"])("add cost against what is mounted — %s", (run
 		}
 	});
 
-	it("the 50th add outside a run costs within 1.5x of the 1st", async () => {
+	it("an add outside a run on a tree holding 49 mounts costs within 1.5x of the same add on an empty one", async () => {
 		// Warm up: the module's files are loaded once and the engine has seen the code paths.
 		const warm = await fresh(runtime);
 		await timedAdd(warm, "warm");
 		await warm.slothlet.shutdown();
-		let first = Infinity;
-		let fiftieth = Infinity;
-		for (let sample = 0; sample < 5; sample++) {
-			const api = await fresh(runtime);
-			try {
-				first = Math.min(first, await timedAdd(api, "k0"));
-				for (let index = 1; index < 49; index++) await api.slothlet.api.add([`k${index}`], MODULE);
-				fiftieth = Math.min(fiftieth, await timedAdd(api, "k49"));
-			} finally {
-				await api.slothlet.shutdown();
+		// Two instances kept open. Both take the same adds from here on, so the one holds 49 mounts more than the other for
+		// the whole run and nothing grows between samples that does not grow on both.
+		const small = await fresh(runtime);
+		const large = await fresh(runtime);
+		try {
+			for (let index = 0; index < 49; index++) await large.slothlet.api.add([`k${index}`], MODULE);
+			const ratios = [];
+			for (let sample = 0; sample < SAMPLES; sample++) {
+				// Back to back, in turn first, so a burst of load on the machine falls on both sides of a pair alike.
+				let smallMs;
+				let largeMs;
+				if (sample % 2 === 0) {
+					smallMs = await timedAdd(small, `s${sample}`);
+					largeMs = await timedAdd(large, `s${sample}`);
+				} else {
+					largeMs = await timedAdd(large, `s${sample}`);
+					smallMs = await timedAdd(small, `s${sample}`);
+				}
+				ratios.push(largeMs / smallMs);
 			}
+			ratios.sort((left, right) => left - right);
+			// The median of the pairs' ratios: a pair that load split in two moves its own ratio and nothing else.
+			expect(ratios[Math.floor(SAMPLES / 2)]).toBeLessThan(1.5);
+		} finally {
+			await small.slothlet.shutdown();
+			await large.slothlet.shutdown();
 		}
-		expect(fiftieth).toBeLessThan(first * 1.5);
 	}, 120000);
 });
