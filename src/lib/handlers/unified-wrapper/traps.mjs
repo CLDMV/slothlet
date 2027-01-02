@@ -1155,8 +1155,12 @@ function heldMemberDescriptor(wrapper, prop) {
 	}
 	const descriptor = Reflect.getOwnPropertyDescriptor(wrapper, prop);
 	if (descriptor !== undefined) return descriptor;
+	// A carry layer (#1732) holds the node's members the way a plain object does: what it answers runs no module code.
 	const holdsIt =
-		impl !== null && (typeof impl === "object" || typeof impl === "function") && !util.types.isProxy(impl) && Objects.hasOwn(impl, prop);
+		impl !== null &&
+		(typeof impl === "object" || typeof impl === "function") &&
+		(!util.types.isProxy(impl) || isCarryLayer(impl)) &&
+		Objects.hasOwn(impl, prop);
 	return holdsIt ? (Reflect.getOwnPropertyDescriptor(impl, prop) ?? undefined) : undefined;
 }
 

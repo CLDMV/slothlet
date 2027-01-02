@@ -21,7 +21,7 @@
 import { segmentsOf } from "#helpers/segments";
 import { util } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
-import { copySourceOf, isCompositionLayer, layerUnderlying } from "#helpers/composition";
+import { copySourceOf, isCarryLayer, isCompositionLayer, layerHeldKeys, layerUnderlying } from "#helpers/composition";
 import { internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
 import {
 	ArrayMethods,
@@ -1382,25 +1382,90 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
-	 * Whether a module supplies the value live at a path. A path nothing is recorded at is any module's.
-	 * A later add can own the path without its function taking the slot, so the module whose previous
-	 * build made the function standing there supplies it too.
+	 * Whether a module supplies the function standing at a path: the entry holding that function says whose it is, as a
+	 * later add can own the path without its function taking the slot. A function no entry holds is the one the
+	 * reloading module's rebuild has just replaced in its own entry.
 	 * @param {string} apiPath - API path to check.
-	 * @param {string} moduleID - Module asked about.
-	 * @param {*} [standing] - The impl live at the path.
-	 * @param {*} [previous] - That module's previous build at the path, when the caller holds it.
-	 * @returns {boolean} True when the path's current entry is that module's, there is none, or the
-	 *   function standing is the one its previous build made.
+	 * @param {string} moduleID - Module being reloaded.
+	 * @param {Function} standing - The function live at the path.
+	 * @returns {boolean} False when only other modules' entries hold the function.
 	 * @public
 	 *
 	 * @example
-	 * ownership.suppliesValue("tree.tool", "F"); // true once F's function took the slot
+	 * ownership.suppliesValue("tree.tool", "F", standing); // true while F's function holds the slot
 	 */
-	suppliesValue(apiPath, moduleID, standing, previous) {
-		const owner = this.getCurrentOwner(apiPath);
-		if (owner === null || owner.moduleID === moduleID) return true;
-		const built = layerUnderlying(resolveWrapper(previous)?.____slothletInternal.impl ?? previous);
-		return typeof built === "function" && layerUnderlying(standing) === built;
+	suppliesValue(apiPath, moduleID, standing) {
+		const suppliers = this.#suppliersOf(apiPath, standing);
+		return suppliers.length === 0 || ArrayMethods.some(suppliers, (entry) => entry.moduleID === moduleID);
+	}
+
+	/**
+	 * Record the carry layer standing at a path in the entry of the module whose function it lies over, before another
+	 * function replaces it, so a removal brings the function back with the members it carried (#1732).
+	 * @param {string} apiPath - API path of the node.
+	 * @param {Function} layer - The layer standing there.
+	 * @returns {void}
+	 * @public
+	 *
+	 * @example
+	 * ownership.pinStanding("tree.tool", internal.impl);
+	 */
+	pinStanding(apiPath, layer) {
+		const suppliers = this.#suppliersOf(apiPath, layer);
+		for (let ofIndex = 0; ofIndex < suppliers.length; ofIndex++) this.#setEntryValue(suppliers[ofIndex], layer);
+	}
+
+	/**
+	 * The module whose entry records a function itself at a path; the latest one when several do. An entry that records the
+	 * node says nothing about the function the node holds now, which can be a removed module's.
+	 * @param {string} apiPath - API path to check.
+	 * @param {Function} fn - The function, or a layer over it.
+	 * @returns {string|null} The module, or null when no entry records the function.
+	 * @public
+	 *
+	 * @example
+	 * ownership.supplierOf("tree.tool", rebuilt); // "F"
+	 */
+	supplierOf(apiPath, fn) {
+		const suppliers = filterList(this.#suppliersOf(apiPath, fn), (entry) => resolveWrapper(entry.value) === null);
+		return suppliers.length === 0 ? null : suppliers[suppliers.length - 1].moduleID;
+	}
+
+	/**
+	 * The members the module's function standing at a path came composed with (its named exports), by the entry that holds
+	 * it. A function no entry holds is the one a rebuild has just replaced, and answers itself. A carry layer (#1732) also
+	 * holds the host's members, so it does not tell them apart and answers none.
+	 * @param {string} apiPath - API path to check.
+	 * @param {Function} standing - The function live at the path.
+	 * @returns {PropertyKey[]} The members' keys.
+	 * @public
+	 *
+	 * @example
+	 * ownership.suppliedKeys("tree.tool", standing); // ["extra"]
+	 */
+	suppliedKeys(apiPath, standing) {
+		const suppliers = this.#suppliersOf(apiPath, standing);
+		const values =
+			suppliers.length === 0
+				? [standing]
+				: mapList(suppliers, (entry) => resolveWrapper(entry.value)?.____slothletInternal.impl ?? entry.value);
+		const supplied = ArrayMethods.find(values, (value) => !isCarryLayer(value));
+		return supplied === undefined ? [] : layerHeldKeys(supplied);
+	}
+
+	/**
+	 * The entries at a path that hold the function standing there, whatever layer lies over either.
+	 * @param {string} apiPath - API path to check.
+	 * @param {Function} standing - The function live at the path.
+	 * @returns {object[]} The entries.
+	 * @private
+	 */
+	#suppliersOf(apiPath, standing) {
+		const fn = layerUnderlying(standing);
+		return filterList(
+			MapMethods.get(this.pathToModule, apiPath) ?? [],
+			(entry) => layerUnderlying(resolveWrapper(entry.value)?.____slothletInternal.impl ?? entry.value) === fn
+		);
 	}
 
 	/**

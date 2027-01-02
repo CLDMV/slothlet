@@ -517,6 +517,7 @@ function keepRootWrites(api, writes) {
 				? { __proto__: null, ...descriptor, value: current.value }
 				: descriptor;
 		if (!Reflect.defineProperty(api, key, kept)) continue;
+		resolveWrapper(kept.value)?.___takeRebuilt(current);
 		if (attributesOnly) noteRootKey(ROOT_ATTRIBUTES, api, key);
 		else forgetRootKey(ROOT_ATTRIBUTES, api, key);
 		noteRootKey(ROOT_WRITES, api, key);

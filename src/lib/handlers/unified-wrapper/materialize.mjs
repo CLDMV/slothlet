@@ -128,6 +128,7 @@ let trustedRootOwn,
 	registerProxy,
 	captureFile,
 	runTreeHides,
+	inRunTree,
 	heldMemberDescriptor,
 	memberUnchanged,
 	noteRuntimeChange,
@@ -1000,6 +1001,7 @@ export function MaterializeLayer(Base) {
 					registerProxy = methods.values.registerProxy;
 					captureFile = methods.run.captureFile;
 					runTreeHides = methods.run.treeHides;
+					inRunTree = methods.run.inRunTree;
 					heldMemberDescriptor = methods.traps.heldMemberDescriptor;
 					memberUnchanged = methods.traps.memberUnchanged;
 					noteRuntimeChange = methods.traps.noteRuntimeChange;
@@ -1645,10 +1647,17 @@ export function MaterializeLayer(Base) {
 			___resetCarry(impl, moduleID, forceReuseChildren, attributeChildren) {
 				const internal = this.____slothletInternal;
 				const layer = internal.impl;
+				// Only the module whose function stands here resets it; the rebuilt function of another module of the path
+				// is kept in that module's entry, for a later remove.
+				const ownership = this.____slothlet.handlers.ownership;
+				if (!(ownership?.suppliesValue(internal.apiPath, moduleID, internal.adoptedCallableFrom ?? layer) ?? true)) {
+					if (!inRunTree(this)) ownership.refreshValue(internal.apiPath, moduleID, impl);
+					return;
+				}
 				// The carry's source is the value the host's write pinned: the history's latest entry of the root
 				// module, which is the write's own even when the host wrote over a module's object (#1732). With no
 				// root module recorded, the history's first entry stands in.
-				const history = this.____slothlet.handlers.ownership?.getPathHistory(internal.apiPath) ?? [];
+				const history = ownership?.getPathHistory(internal.apiPath) ?? [];
 				const baseModuleID = this.____slothlet.baseModuleID ?? null;
 				let pinned;
 				for (let ofIndex = history.length - 1; ofIndex >= 0; ofIndex--) {
@@ -1663,9 +1672,11 @@ export function MaterializeLayer(Base) {
 				// What code wrote through the node is taken before the reset and put back over the fresh carry, as on
 				// any reloaded node.
 				const writes = this.___runtimeWrites();
+				// With no value pinned the layer is the source, less what the module's function came composed with.
+				const composed = hostValue === null ? (ownership?.suppliedKeys(internal.apiPath, internal.adoptedCallableFrom ?? layer) ?? []) : [];
 				for (let ofIndex = 0, ofList = layerHeldKeys(layer); ofIndex < ofList.length; ofIndex++) {
 					const key = ofList[ofIndex];
-					if (hostValue === null) {
+					if (hostValue === null && inRunTree(this) && !ArrayMethods.includes(composed, key)) {
 						if (Objects.hasOwn(this, key)) SetMethods.add((internal.userAssignedKeys ??= new Set()), key);
 						continue;
 					}
@@ -1674,8 +1685,60 @@ export function MaterializeLayer(Base) {
 					if (internal.readOnlyKeys) SetMethods.delete(internal.readOnlyKeys, key);
 				}
 				this.___setImpl(impl, moduleID, forceReuseChildren, attributeChildren);
-				this.___takeCallable(internal.impl, Objects.keys(impl), hostValue ?? layer);
+				this.___takeCallable(internal.impl, concatLists(Objects.keys(impl), composed), hostValue ?? layer);
+				// The module's entry holds the function that stands now, which a later reload or remove finds it by: the rebuild
+				// need not have recorded it at this path. A run's own tree writes nothing into the instance's entries.
+				if (!inRunTree(this)) ownership?.refreshValue(internal.apiPath, moduleID, internal.adoptedCallableFrom);
 				this.___keepRuntimeWrites(writes);
+			}
+
+			/**
+			 * Keep the carry a node holds in the entry of the module whose function it lies over (#1732), before another
+			 * function replaces that one. A run's own tree writes nothing into the instance's entries.
+			 *
+			 * @returns {void}
+			 * @private
+			 *
+			 * @example
+			 * existingWrapper.___pinCarry();
+			 */
+			___pinCarry() {
+				const internal = this.____slothletInternal;
+				if (isCarryLayer(internal.impl) && !inRunTree(this))
+					this.____slothlet.handlers.ownership?.pinStanding(internal.apiPath, internal.impl);
+			}
+
+			/**
+			 * Take the function the modules built at this node's place (#1732): a full reload puts a node code wrote back over
+			 * the one it built again, and the carry goes over the function that one holds. The node's own stays when the entries
+			 * at the path know no such function.
+			 *
+			 * @param {PropertyDescriptor|undefined} built - The member the reloaded tree held at the node's place.
+			 * @returns {void}
+			 * @private
+			 *
+			 * @example
+			 * resolveWrapper(kept.value)?.___takeRebuilt(current);
+			 */
+			___takeRebuilt(built) {
+				const internal = this.____slothletInternal;
+				if (!isCarryLayer(internal.impl) || internal.invalid || inRunTree(this)) return;
+				const fresh = built !== undefined && "value" in built ? resolveWrapper(built.value) : null;
+				if (fresh === null || fresh === this) return;
+				if (fresh.____slothletInternal.mode === "lazy" && !fresh.____slothletInternal.state.materialized) {
+					ownThen(
+						fresh.___materialize(),
+						() => {
+							if (fresh.____slothletInternal.state.materialized) this.___takeRebuilt(built);
+						},
+						() => {}
+					);
+					return;
+				}
+				const impl = UnifiedWrapper._extractFullImpl(fresh);
+				if (typeof impl !== "function") return;
+				const moduleID = this.____slothlet.handlers.ownership?.supplierOf(internal.apiPath, impl) ?? null;
+				if (moduleID !== null) this.___resetCarry(impl, moduleID, false, true);
 			}
 
 			/**
@@ -1713,7 +1776,7 @@ export function MaterializeLayer(Base) {
 				// members: plain JS cannot define one on it. Its carry layer is still laid, empty, so
 				// the node's writes and a remove's restore land on the layer, and the host's members come
 				// back when the add is removed.
-				if (!Reflect.isExtensible(fn)) return carryOver(impl, [], { force: true });
+				if (!Reflect.isExtensible(fn)) return carryOver(impl, []);
 				// What the incoming side brings: the caller's keys, the members a composed default holds, and
 				// the function's own enumerable members. Only descriptors are read; no getter runs.
 				const brought = setFrom(incomingKeys);
@@ -2944,8 +3007,10 @@ export function MaterializeLayer(Base) {
 						if (refused !== null) listPush(refused, { node: this, key });
 						continue;
 					}
-					if (resolveWrapper(entry[1].value)?.____slothletInternal?.userAssigned !== true)
+					const keptNode = resolveWrapper(entry[1].value);
+					if (keptNode?.____slothletInternal?.userAssigned !== true)
 						SetMethods.add((this.____slothletInternal.userAssignedKeys ??= new Set()), key);
+					keptNode?.___takeRebuilt(current);
 				}
 				for (let index = 0, list = mapEntriesToArray(writes.own); index < list.length; index++) {
 					const key = list[index][0];
@@ -3496,11 +3561,7 @@ export function MaterializeLayer(Base) {
 						const freshImpl = resolveWrapper(value) ?? value;
 						const childInternal = existingChildUA.____slothletInternal;
 						const freshOwner = this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID;
-						if (
-							isCarryLayer(childInternal.impl) &&
-							typeof freshImpl === "function" &&
-							(this.____slothlet.handlers.ownership?.suppliesValue(childInternal.apiPath, freshOwner) ?? true)
-						) {
+						if (isCarryLayer(childInternal.impl) && typeof freshImpl === "function") {
 							existingChildUA.___resetCarry(freshImpl, freshOwner, true, this.____slothletInternal.adoptOwner != null);
 						}
 						if (userKeysAtAdopt !== null && SetMethods.has(userKeysAtAdopt, key)) {
