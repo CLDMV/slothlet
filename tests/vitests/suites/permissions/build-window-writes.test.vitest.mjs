@@ -109,8 +109,51 @@ if (node) {
 		globalThis.LW_STARTED();
 		await globalThis.LW_GATE;
 	}
+	if (kind === "event") {
+		try {
+			await globalThis.LW_API.slothlet.event.emit("ping", 1);
+		} catch (error) {
+			globalThis.LW_R.push("emit:" + (error.code ?? error.name));
+		}
+	}
+	if (kind === "hook") {
+		try {
+			await globalThis.LW_API.data.own("top");
+		} catch (error) {
+			globalThis.LW_R.push("hook:" + (error.code ?? error.name));
+		}
+	}
+	if (kind === "pinned") {
+		try {
+			globalThis.LW_PINNED();
+		} catch (error) {
+			globalThis.LW_R.push(error.code ?? error.name);
+		}
+	}
+	if (kind === "filepin") {
+		const write = () => {
+			try {
+				Reflect.set(node, "store", 5);
+				globalThis.LW_R.push("wrote");
+			} catch (error) {
+				globalThis.LW_R.push(error.code ?? error.name);
+			}
+		};
+		try {
+			globalThis.LW_PINNED = globalThis.LW_API.slothlet.pin.caller(write);
+			globalThis.LW_R.push("pin-ok");
+		} catch (error) {
+			globalThis.LW_R.push("pin:" + (error.code ?? error.name));
+		}
+		write();
+	}
+	if (kind === "pin") tryWrite(() => globalThis.LW_API.slothlet.pin(() => Reflect.set(node, "store", 5)));
+	if (kind === "pincaller") tryWrite(() => globalThis.LW_API.slothlet.pin.caller(() => Reflect.set(node, "store", 5)));
+	if (kind === "pinas") tryWrite(() => globalThis.LW_API.slothlet.pin.as("data")(() => Reflect.set(node, "store", 5)));
+	if (kind === "pinbind") tryWrite(() => globalThis.LW_API.slothlet.bind(() => Reflect.set(node, "store", 5)));
 }
 export const z = 1;
+export const lateRun = () => Reflect.set(node, "store", 5);
 `;
 
 const APP_SOURCE = `
@@ -405,6 +448,7 @@ describe.each([
 	 */
 	async function bootWrite(kind) {
 		await api.data.own("top");
+		globalThis.LW_API = api;
 		globalThis.LW_NODE = api.data.obj;
 		globalThis.LW_ROOT = api;
 		globalThis.LW_HOSTFN = () => Reflect.set(globalThis.LW_NODE, "store", 5);
@@ -524,5 +568,140 @@ describe.each([
 		api = await slothlet({ base: APP, silent: true, mode, runtime: "live" });
 		await api.main.ok;
 		expect(globalThis.LW_NESTED).toEqual([7, 7, 1]);
+	});
+
+	/**
+	 * Register the host's write handler the way `how` makes it, and add the boot folder whose file's top level
+	 * sets it off the way `route` does; the handler records its own outcome.
+	 * @param {"pinned"|"plain"|"pinfn"} how - How the host's handler is made (`pin.caller`, plain, or `pin`).
+	 * @param {"event"|"hook"|"direct"} route - What sets the handler off at the loading top level.
+	 * @param {boolean} [offHook] - Take a hook handler off before the reads, so the read-back sets nothing off.
+	 * @returns {Promise<string[]>} What the top level recorded.
+	 */
+	async function bootPin(how, route, offHook = false) {
+		await api.data.own("top");
+		globalThis.LW_API = api;
+		globalThis.LW_NODE = api.data.obj;
+		const write = () => {
+			try {
+				Reflect.set(api.data.obj, "store", 5);
+				globalThis.LW_R.push("wrote");
+			} catch (error) {
+				globalThis.LW_R.push(error.code ?? error.name);
+			}
+		};
+		const handler = how === "pinned" ? api.slothlet.pin.caller(write) : how === "pinfn" ? api.slothlet.pin(write) : write;
+		let hookId = null;
+		if (route === "event") api.slothlet.event.on("ping", handler);
+		if (route === "hook") hookId = api.slothlet.hook.on("data.own:before", handler);
+		if (route === "direct") globalThis.LW_PINNED = handler;
+		globalThis.LW_KIND = route === "direct" ? "pinned" : route;
+		globalThis.LW_R = [];
+		await api.slothlet.api.add("boot", BOOT);
+		await api.boot.z;
+		if (route === "hook" && offHook) api.slothlet.hook.off(hookId);
+		return globalThis.LW_R;
+	}
+
+	it("a host handler pinned with pin.caller writes when the loading top level emits the event", { timeout: 60_000 }, async () => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime: "live", permissions: { mode: "on", policy: "allow", rules: [] } });
+		expect(await bootPin("pinned", "event")).toEqual(["wrote"]);
+		expect(await reads("store")).toEqual([5, 5]);
+	});
+
+	it("a host handler pinned with pin.caller writes when a hook runs it for the loading top level", { timeout: 60_000 }, async () => {
+		api = await slothlet({
+			base: BASE,
+			silent: true,
+			mode,
+			runtime: "live",
+			hook: true,
+			permissions: { mode: "on", policy: "allow", rules: [] }
+		});
+		expect(await bootPin("pinned", "hook", true)).toEqual(["wrote"]);
+		expect(await reads("store")).toEqual([5, 5]);
+	});
+
+	it("a function the host pinned with pin.caller writes when the loading top level calls it", { timeout: 60_000 }, async () => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime: "live", permissions: { mode: "on", policy: "allow", rules: [] } });
+		expect(await bootPin("pinned", "direct")).toEqual(["wrote"]);
+		expect(await reads("store")).toEqual([5, 5]);
+	});
+
+	it("the same handler unpinned is refused when the loading top level emits the event", { timeout: 60_000 }, async () => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime: "live", permissions: { mode: "on", policy: "allow", rules: [] } });
+		expect(await bootPin("plain", "event")).toEqual(["LOOSE_SET_UNATTRIBUTED"]);
+		expect(await reads("store")).toEqual([undefined, undefined]);
+	});
+
+	it("the same handler unpinned is refused when a hook runs it for the loading top level", { timeout: 60_000 }, async () => {
+		api = await slothlet({
+			base: BASE,
+			silent: true,
+			mode,
+			runtime: "live",
+			hook: true,
+			permissions: { mode: "on", policy: "allow", rules: [] }
+		});
+		expect(await bootPin("plain", "hook", true)).toEqual(["LOOSE_SET_UNATTRIBUTED"]);
+		expect(await reads("store")).toEqual([undefined, undefined]);
+	});
+
+	it(
+		"a function the host pinned with pin is unpinned, and its write at the loading top level is refused",
+		{ timeout: 60_000 },
+		async () => {
+			api = await slothlet({ base: BASE, silent: true, mode, runtime: "live", permissions: { mode: "on", policy: "allow", rules: [] } });
+			expect(await bootPin("pinfn", "event")).toEqual(["LOOSE_SET_UNATTRIBUTED"]);
+			expect(await reads("store")).toEqual([undefined, undefined]);
+		}
+	);
+
+	it("the file's own pin at its top level is refused, and its write is refused then and later", { timeout: 60_000 }, async () => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime: "live", permissions: { mode: "on", policy: "allow", rules: [] } });
+		expect(await bootWrite("filepin")).toEqual(["pin:PERMISSION_DENIED", "LOOSE_SET_UNATTRIBUTED"]);
+		let lateError = null;
+		try {
+			api.boot.lateRun();
+		} catch (error) {
+			lateError = error;
+		}
+		expect(lateError?.code, "the file's leaf write is refused later too").toBe("LOOSE_SET_NOT_OWNED");
+		expect(await reads("store")).toEqual([undefined, undefined]);
+	});
+});
+
+describe.each(CONFIGS)("a pin a file's top level makes is refused (#1408) > $mode / $runtime", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		for (const key of ["LW_API", "LW_NODE", "LW_ROOT", "LW_KIND", "LW_R", "LW_HOSTFN"]) delete globalThis[key];
+		api = await shutdownTestApi(api);
+	});
+
+	/**
+	 * Add the boot folder whose file's top level makes the pin the kind names.
+	 * @param {string} kind - The pin the top level makes (`WRITE_BODY`'s kinds).
+	 * @returns {Promise<string[]>} What the top level recorded.
+	 */
+	async function bootPinCall(kind) {
+		await api.data.own("top");
+		globalThis.LW_API = api;
+		globalThis.LW_NODE = api.data.obj;
+		globalThis.LW_KIND = kind;
+		globalThis.LW_R = [];
+		await api.slothlet.api.add("boot", BOOT);
+		await api.boot.z;
+		return globalThis.LW_R;
+	}
+
+	it.each([
+		["pin", "pin"],
+		["pin.caller", "pincaller"],
+		["pin.as", "pinas"],
+		["bind", "pinbind"]
+	])("%s at the loading top level is refused", { timeout: 60_000 }, async (name, kind) => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime, permissions: { mode: "on", policy: "allow", rules: [] } });
+		expect(await bootPinCall(kind)).toEqual(["PERMISSION_DENIED"]);
 	});
 });
