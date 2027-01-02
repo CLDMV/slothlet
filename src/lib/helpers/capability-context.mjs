@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-02T00:37:39-08:00 (1798879059)
+ *	@Last modified time: 2027-01-02T01:50:23-08:00 (1798883423)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -53,11 +53,9 @@
 import { openLayer, closeLayer, holdsValue, markLayer } from "#helpers/boundary-patch-layers";
 import {
 	ArrayMethods,
-	Arrays,
 	copyList,
 	decodeURIComponent,
 	FunctionMethods,
-	listFromIterable,
 	listPush,
 	listSplice,
 	Map,
@@ -77,7 +75,6 @@ import {
 	URLMethods,
 	Set,
 	SetMethods,
-	splitText,
 	String,
 	URLSearchParams,
 	URLSearchParamsMethods,
@@ -90,7 +87,7 @@ import {
 } from "#helpers/intrinsics";
 import { readStack, stackSites } from "#helpers/stack-read";
 import { isOwnTopLevelOf, ownBindingsRefusal, internals as instanceImportsInternals } from "#helpers/instance-imports";
-import { isForeignScript, isFrameworkPath, toComparablePath, internals as framePlacementInternals } from "#handlers/frame-placement";
+import { toComparablePath, internals as framePlacementInternals } from "#handlers/frame-placement";
 import { identityCeilings } from "#handlers/trusted-root";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
@@ -99,12 +96,11 @@ checkFrameworkScript();
 const {
 	fileNodes,
 	frameDefiner,
-	runtime_captureFrames,
 	runtime_codeWritersOnStack,
-	runtime_frameInstanceTag,
 	runtime_frameModuleTag,
 	runtime_loadingFileRunning,
-	runtime_loadingHelper
+	runtime_loadingHelper,
+	runtime_sameRun
 } = framePlacementInternals("lib/helpers/capability-context");
 
 const { setCapabilityCheck, instanceClaimed, moduleCodeName } = instanceImportsInternals("lib/helpers/capability-context");
@@ -132,10 +128,13 @@ let HANDED_CALLERS = null;
  * the identity machinery, the frames and the instance's own writers on the stack tell it (see {@link assertCapability},
  * whose caller this is). Null when no module's code is running it — the host's call.
  * @param {object} slothlet - The instance.
+ * @param {object|null|undefined} identity - What the instance's context manager answers for the call running.
+ * @param {Map<string|null, object|null>|null} [definers=null] - The definers told so far, by the instance whose flow is
+ *   running, for a reader that asks for several instances at one moment: the stack is then read once.
  * @returns {object|null} The caller, or null for the host's.
  * @private
  */
-function runtime_callerOf(slothlet, identity) {
+function runtime_callerOf(slothlet, identity, definers = null) {
 	const contextManager = slothlet?.contextManager;
 	let caller = null;
 	if (identity?.currentWrapper) caller = identity.currentWrapper;
@@ -145,93 +144,38 @@ function runtime_callerOf(slothlet, identity) {
 		const writers = runtime_codeWritersOnStack(slothlet);
 		caller = writers === null || writers.length > 1 ? UNATTRIBUTED_READER : writers.length ? writers[0] : null;
 	} else {
-		const definer = frameDefiner(contextManager?.runningInstanceID?.() ?? null);
+		const running = contextManager?.runningInstanceID?.() ?? null;
+		let definer = definers === null ? undefined : MapMethods.get(definers, running);
+		if (definer === undefined) {
+			definer = frameDefiner(running, null, false);
+			if (definers !== null) MapMethods.set(definers, running, definer);
+		}
 		if (definer?.wrapper) caller = definer.wrapper.____slothlet === slothlet ? definer.wrapper : null;
-		else if (definer?.unplaced || definer?.leaves) caller = runtime_loadCallerOf(slothlet);
+		// Several leaves stand for the code: this instance's, or another's.
+		else if (definer?.leaves) caller = definer.leaves[0].____slothlet === slothlet ? UNATTRIBUTED_READER : null;
+		else if (definer?.unplaced) caller = runsForAnother(slothlet, definer.copy) ? null : UNATTRIBUTED_READER;
 		// Code of a file of the instance's no node stands for yet (a file's top level as it first loads) or no leaf
 		// accounts for is the instance's, never the host's.
-		else if (runtime_codeWritersOnStack(slothlet) === null) caller = runtime_loadCallerOf(slothlet);
+		else if (runtime_codeWritersOnStack(slothlet) === null) caller = UNATTRIBUTED_READER;
 	}
 	return caller;
 }
 
 /**
- * The frames of a capture as an array, innermost first: the capture is the engine's array of them, or an iterable
- * its reader made (see `runtime_captureFrames`).
- * @param {Array<object>|Iterable<object>} frames - The capture.
- * @returns {Array<object>} The frames.
- * @private
- */
-function framesOfCapture(frames) {
-	return Arrays.isArray(frames) ? frames : listFromIterable(frames);
-}
-
-/**
- * Whose top level the file whose frame runs now is, while a load runs (a file's top level as it first loads, code no
- * leaf accounts for): the frame's own instance tag names the instance whose copy of the file the code runs in, and
- * the loaders running tell whose load the file is in. The instance's own is its own top level; a file another
- * running instance is loading is not this instance's code; a file no tag names (a CommonJS load) that both are
- * loading stays refused, as an unattributed caller is (#1954, #2762). Evaluated code and code no load accounts for
- * stay refused: no load answers for their frame, so no other instance's does either.
+ * Whether code runs in another running instance's copy of a file, and so is none of this instance's (#2762).
  * @param {object} slothlet - The instance whose check is asking.
- * @returns {object|null} The caller: `UNATTRIBUTED_READER` for the instance's own top level or for code no load
- *   accounts for, null when the code is not the instance's.
+ * @param {string|null|undefined} copy - The instance whose copy the code runs in, when its frame names one.
+ * @returns {boolean} True when another instance whose check is up holds it. An ID no such instance has says nothing.
  * @private
  */
-function runtime_loadCallerOf(slothlet) {
-	// The instances whose loaders are loading anything, asked together: with none, the frame's file no load accounts
-	// for, and the answer is refused without a walk over the frames.
-	const asks = [];
+function runsForAnother(slothlet, copy) {
+	if (!copy || runtime_sameRun(copy, slothlet.instanceID)) return false;
 	for (const check of mapValues(CHECKS)) {
 		const ref = WeakMapMethods.get(CHECK_INSTANCES, check);
-		if (ref === undefined) continue;
-		const of = WeakRefMethods.deref(ref);
-		if (of === undefined) continue;
-		const loaders = of._loaders();
-		for (let loaderIndex = 0; loaderIndex < loaders.length; loaderIndex++) {
-			const loader = loaders[loaderIndex];
-			if (loader?.isLoading?.() === true) listPush(asks, { of, loader });
-		}
+		const of = ref === undefined ? undefined : WeakRefMethods.deref(ref);
+		if (of !== undefined && runtime_sameRun(copy, of.instanceID)) return true;
 	}
-	if (asks.length === 0) return UNATTRIBUTED_READER;
-	// The frame whose file a load is running: the one the load walk reads (see `runtime_loadingFileRunning`), which
-	// the loads are asked against below. A capture that ended before the walk could say (a boot's own stack runs
-	// deeper than the first budget) is read again whole, as the load walk reads a truncated one (`runtime_topLevelLoadIn`).
-	let frame = null;
-	let frames = runtime_captureFrames(24);
-	for (let round = 0; round < 2 && frame === null; round++) {
-		const walked = framesOfCapture(frames);
-		for (let at = 0; at < walked.length; at++) {
-			const step = walked[at];
-			if ((isFrameworkPath(step.path) && !step.evaluated) || StringMethods.startsWith(step.path, "node:")) continue;
-			if (step.evaluated || isForeignScript(step)) return UNATTRIBUTED_READER;
-			frame = step;
-			break;
-		}
-		if (frame === null && frames.truncated === true) frames = runtime_captureFrames(Infinity);
-		else break;
-	}
-	// No frame the loads can be asked against (a capture that ended, and no walk again whole): the code is refused,
-	// as an unattributed caller is.
-	if (frame === null) return UNATTRIBUTED_READER;
-	const mount = runtime_frameModuleTag(frame.line);
-	const tag = runtime_frameInstanceTag(frame.line);
-	let mine = false;
-	let other = false;
-	for (let askIndex = 0; askIndex < asks.length; askIndex++) {
-		const { of, loader } = asks[askIndex];
-		const load = loader.loadingFile(frame.path, mount) ?? (tag !== null ? runtime_loadingHelper(of, frame.path) : null);
-		if (load === null) continue;
-		if (of === slothlet) mine = true;
-		else other = true;
-	}
-	// A frame whose instance tag names this instance runs the instance's own copy: its top level, whoever else loads
-	// the file. A tag naming another instance is not this instance's code. No tag (a CommonJS load): this instance's
-	// own load is its top level, another instance's is not its code, and both loading it at once stays refused.
-	if (tag !== null) return tag === slothlet.instanceID ? UNATTRIBUTED_READER : null;
-	if (mine && !other) return UNATTRIBUTED_READER;
-	if (other && !mine) return null;
-	return UNATTRIBUTED_READER;
+	return false;
 }
 
 /**
@@ -246,6 +190,7 @@ function runtime_loadCallerOf(slothlet) {
 function runtime_handoffCallers() {
 	if (MapMethods.size(CHECKS) === 0) return null;
 	let callers = null;
+	const definers = new Map();
 	for (const check of mapValues(CHECKS)) {
 		const ref = WeakMapMethods.get(CHECK_INSTANCES, check);
 		// The instance rides its check only as a WeakRef (see CHECK_INSTANCES): a collected one is gone, and a collected
@@ -254,7 +199,7 @@ function runtime_handoffCallers() {
 		const of = WeakRefMethods.deref(ref);
 		if (of === undefined) continue;
 		const identity = of.contextManager?.getCallerIdentity?.(of.instanceID);
-		const caller = runtime_callerOf(of, identity);
+		const caller = runtime_callerOf(of, identity, definers);
 		// A caller the machinery could not place, or a module's own, is what the hand-off runs as. The host's (null) is
 		// not: that instance is not the binding one.
 		if (caller === null) continue;
@@ -274,7 +219,7 @@ function runtime_handoffCallers() {
  * judged by, with its paths and its file, marked as the unattributed reader the bind was read as. Null when no load
  * answers at the bind — the hand-off then keeps the plain unattributed reader, which is refused at the call.
  * @param {object} slothlet - The instance whose file is binding.
- * @returns {object|object} The record, or the plain unattributed reader.
+ * @returns {object} The record, or the plain unattributed reader.
  * @private
  */
 function loadOfBind(slothlet) {
@@ -1118,9 +1063,7 @@ function importsAsOwnFile(instance, url) {
 	);
 	if (!tag) return false;
 	const own = `${instance.instanceID ?? ""}`;
-	return (
-		tag === own || StringMethods.startsWith(own, `${tag}_reload_`) || StringMethods.startsWith(tag, `${splitText(own, "_reload_")[0]}`)
-	);
+	return runtime_sameRun(tag, own);
 }
 
 /**
@@ -1407,7 +1350,6 @@ function assertNamedLoads(slothlet, permissionManager, name, route, filename) {
  * @example
  * assertCapability(slothlet, "code", "new Function");
  */
-
 function assertCapability(slothlet, name, route, moduleFile = null, filename = null, runnerCompile = false, inspect = null) {
 	const permissionManager = slothlet?.handlers?.permissionManager;
 	if (!permissionManager?.isEnabled?.()) return;

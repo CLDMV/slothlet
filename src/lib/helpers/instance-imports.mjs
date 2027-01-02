@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:29-08:00 (1798825349)
+ *	@Last modified time: 2027-01-02T01:50:24-08:00 (1798883424)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1261,6 +1261,14 @@ const NODE_LOADED = new Set();
  * @private
  */
 const OWN_CLAIMS = new Set();
+
+/**
+ * Every instance ID claimed through this copy's own {@link claimInstanceScope}, kept after the claim is released: a
+ * CommonJS script sealed for one of them names that instance, from the first file it loads on and after it is gone.
+ * @type {Set<string>}
+ * @private
+ */
+const CLAIMED_HERE = new Set();
 
 /**
  * Virtual-module prefix: `slothlet-own:<url>` is an ES module that re-exports the namespace this copy evaluated for
@@ -4391,7 +4399,20 @@ function claimInstanceScope(instanceID) {
 	const handle = (isKeeper() ? claimHere(instanceID) : sharedState().claim(instanceID)) ?? null;
 	// Claimed by this copy's own slothlet: its files are given this copy's runtime (see isOtherCopysFile).
 	if (handle && isKeeper()) SetMethods.add(OWN_CLAIMS, instanceID);
+	if (handle) SetMethods.add(CLAIMED_HERE, instanceID);
 	return handle;
+}
+
+/**
+ * Whether an instance ID was ever claimed by this copy of slothlet (see {@link CLAIMED_HERE}).
+ * @param {string} instanceID - The instance ID.
+ * @returns {boolean} True when it was.
+ * @internal
+ * @example
+ * claimedHere("slothlet_1"); // true
+ */
+function claimedHere(instanceID) {
+	return SetMethods.has(CLAIMED_HERE, instanceID);
 }
 
 /**
@@ -6135,6 +6156,7 @@ export function internals(consumer) {
 		throw ownBindingsRefusal("lib/helpers/instance-imports", import.meta.url);
 	return {
 		claimInstanceScope,
+		claimedHere,
 		installInstanceImportHooks,
 		instanceClaimed,
 		instanceCommonJSFiles,
