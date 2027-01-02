@@ -64,7 +64,7 @@ import {
 	describeFixedPrototype,
 	holdsPrototypeFixed,
 	holdsSelfPrototypeFixed,
-	isFixedPrototype,
+	holdsOwnPrototypeFixed,
 	refusesPrototypeDefinition,
 	selfFormTarget
 } from "#helpers/fixed-prototype";
@@ -188,14 +188,19 @@ const selfTraps = {
 	},
 	getOwnPropertyDescriptor(target, prop) {
 		const runtime = getCurrentRuntime();
-		const desc = Reflect.getOwnPropertyDescriptor(selfFor(target, runtime), prop);
+		const active = selfFor(target, runtime);
 		// A function root's `prototype` (writable, not configurable) is held fixed by the target of a form made for one
 		// instance, from the first description, and is described so (#1656). Its value is never read from the target. The
 		// form the host's code shares is never given one, and a class root's `prototype` is described as a class node's is.
 		if (prop === "prototype" && holdsSelfPrototypeFixed(target)) {
-			const described = describeFixedPrototype(target, isFixedPrototype(desc), () => desc?.value);
+			const described = describeFixedPrototype(
+				target,
+				() => holdsOwnPrototypeFixed(active),
+				() => active[prop]
+			);
 			if (described !== null) return described;
 		}
+		const desc = Reflect.getOwnPropertyDescriptor(active, prop);
 		// If the property exists, return a descriptor that's always configurable
 		// to avoid proxy invariant violations (since the proxy target is an empty object)
 		if (desc) {

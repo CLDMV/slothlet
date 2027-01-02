@@ -75,13 +75,14 @@ const FIXED_PROTOTYPE = Objects.freeze({ __proto__: null, writable: true, enumer
 /**
  * Describe the root's `prototype` fixed, the target taking it first (see {@link describeForReader}).
  * @param {object} target - The form's own target.
- * @param {boolean} fixed - Whether the instance's own root holds it fixed.
- * @param {function(): *} read - The reader's read of it, as its `get` gives it.
+ * @param {function(): boolean} fixed - Whether the instance's own root holds it fixed. Asked before the read, and only
+ *   while the target does not hold it: the reader's read is the last thing that decides.
+ * @param {function(): *} read - The reader's read of it, as its `get` gives it, made here.
  * @returns {object|null} The description, or null when the member is described as any other.
  * @internal
  */
 export function describeFixedPrototype(target, fixed, read) {
-	if (!holdsPrototypeFixed(target) && !(fixed && Reflect.isExtensible(target))) return null;
+	if (!holdsPrototypeFixed(target) && !(Reflect.isExtensible(target) && fixed())) return null;
 	return describeForReader(target, "prototype", FIXED_PROTOTYPE, read);
 }
 

@@ -48,13 +48,11 @@ import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { segmentsOf } from "#helpers/segments";
 import { identityCeilings } from "#handlers/trusted-root";
 import { isBoxedPrimitive } from "#helpers/clone-context";
-import { tryRead } from "#helpers/described-member";
 import {
 	describeFixedPrototype,
 	holdsOwnPrototypeFixed,
 	holdsPrototypeFixed,
 	holdsSelfPrototypeFixed,
-	isFixedPrototype,
 	refusesPrototypeDefinition,
 	selfFormTarget
 } from "#helpers/fixed-prototype";
@@ -368,31 +366,24 @@ function runtimeTraps(contextManager, runtime) {
 	 * @param {*} root - The api root the reader reads, or nothing.
 	 * @param {object} target - The target of the trap.
 	 * @param {PropertyKey} prop - The member.
-	 * @param {{value: *, refusal: Error|null}|null} [taken=null] - The reader's read of the `prototype`, where this `self`
-	 *   describes it from that read.
+	 * @param {(function(): *)|null} [read=null] - The reader's read of the `prototype`, where this `self` describes it from
+	 *   that read. It is made last, once the root has said how it holds the member.
 	 * @param {*} [own] - The reader's own root, which says whether it holds the `prototype` fixed.
 	 * @returns {PropertyDescriptor|undefined} The description.
 	 */
-	const describeOwn = (root, target, prop, taken = null, own = undefined) => {
+	const describeOwn = (root, target, prop, read = null, own = undefined) => {
 		if (!root) return undefined;
-		const answer = () => {
-			if (taken.refusal !== null) throw taken.refusal;
-			return taken.value;
-		};
-		// Once the target holds the `prototype` fixed, the root is not asked how it holds it: only the reader's read counts.
-		if (taken !== null && holdsPrototypeFixed(target)) return describeFixedPrototype(target, true, answer);
-		const desc = Reflect.getOwnPropertyDescriptor(root, prop);
 		// A function root's `prototype` (writable, not configurable) is described so through a `self` made for one instance:
 		// its target holds it fixed from the first description, as the root's own does (#1656). The value is never read from
-		// the target: it is the one the reader's `get` of the member reads, from the same read (`taken`). The `self` the host
+		// the target: it is the one the reader's `get` of the member reads, by the same read (`read`). The `self` the host
 		// and other code share is never given one, and a class root's `prototype`, which is one value for no two readers, is
 		// described as a class node describes it.
-		if (taken !== null) {
+		if (read !== null) {
 			// Code a file started while it loaded has no instance on its store: the root it reads is the instance's own.
-			const fixed = own === undefined || own === root ? isFixedPrototype(desc) : holdsOwnPrototypeFixed(own);
-			const described = describeFixedPrototype(target, fixed, answer);
+			const described = describeFixedPrototype(target, () => holdsOwnPrototypeFixed(own ?? root), read);
 			if (described !== null) return described;
 		}
+		const desc = Reflect.getOwnPropertyDescriptor(root, prop);
 		// If the property exists on root, return a descriptor that's always configurable
 		// to avoid proxy invariant violations (since the proxy target is an empty object)
 		if (desc) {
@@ -414,50 +405,29 @@ function runtimeTraps(contextManager, runtime) {
 	};
 
 	/**
-	 * The one reader of the root's fixed `prototype` (#1739): the reader is worked out once and the value is read
-	 * once, and the value and the description both come from that one read. The `get` trap answers the value - a
-	 * refusal by the read is the read's own; the `getOwnPropertyDescriptor` trap answers the description - a refusal
-	 * by that one read is the withheld form, never a throw (docs/PERMISSIONS.md line 322). Nothing is kept between
-	 * two reads. A read that needs no description builds none: only the caller that answers with one asks for it.
+	 * The root's `prototype` described for whoever reads it, by the read its `get` makes (#1739): in the reader's own
+	 * execution where it runs as its definer. A refused read withholds the value while the member is held writable, and is thrown once it is read-only.
 	 * @param {object} target - The target of the trap.
-	 * @param {boolean} describe - Whether the description is built from the read.
-	 * @returns {{value: *, refusal: Error|null, described: *}|null} What the one read answered, or its refusal, and the
-	 *   description. Null when no reader stands for the read.
+	 * @returns {PropertyDescriptor|undefined} The description, or undefined when no reader stands for the read.
 	 */
-	const prototypeMember = (target, describe) => {
-		let taken = null;
-		// A read made as the definer's (a module running as its definer in a flow, or outside any): the value is read
-		// here, in that execution, and the description is built from it in the same one.
-		const { ctx, resolved, read } = asDefiner(
-			"prototype",
-			describe
-				? (definerSelf) => {
-						taken = tryRead(() => definerSelf["prototype"]);
-						return describeOwn(current(null)?.self, target, "prototype", taken, current(null)?.slothlet?.boundApi);
-					}
-				: null
+	const describePrototype = (target) => {
+		const { ctx, resolved, read } = asDefiner("prototype", (definerSelf) =>
+			describeOwn(current(null)?.self, target, "prototype", () => definerSelf["prototype"], current(null)?.slothlet?.boundApi)
 		);
-		if (read) return describe ? { ...taken, described: read.value } : { value: read.value, refusal: null, described: undefined };
-		if (!ctx) return null;
-		taken = tryRead(() => selfMember("prototype", ctx.self["prototype"], resolved));
-		return { ...taken, described: describe ? describeOwn(ctx.self, target, "prototype", taken, ctx.slothlet?.boundApi) : undefined };
+		if (read) return read.value;
+		return describeOwn(
+			ctx?.self,
+			target,
+			"prototype",
+			() => selfMember("prototype", ctx.self["prototype"], resolved),
+			ctx?.slothlet?.boundApi
+		);
 	};
 
 	const selfTraps = {
 		get(_, prop) {
 			// The binder an instance's file is given its own `self` through (#803), answered whoever reads it.
 			if (prop === bindKey) return bind;
-			// The root's fixed `prototype` is read through the one reader, so the value and the description are one
-			// read for the same reader (#1739). A read needs no description: none is built for it.
-			if (prop === "prototype" && holdsSelfPrototypeFixed(_)) {
-				const held = prototypeMember(_, false);
-				if (held === null) {
-					refuseUnknown(prop);
-					throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
-				}
-				if (held.refusal !== null) throw held.refusal;
-				return held.value;
-			}
 			const got = memberRead(prop);
 			if (got === null) {
 				refuseUnknown(prop);
@@ -481,15 +451,11 @@ function runtimeTraps(contextManager, runtime) {
 			return prop in ctx.self;
 		},
 		getOwnPropertyDescriptor(target, prop) {
-			// The description of the root's fixed `prototype` and the `get` trap's value are one read for the same
-			// reader (#1739): the one reader works the reader out once and reads the value once, and both come from it.
-			// A refusal by that one read is the withheld form here, never a throw (docs/PERMISSIONS.md line 322). No
-			// other member is read here: describing one reads nothing, as describing an accessor of a plain object runs nothing - a listing never runs a root getter,
-			// and a denied member is listed, not thrown for.
-			if (prop === "prototype" && holdsSelfPrototypeFixed(target)) {
-				const held = prototypeMember(target, true);
-				return held === null ? undefined : held.described;
-			}
+			// The root's fixed `prototype` is described by the read its `get` makes for the same reader (#1739): a refusal
+			// leaves its value out while the member is writable, and is thrown once it is read-only (docs/PERMISSIONS.md).
+			// No other member is read here: describing one reads nothing, as describing an accessor of a plain object runs
+			// nothing. A listing never runs a root getter, and a denied member is listed, not thrown for.
+			if (prop === "prototype" && holdsSelfPrototypeFixed(target)) return describePrototype(target);
 			const { ctx, read } = asDefiner(prop, () => describeOwn(current(null)?.self, target, prop));
 			if (read) return read.value;
 			return describeOwn(ctx?.self, target, prop);

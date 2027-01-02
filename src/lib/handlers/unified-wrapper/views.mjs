@@ -2638,6 +2638,14 @@ function selfRootView(slothlet, reader) {
 		if (SetMethods.has(SELF_FRAMEWORK_ROOTS, prop)) slothlet.handlers.apiManager.normalizeApiPath([prop]);
 		return writer;
 	};
+	// A member the root holds fixed read-only has one value for everyone, the one the language lets a view of the root answer:
+	// it is handed on as the root's own read gave it.
+	const answers = (prop, value, descriptor) =>
+		descriptor !== undefined && "value" in descriptor && !descriptor.configurable && !descriptor.writable ? value : member(prop, value);
+	const shown = (target, prop, value) => {
+		const handed = member(prop, value);
+		return handed === value ? value : answers(prop, value, Reflect.getOwnPropertyDescriptor(target, prop));
+	};
 	// A brand call on the view goes to the root's own record: the root never holds a built-in data object.
 	const view = delegateFront(
 		root,
@@ -2646,14 +2654,14 @@ function selfRootView(slothlet, reader) {
 				// A read made on an object that inherits from the root view runs a getter with that object as `this` (#1278).
 				if (receiver !== view) {
 					const value = Reflect.get(target, prop, receiver);
-					return value === receiver ? value : member(prop, value);
+					return value === receiver ? value : shown(target, prop, value);
 				}
-				return member(prop, Reflect.get(target, prop));
+				return shown(target, prop, Reflect.get(target, prop));
 			},
 			getOwnPropertyDescriptor(target, prop) {
 				const descriptor = Reflect.getOwnPropertyDescriptor(target, prop);
-				if (!descriptor || !("value" in descriptor) || !descriptor.configurable) return descriptor;
-				return { __proto__: null, ...descriptor, value: member(prop, descriptor.value) };
+				if (!descriptor || !("value" in descriptor)) return descriptor;
+				return { __proto__: null, ...descriptor, value: answers(prop, descriptor.value, descriptor) };
 			},
 			set(target, prop, value, receiver) {
 				// A write reaching the root view from an object that inherits from it lands on that object (#1278): the
@@ -3052,7 +3060,25 @@ function selfReadAsDefiner(selfProxy, prop, loadingInstanceID = null, hostFlowIn
 	);
 	// The module's code gets what it read, not the host: a call's result that is a prototype is handed the host as the
 	// object itself (#667), which would take the run's view, or a restricted reader's handle, off it here (#1739).
-	return { value: made !== given && knownPrototype(leaf.____slothlet, behindMemberView(made)) !== undefined ? made : given };
+	return { value: made !== given && readsAsPrototype(leaf.____slothlet, made) ? made : given };
+}
+
+/**
+ * Whether what code read stands for a prototype the code is handed as it read it: any the instance knows, but for an
+ * object with functions of its own put at a `prototype`, whose handle stands for no function's own prototype.
+ * @param {object} slothlet - The instance.
+ * @param {*} made - What the code read.
+ * @returns {boolean} True when it does.
+ * @private
+ */
+function readsAsPrototype(slothlet, made) {
+	const behind = behindMemberView(made);
+	if (knownPrototype(slothlet, behind) === undefined) return false;
+	let read = made;
+	while (WeakMapMethods.has(RUN_VIEWS, read)) read = WeakMapMethods.get(RUN_VIEWS, read);
+	if (!isPrototypeHandle(read)) return true;
+	const owner = Reflect.getOwnPropertyDescriptor(behind, "constructor")?.value;
+	return typeof owner === "function" && Reflect.getOwnPropertyDescriptor(owner, "prototype")?.value === behind;
 }
 
 /**
