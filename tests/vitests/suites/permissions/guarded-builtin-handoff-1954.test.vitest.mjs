@@ -42,6 +42,12 @@ const FIXTURE = path.resolve(process.cwd(), "api_tests/api_test_1954_handoff");
 /** What a refused call answers with. */
 const REFUSED = "refused:PERMISSION_CAPABILITY_REFUSED";
 
+/** The denial the other instance carries: the module's own calls of the built-in, refused for the file's paths. */
+const DENY = Object.freeze({
+	policy: "allow",
+	rules: [{ caller: "top.**", target: "capability:code", effect: "deny" }]
+});
+
 /** One configuration per mode and runtime of the shared matrix. */
 const CONFIGS = [];
 for (const entry of getMatrixConfigs()) {
@@ -365,6 +371,117 @@ describe.each(CONFIGS)(
 			} finally {
 				await shutdownTestApi(denied);
 				api = await shutdownTestApi(open ?? api);
+			}
+		});
+
+		it("a built-in called directly at the file's top level runs beside a denied instance of the same folder", async () => {
+			const denied = await slothlet({
+				base: path.join(FIXTURE, "api"),
+				mode,
+				runtime,
+				silent: true,
+				permissions: DENY
+			});
+			let open;
+			try {
+				open = await slothlet({ base: path.join(FIXTURE, "api"), mode, runtime, silent: true });
+				expect(await open.top.atTop).toBe("ran:2");
+			} finally {
+				await shutdownTestApi(denied);
+				api = await shutdownTestApi(open ?? api);
+			}
+		});
+
+		it("a CommonJS file's top-level built-in and bind run beside a denied instance of the same folder", async () => {
+			const denied = await slothlet({
+				base: path.join(FIXTURE, "api"),
+				mode,
+				runtime,
+				silent: true,
+				permissions: DENY
+			});
+			let open;
+			try {
+				open = await slothlet({ base: path.join(FIXTURE, "api"), mode, runtime, silent: true });
+				expect(await open.topc.atTop).toBe("ran:2");
+				const handed = await open.topc.handed;
+				expect(attempt(handed)).toBe("ran:2");
+				const direct = await open.topc.direct;
+				expect(await direct()).toBe("ran:2");
+			} finally {
+				await shutdownTestApi(denied);
+				api = await shutdownTestApi(open ?? api);
+			}
+		});
+
+		it("a denied instance started second keeps its own top level, bind and getter refused", async () => {
+			const open = await slothlet({ base: path.join(FIXTURE, "api"), mode, runtime, silent: true });
+			let denied;
+			try {
+				expect(await open.top.atTop).toBe("ran:2");
+				const handed = await open.top.handed;
+				expect(attempt(handed)).toBe("ran:2");
+				denied = await slothlet({
+					base: path.join(FIXTURE, "api"),
+					mode,
+					runtime,
+					silent: true,
+					permissions: DENY
+				});
+				expect(await denied.top.atTop).toBe("PERMISSION_CAPABILITY_REFUSED");
+				const deniedHanded = await denied.top.handed;
+				expect(attempt(deniedHanded)).toBe(REFUSED);
+				const got = await denied.top.getter();
+				expect(attempt(() => got.x)).toBe(REFUSED);
+			} finally {
+				await shutdownTestApi(open);
+				api = await shutdownTestApi(denied ?? api);
+			}
+		});
+
+		it("a denied instance's own function called while another instance loads the same file stays refused", async () => {
+			const denied = await slothlet({
+				base: path.join(FIXTURE, "api"),
+				mode,
+				runtime,
+				silent: true,
+				permissions: DENY
+			});
+			let open;
+			try {
+				const boot = slothlet({ base: path.join(FIXTURE, "api"), mode, runtime, silent: true });
+				const direct = await denied.top.direct;
+				expect(await direct()).toBe("PERMISSION_CAPABILITY_REFUSED");
+				open = await boot;
+			} finally {
+				await shutdownTestApi(denied);
+				api = await shutdownTestApi(open ?? api);
+			}
+		});
+
+		it("an instance with the permission system off runs beside a denied instance of the same folder", async () => {
+			const denied = await slothlet({
+				base: path.join(FIXTURE, "api"),
+				mode,
+				runtime,
+				silent: true,
+				permissions: DENY
+			});
+			let off;
+			try {
+				off = await slothlet({
+					base: path.join(FIXTURE, "api"),
+					mode,
+					runtime,
+					silent: true,
+					permissions: { mode: "off" }
+				});
+				expect(await off.top.atTop).toBe("ran:2");
+				const handed = await off.top.handed;
+				expect(attempt(handed)).toBe("ran:2");
+			} finally {
+				await shutdownTestApi(denied);
+				api = await shutdownTestApi(off ?? api);
 			}
 		});
 	}

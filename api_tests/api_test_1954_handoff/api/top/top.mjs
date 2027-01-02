@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T23:33:28-08:00 (1798875208)
+ *	@Last modified time: 2027-01-02T00:23:52-08:00 (1798878232)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,6 +22,33 @@
 import vm from "node:vm";
 
 const run = vm.runInThisContext.bind(vm, "1+1");
+
+/**
+ * The built-in called directly at the file's top level, while the file loads: the answer the load's own call got,
+ * read as the value the export holds.
+ * @example
+ * await api.top.atTop; // "ran:2"
+ */
+export const atTop = (() => {
+	try {
+		return "ran:" + vm.runInThisContext("1+1");
+	} catch (error) {
+		return error?.code ?? String(error?.message ?? error);
+	}
+})();
+
+/**
+ * A later call of the built-in from the file's own code: the answer that call got.
+ * @example
+ * await api.top.direct(); // "ran:2"
+ */
+export const direct = () => {
+	try {
+		return "ran:" + vm.runInThisContext("1+1");
+	} catch (error) {
+		return error?.code ?? String(error?.message ?? error);
+	}
+};
 
 /**
  * The bound built-in the file's getter hands out at each read: reading the member runs it.
