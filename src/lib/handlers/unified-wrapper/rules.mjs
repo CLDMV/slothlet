@@ -1386,6 +1386,8 @@ function reportOptions(options, report) {
  *   read, or the call running a getter is.
  * @param {boolean} [moduleOnly=false] - Decide only what a module reads: a host read is allowed.
  * @param {"none"|"refusal"} [report] - What the decision sends, where another step of the read reports it.
+ * @param {(function(string): boolean)|null} [heldData=null] - Which paths hold data in a value held since it was read, for
+ *   a path the instance's api no longer answers for (see `dataReadOptions`).
  * @returns {{allowed: boolean, caller: string|null}} Verdict and the resolved caller path.
  * @private
  */
@@ -1398,7 +1400,8 @@ function readGateDecision(
 	pinned = null,
 	operation = "read",
 	moduleOnly = false,
-	report = undefined
+	report = undefined,
+	heldData = null
 ) {
 	// #283: slothlet's OWN reserved marker keys (____isVersionDispatcher/____logicalPath) are framework
 	// machinery, not a consumer's module-private member. When they are carried by a branded
@@ -1438,12 +1441,12 @@ function readGateDecision(
 	if (wrapper.____slothlet.handlers.apiManager.isRemovedCaller(callerWrapper)) {
 		return { allowed: false, caller: String(callerWrapper.____slothletInternal.apiPath ?? "") };
 	}
-	let verdict = readGateFor(wrapper, targetPath, callerWrapper, ctx, operation, callerOverride?.heldData, report);
+	let verdict = readGateFor(wrapper, targetPath, callerWrapper, ctx, operation, heldData, report);
 	// Both the supplier of the code reading and every call of its ceiling have to be allowed (#597).
 	for (let i = 0; i < ceilings.length; i++) {
 		const ceiling = ceilings[i];
 		if (!verdict.allowed) return verdict;
-		verdict = readGateFor(wrapper, targetPath, ceiling, ctx, operation, callerOverride?.heldData, report);
+		verdict = readGateFor(wrapper, targetPath, ceiling, ctx, operation, heldData, report);
 	}
 	return verdict;
 }

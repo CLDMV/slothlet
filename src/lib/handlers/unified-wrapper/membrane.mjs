@@ -137,6 +137,8 @@ let runtime_unwrapClassInstance,
 	selfFormReadable,
 	readGateFor,
 	dataKind,
+	dataReadOptions,
+	isDataMemberNode,
 	nodeWrapperOf,
 	nodeAtPath,
 	isModuleDataMember,
@@ -650,14 +652,14 @@ function standsAlone(value) {
  */
 function decideResultAt(record, path, operation) {
 	const wrapper = record.wrapper;
-	const live = readGateDecision(wrapper, path, undefined, record.kept, null, null, operation);
+	const live = readGateDecision(wrapper, path, undefined, record.kept, null, null, operation, false, undefined, record.heldData);
 	if (!live.allowed || wrapper.____slothlet.config?.permissions?.caller?.attribution === "fast") return live;
 	const made = record.made;
 	if (made.currentWrapper === null) return live;
 	// The module the view was made for is the one reading: its verdict is the one just made.
 	if (live.caller !== null && made.ceiling == null && live.caller === String(made.currentWrapper.____slothletInternal?.apiPath ?? ""))
 		return live;
-	const mine = readGateDecision(wrapper, path, madeReader(record), null, null, null, operation);
+	const mine = readGateDecision(wrapper, path, madeReader(record), null, null, null, operation, false, undefined, record.heldData);
 	return mine.allowed ? live : mine;
 }
 
@@ -713,7 +715,143 @@ function resultDecisionPath(record, path, how = {}) {
 	// a module's runs between two uses.
 	// The probe beneath the path asks the read of a member of it, decided where a member there is (see
 	// {@link resultReadsNothingBeneathPath}).
-	return decideResultAt(record, path, operation);
+	const paths = resultPaths(record);
+	if (paths === null) return { allowed: false, caller: null };
+	const beneath = StringMethods.slice(path, record.path.length);
+	let verdict = null;
+	for (let index = 0; index < paths.length; index++) {
+		verdict = decideResultAt(record, `${paths[index]}${beneath}`, operation);
+		if (!verdict.allowed) return verdict;
+	}
+	return verdict;
+}
+
+/**
+ * What tells the paths of a serialized value apart for its readers (see `rulesLeftAt`), or null when nothing can say.
+ * @param {object} record - A view's record.
+ * @param {string} path - The path.
+ * @returns {string|null} The text.
+ * @private
+ */
+function resultRulesLeft(record, path) {
+	const { wrapper } = record;
+	const { dataMember } = dataReadOptions(wrapper.____slothlet, wrapper, record.heldData);
+	return wrapper.____slothlet.handlers.permissionManager.rulesLeftAt(path, dataMember);
+}
+
+/**
+ * The paths a view is decided at. One, its own, while the rules are those every view of the result was shared under:
+ * they tell the ways to a shared view apart nowhere. Once they changed, one path for each way to it that the rules now
+ * tell apart, found by going from the result's top along every member handed out; a member is there when all allow it.
+ * @param {object} record - The view's record.
+ * @returns {string[]|null} The paths; null when the rules now cannot be read by path, so nothing of it is handed out.
+ * @private
+ */
+function resultPaths(record) {
+	const { pool } = record;
+	const epoch = record.wrapper.____slothlet.handlers.permissionManager.ruleEpoch;
+	if (pool.shared === null || pool.shared === epoch) return [record.path];
+	if (pool.paths === null || pool.pathsEpoch !== epoch || pool.pathsLinks !== pool.links) {
+		const paths = new Map();
+		const pending = [{ at: pool.top, path: pool.top.path }];
+		for (let index = 0; index < pending.length; index++) {
+			const { at, path } = pending[index];
+			const left = resultRulesLeft(at, path);
+			if (left === null) {
+				MapMethods.clear(paths);
+				break;
+			}
+			let marks = MapMethods.get(paths, at);
+			if (marks === undefined) MapMethods.set(paths, at, (marks = new Map()));
+			if (MapMethods.has(marks, left)) continue;
+			MapMethods.set(marks, left, path);
+			for (let link = 0; link < at.links.length; link++) {
+				const { key, to } = at.links[link];
+				listPush(pending, { at: to, path: key === null ? path : to.walked ? to.path : path === "" ? key : `${path}.${key}` });
+			}
+		}
+		pool.paths = paths;
+		pool.pathsEpoch = epoch;
+		pool.pathsLinks = pool.links;
+	}
+	const marks = MapMethods.get(pool.paths, record);
+	return marks === undefined ? null : mapValuesToArray(marks);
+}
+
+/**
+ * Note that a view handed out another, so the ways to it are known (see {@link resultPaths}).
+ * @param {object} record - The view's record.
+ * @param {string|symbol|null} key - The member's key, or null for a value standing at the view's own path.
+ * @param {object} view - What was handed out.
+ * @returns {object} The view.
+ * @private
+ */
+function resultLink(record, key, view) {
+	const to = WeakMapMethods.get(RESULT_VIEWS, view);
+	listPush(record.links, { key: key === null ? null : String(key), to });
+	record.pool.links++;
+	return view;
+}
+
+/**
+ * Whether a path of a serialized value is one of plain data: no node stands there, or one that only stands for a
+ * member of a module's data. A folder, a file and a namespace are listed by name, which is a decision of their own.
+ * @param {object} slothlet - The instance.
+ * @param {string} path - The path.
+ * @returns {boolean} Whether it is.
+ * @private
+ */
+function resultDataPath(slothlet, path) {
+	const node = nodeAtPath(slothlet, path);
+	return node === null || isDataMemberNode(node);
+}
+
+/**
+ * Whether the code of an object runs alike as the one node or the other (see {@link resultOwner}): one node, or two
+ * that stand for members of the same file's data at paths the rules do not tell apart.
+ * @param {object} record - A view's record.
+ * @param {object|null} one - The one node.
+ * @param {object|null} other - The other.
+ * @returns {boolean} Whether it does.
+ * @private
+ */
+function sameResultOwner(record, one, other) {
+	if (one === other) return true;
+	if (one === null || other === null) return false;
+	const from = one.____slothletInternal;
+	const to = other.____slothletInternal;
+	if (!isDataMemberNode(one) || !isDataMemberNode(other) || from.filePath !== to.filePath || from.moduleID !== to.moduleID) return false;
+	const left = resultRulesLeft(record, String(from.apiPath));
+	return left !== null && left === resultRulesLeft(record, String(to.apiPath));
+}
+
+/**
+ * The view an object of a serialized value already has that serves the path as well: one of the same object, made where
+ * the rules leave the same to decide, both paths no node's own and their code the same node's to run.
+ * @param {object} record - The record of the view that holds the object.
+ * @param {string} path - The object's path as a member of it.
+ * @param {object} behind - The object.
+ * @returns {object|undefined} The view.
+ * @private
+ */
+function resultShared(record, path, behind) {
+	const { pool } = record;
+	const views = MapMethods.get(pool.views, behind);
+	if (views === undefined) return undefined;
+	const slothlet = record.wrapper.____slothlet;
+	const left = resultRulesLeft(record, path);
+	if (left === null || !resultDataPath(slothlet, path)) return undefined;
+	const owner = resultOwner({ wrapper: record.wrapper, path });
+	const epoch = slothlet.handlers.permissionManager.ruleEpoch;
+	for (let index = 0; index < views.length; index++) {
+		const other = views[index];
+		if (resultRulesLeft(other, other.path) !== left) continue;
+		if (!resultDataPath(slothlet, other.path) || !sameResultOwner(record, resultOwner(other), owner)) continue;
+		// The rules the first sharing was made under: any change since has the ways to every view decided apart.
+		pool.shared ??= epoch;
+		return other.view;
+	}
+	return undefined;
 }
 
 /**
@@ -739,7 +877,21 @@ function resultReadsNothingBeneath(record, key) {
  * @private
  */
 function resultReadsNothingBeneathPath(record, path) {
-	const decided = resultDecisionPath(record, path);
+	if (!readGatingOn(record.wrapper.____slothlet.handlers.permissionManager)) return false;
+	const beneathView = StringMethods.slice(path, record.path.length);
+	const paths = resultPaths(record);
+	return paths === null || ArrayMethods.some(paths, (at) => nothingReadBeneath(record, `${at}${beneathView}`));
+}
+
+/**
+ * Whether the rules leave the reader nothing at one path (see {@link resultReadsNothingBeneathPath}).
+ * @param {object} record - The view's record.
+ * @param {string} path - The path.
+ * @returns {boolean} Whether the reader may read nothing there.
+ * @private
+ */
+function nothingReadBeneath(record, path) {
+	const decided = decideResultAt(record, path, "read");
 	if (decided.allowed) return false;
 	// An array's element is decided by its own path: one refused there is a hole, whatever a member of it would answer.
 	const permissionManager = record.wrapper.____slothlet.handlers.permissionManager;
@@ -747,7 +899,7 @@ function resultReadsNothingBeneathPath(record, path) {
 	// A rule on the member's path (`config.*`) need not reach what it holds: a member of it no rule names is asked, as a
 	// node's listing asks it (`readsNothingBeneath`).
 	const probe = `${path}.${ANY_MEMBER_SEGMENT}`;
-	const beneath = resultDecisionPath(record, probe);
+	const beneath = decideResultAt(record, probe, "read");
 	return !beneath.allowed && !permissionManager.allowsBeneath(beneath.caller, path, probe);
 }
 
@@ -1042,22 +1194,22 @@ function runResultCode(record, fn, thisArg, args) {
 }
 
 /**
- * Whether reading a member of a serialized value runs a module's code: its own or an inherited getter, or a trap of a
+ * What code of a module's reading a member of a serialized value runs: its own or an inherited getter, or a trap of a
  * module's own Proxy on the way. Found by descriptors, with nothing of the value run.
  * @param {object} record - The view's record.
  * @param {string|symbol} key - The member's key.
- * @returns {boolean} Whether it does.
+ * @returns {"trap"|"getter"|null} The code, or null when none runs.
  * @private
  */
-function resultReadRunsCode(record, key) {
-	if (record.proxy) return true;
+function resultReadCode(record, key) {
+	if (record.proxy) return "trap";
 	for (let holder = record.value; holder !== null; holder = Reflect.getPrototypeOf(holder)) {
 		// A Proxy on the way answers with its traps: a module's own are its code, slothlet's views decide for the reader.
-		if (util.types.isProxy(holder)) return isModuleProxy(holder);
+		if (util.types.isProxy(holder)) return isModuleProxy(holder) ? "trap" : null;
 		const described = Reflect.getOwnPropertyDescriptor(holder, key);
-		if (described !== undefined) return typeof described.get === "function" && !isBuiltinFunction(described.get);
+		if (described !== undefined) return typeof described.get === "function" && !isBuiltinFunction(described.get) ? "getter" : null;
 	}
-	return false;
+	return null;
 }
 
 /**
@@ -1075,8 +1227,34 @@ function resultAsk(record, operation, ...args) {
 }
 
 /**
- * The value of a member of a serialized value, read as the view hands it on: a getter, or a trap of a module's own
- * Proxy, runs as its module (see {@link runResultCode}), a data member is read as it is.
+ * Run a read of a value a `toJSON` gave for the module the view was made for, whoever reads now: a getter in it runs as
+ * its definer under every module it runs for, that one included, as if it had run when the result was given. Under
+ * `permissions.caller.attribution` `"fast"` the reader alone counts, as for the verdicts (see {@link decideResultAt}).
+ * @param {object} record - The view's record.
+ * @param {function(): *} read - The read.
+ * @returns {*} What it answered.
+ * @private
+ */
+function readForMaker(record, read) {
+	const { made, wrapper } = record;
+	const slothlet = wrapper.____slothlet;
+	if (made.currentWrapper === null || slothlet.config?.permissions?.caller?.attribution === "fast") return read();
+	const reader = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID)?.currentWrapper ?? null;
+	const callers = concatLists([made.currentWrapper], identityCeilings(made));
+	if (callers.length === 1 && callers[0] === reader) return read();
+	// Boxed, as a value handed back bare is examined as one the module's code returned (see {@link runResultCode}).
+	let run = () => ({ value: read() });
+	for (let index = 0; index < callers.length; index++) {
+		const inner = run;
+		run = () => runAsMaker(callers[index], inner, undefined, [], false);
+	}
+	return run().value;
+}
+
+/**
+ * The value of a member of a serialized value, read as the view hands it on: a getter of a node's data, or a trap of a
+ * module's own Proxy, runs as its module (see {@link runResultCode}), a data member is read as it is. A getter inside
+ * what a `toJSON` gave is code the module handed out: it runs as any such code does, as its definer under whoever reads.
  * @param {object} record - The view's record.
  * @param {string|symbol} key - The member's key.
  * @returns {*} The value.
@@ -1084,7 +1262,9 @@ function resultAsk(record, operation, ...args) {
  */
 function resultRead(record, key) {
 	const read = () => Reflect.get(record.value, key, record.value);
-	return resultReadRunsCode(record, key) ? runResultCode(record, read, undefined, []) : read();
+	const code = resultReadCode(record, key);
+	if (code === null) return read();
+	return code === "getter" && record.given ? readForMaker(record, read) : runResultCode(record, read, undefined, []);
 }
 
 /**
@@ -1153,7 +1333,7 @@ function resultMember(record, key, member) {
 		for (let up = record; up !== null; up = up.parent) if (up.value === member) return up.view;
 		const view = resultView(record.wrapper, member, walked.path, record.made, record.kept, record);
 		MapMethods.set(record.members, key, { value: member, view });
-		return view;
+		return resultLink(record, key, view);
 	}
 	if (WeakMapMethods.has(RESULT_VIEWS, member)) {
 		// A view of another reader's, nested in this one: a cycle through it closes on this one.
@@ -1190,7 +1370,11 @@ function resultMember(record, key, member) {
 					out !== record.value &&
 					resolveWrapper(out) === null
 				)
-					return resultView(record.wrapper, out, record.path, record.made, record.kept, record.parent);
+					return resultLink(
+						record,
+						null,
+						resultView(record.wrapper, out, record.path, record.made, record.kept, record.parent, true, record.pool)
+					);
 				// What the method returned that is the raw value of this view, of one it stands inside, or of a member of
 				// either, is answered as that view: a method that returns `this` hands back the view the reader holds, so
 				// a cycle through it closes as plain JavaScript's does. A run's view of a raw object the method returned
@@ -1220,20 +1404,37 @@ function resultMember(record, key, member) {
 	if (!isProxyMember && kind !== "map" && kind !== "set" && (isTerminalData(member) || kind !== null)) return member;
 	// A cycle closes on the view of the ancestor holding the same object.
 	const behind = behindResultView(member);
-	for (let up = record; up !== null; up = up.parent)
-		if (up.value === member || behindResultView(up.value) === behind || up.origin === behind) return up.view;
 	const held = MapMethods.get(record.members, key);
 	if (held !== undefined && held.value === member) return held.view;
+	const joined = record.path === "" ? String(key) : `${record.path}.${String(key)}`;
+	// The top one always; another where the rules tell its path and this one apart nowhere, or nothing can say. Told
+	// apart, the object has a view of its own here, and the cycle closes on the next object the rules do not tell apart.
+	let left;
+	for (let up = record; up !== null; up = up.parent) {
+		if (up.value !== member && behindResultView(up.value) !== behind && up.origin !== behind) continue;
+		if (up.parent === null) return up.view;
+		left ??= { text: resultRulesLeft(record, joined) };
+		const above = left.text === null ? null : resultRulesLeft(up, up.path);
+		if (above !== null && above !== left.text) continue;
+		if (above !== null) record.pool.shared ??= record.wrapper.____slothlet.handlers.permissionManager.ruleEpoch;
+		MapMethods.set(record.members, key, { value: member, view: up.view });
+		return resultLink(record, key, up.view);
+	}
 	// An array that is what a node above this one stands over leads back to that node, as the read of the member does:
 	// the walk that came through the node closes there, where plain JavaScript's closes.
 	if (Arrays.isArray(member) && !isProxyMember) {
 		const above = nodeAbove(record.wrapper, member);
 		if (above !== null && above !== undefined) return above;
 	}
-	const joined = record.path === "" ? String(key) : `${record.path}.${String(key)}`;
-	const view = resultView(record.wrapper, member, joined, record.made, record.kept, record);
+	let view = isProxyMember ? undefined : resultShared(record, joined, behind);
+	if (view === undefined) {
+		view = resultView(record.wrapper, member, joined, record.made, record.kept, record);
+		const views = MapMethods.get(record.pool.views, behind);
+		if (views === undefined) MapMethods.set(record.pool.views, behind, [WeakMapMethods.get(RESULT_VIEWS, view)]);
+		else listPush(views, WeakMapMethods.get(RESULT_VIEWS, view));
+	}
 	MapMethods.set(record.members, key, { value: member, view });
-	return view;
+	return resultLink(record, key, view);
 }
 
 /**
@@ -1249,6 +1450,8 @@ function resultMember(record, key, member) {
  * @param {{currentWrapper: (object|null), ceiling: *}} made - The module the view was made for (`null` for the host).
  * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making.
  * @param {object|null} [parent] - The record of the view this one is a member of.
+ * @param {boolean} [given] - Whether the value is what a `toJSON` gave; as for the view it is a member of when left out.
+ * @param {object|null} [pool] - What the views of one result share; the one of the view it is a member of when left out.
  * @returns {object} The view.
  * @private
  *
@@ -1256,7 +1459,7 @@ function resultMember(record, key, member) {
  * // rule: deny reader.** → owner.cfg.hidden; owner.cfg.toJSON() gives { pub: 1, hidden: "H" }
  * Object.keys(self.owner.cfg.toJSON()); // ["pub"]
  */
-function resultView(wrapper, value, path, made, kept, parent = null) {
+function resultView(wrapper, value, path, made, kept, parent = null, given = parent !== null && parent.given, pool = parent?.pool ?? null) {
 	const array = Arrays.isArray(value);
 	// A module's own Proxy the view stands over: every one of its keys is decided by path before Get runs (see the
 	// `get` trap), so no descriptor of it is read and no trap of it runs before a key is decided. Its kind is left
@@ -1278,14 +1481,32 @@ function resultView(wrapper, value, path, made, kept, parent = null) {
 		pinned: false,
 		collection: kind === "map" || kind === "set",
 		origin: undefined,
+		// Which paths hold data in what the view stands over (see heldDataOf), once for all of its members.
+		heldData: pool === null ? null : pool.top.heldData,
+		// Whether the value is, or lies in, what a `toJSON` gave, and not in the snapshot of a node's data.
+		given,
 		members: new Map(),
 		methods: new WeakMap(),
+		// Every view this one handed out, and what the views of one result share: the views of each object in it, and the
+		// rule epoch the first of them was shared under (see resultShared and resultPaths).
+		links: [],
+		walked: walked !== undefined,
+		pool,
 		view: null
 	};
-	const writeAt = {
-		____slothlet: wrapper.____slothlet,
-		____SlothletError: wrapper.____SlothletError,
-		____slothletInternal: { apiPath: path }
+	record.pool ??= { top: record, views: new Map(), shared: null, links: 0, paths: null, pathsEpoch: null, pathsLinks: 0 };
+	// A change is held to the write rules at every path the view stands at (see resultPaths).
+	const assertWrite = (key) => {
+		const paths = resultPaths(record) ?? [record.path];
+		for (let index = 0; index < paths.length; index++)
+			assertOwnedWrite(
+				{
+					____slothlet: wrapper.____slothlet,
+					____SlothletError: wrapper.____SlothletError,
+					____slothletInternal: { apiPath: paths[index] }
+				},
+				key
+			);
 	};
 	const handler = {
 		get: (_, key) => {
@@ -1386,11 +1607,11 @@ function resultView(wrapper, value, path, made, kept, parent = null) {
 		},
 		getPrototypeOf: () => Reflect.getPrototypeOf(value),
 		set: (_, key, written) => {
-			assertOwnedWrite(writeAt, key);
+			assertWrite(key);
 			return Reflect.set(value, key, behindResultView(written), value);
 		},
 		defineProperty: (_, key, descriptor) => {
-			assertOwnedWrite(writeAt, key);
+			assertWrite(key);
 			// The print hook a closed view lists is the view's own, not a member of the object.
 			if (key === INSPECT_CUSTOM && RESULT_INSPECT !== null && !Reflect.isExtensible(shadow))
 				return Reflect.defineProperty(shadow, key, descriptor);
@@ -1401,16 +1622,16 @@ function resultView(wrapper, value, path, made, kept, parent = null) {
 			return true;
 		},
 		deleteProperty: (_, key) => {
-			assertOwnedWrite(writeAt, key);
+			assertWrite(key);
 			return Reflect.deleteProperty(value, key) && (!record.pinned || Reflect.deleteProperty(shadow, key));
 		},
 		setPrototypeOf: (_, prototype) => {
-			assertOwnedWrite(writeAt, null);
+			assertWrite(null);
 			return Reflect.setPrototypeOf(value, behindResultView(prototype));
 		},
 		// The object is closed on the object itself, and the view's own target holds the names its closer may read.
 		preventExtensions: () => {
-			assertOwnedWrite(writeAt, null);
+			assertWrite(null);
 			if (record.collection || record.proxy || !Reflect.preventExtensions(value)) return false;
 			const keys = filterList(Reflect.ownKeys(value), (key) => !resultWithheld(record, key));
 			record.pinned = true;
@@ -1582,6 +1803,63 @@ function ownsAlone(slothlet, apiManager, parts, reader, ceilings) {
 }
 
 /**
+ * Which paths hold an object member of a module's data at and beneath a node, as they did when its serialization was
+ * handed out: an exact deny on such a member covers what it holds, also once the instance's api holds the module no
+ * longer. A module's own Proxy is none: a deny on its path covers that path alone.
+ * @param {object} wrapper - The node.
+ * @param {*} held - The object the node's members are found in: the snapshot of its data, or the node's own value where
+ *   its `toJSON` answered something else.
+ * @param {string} path - The node's api path.
+ * @returns {function(string): boolean} Whether the path holds data.
+ * @private
+ */
+function heldDataOf(wrapper, held, path) {
+	const { dataMember } = dataReadOptions(wrapper.____slothlet, wrapper);
+	const isObject = (value) =>
+		value !== null && typeof value === "object" && !isModuleProxyMember(value) && resultNodeOf(value) === null && !isTerminalData(value);
+	const memberOf = (holder, name) => Reflect.getOwnPropertyDescriptor(holder, name)?.value;
+	// The paths above the node, and the topmost data beneath it: what a data member holds is data as well, so only the
+	// folders and files down to there are looked over.
+	const tops = new Set();
+	const segments = path === "" ? [] : splitText(path, ".");
+	for (let length = 1; length <= segments.length; length++) {
+		const at = ArrayMethods.join(copyList(segments, 0, length), ".");
+		if (dataMember(at)) SetMethods.add(tops, at);
+	}
+	if (!SetMethods.has(tops, path) && isObject(held)) {
+		const seen = new Set();
+		const pending = [{ holder: held, at: path }];
+		while (pending.length > 0) {
+			const { holder, at } = ArrayMethods.pop(pending);
+			if (SetMethods.has(seen, holder)) continue;
+			SetMethods.add(seen, holder);
+			for (let index = 0, names = Objects.keys(holder); index < names.length; index++) {
+				const member = memberOf(holder, names[index]);
+				if (!isObject(member)) continue;
+				const below = at === "" ? names[index] : `${at}.${names[index]}`;
+				if (dataMember(below)) SetMethods.add(tops, below);
+				else listPush(pending, { holder: member, at: below });
+			}
+		}
+	}
+	return (at) => {
+		if (SetMethods.has(tops, at)) return true;
+		if (path !== "" && !StringMethods.startsWith(at, `${path}.`)) return false;
+		const names = splitText(path === "" ? at : StringMethods.slice(at, path.length + 1), ".");
+		let value = held;
+		let below = path;
+		let data = SetMethods.has(tops, path);
+		for (let index = 0; index < names.length; index++) {
+			if (!isObject(value)) return false;
+			value = memberOf(value, names[index]);
+			below = below === "" ? names[index] : `${below}.${names[index]}`;
+			data ||= SetMethods.has(tops, below);
+		}
+		return data && isObject(value);
+	};
+}
+
+/**
  * What a node's serialization is handed out as for each reader in turn (see {@link resultView}): the view of a value a
  * `toJSON` gave, or of the snapshot of the node's data, whoever makes it: a module, a walk inside a run, or the host (a
  * view the host made is held to no module's rules but its reader's, so a module the host hands it to reads it as that
@@ -1594,10 +1872,12 @@ function ownsAlone(slothlet, apiManager, parts, reader, ceilings) {
  *   reading now, the host included).
  * @param {{wrapper: object, reader: object}|null} kept - The access a node a module kept is making: the module that
  *   kept it stands for a reader whose own flow cannot be told.
+ * @param {boolean} [self=false] - Whether it is the self form's snapshot.
+ * @param {*} [held=null] - The object the node's own members are found in, when the value is what a `toJSON` gave.
  * @returns {*} The value, or its view.
  * @private
  */
-function resultViews(wrapper, data, path, readers, kept, self = false) {
+function resultViews(wrapper, data, path, readers, kept, self = false, held = null) {
 	const slothlet = wrapper.____slothlet;
 	const pm = slothlet.handlers?.permissionManager;
 	if (!readGatingOn(pm)) return data;
@@ -1607,6 +1887,7 @@ function resultViews(wrapper, data, path, readers, kept, self = false) {
 	if (standsAlone(data)) return data;
 	const apiManager = slothlet.handlers?.apiManager;
 	const parts = filterList(splitText(path, "."), Boolean);
+	const heldData = heldDataOf(wrapper, held ?? data, path);
 	let viewed = data;
 	let previous = null;
 	for (let ofIndex = 0; ofIndex < readers.length; ofIndex++) {
@@ -1630,7 +1911,8 @@ function resultViews(wrapper, data, path, readers, kept, self = false) {
 			continue;
 		const made = { currentWrapper: reader.currentWrapper, ceiling: reader.ceiling };
 		previous = made;
-		viewed = resultView(wrapper, viewed, path, made, kept);
+		viewed = resultView(wrapper, viewed, path, made, kept, null, held !== null);
+		WeakMapMethods.get(RESULT_VIEWS, viewed).heldData = heldData;
 		if (self) WeakMapMethods.get(RESULT_VIEWS, viewed).self = true;
 		// The top object stands for the node's own object, so a member holding that object closes on it.
 		let origin = wrapper.____slothletInternal.impl;
@@ -5332,6 +5614,8 @@ export function MembraneLayer(Base) {
 					readGateDecision = methods.read.gateDecision;
 					selfFormReadable = methods.read.selfFormReadable;
 					dataKind = methods.values.dataKind;
+					dataReadOptions = methods.values.dataReadOptions;
+					isDataMemberNode = methods.is.dataMemberNode;
 					nodeWrapperOf = methods.node.wrapperOf;
 					nodeAtPath = methods.node.atPath;
 					isModuleDataMember = methods.read.isModuleDataMember;

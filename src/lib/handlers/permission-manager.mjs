@@ -435,6 +435,44 @@ function runtime_segmentMatches(segment, name) {
 }
 
 /**
+ * Walk a pattern's segments along a path: `arrive` is told every position of the pattern that can stand where the path
+ * ends, the positions a `**` leaves open included, until it answers true. What is left of the pattern from such a
+ * position is what decides the paths beneath.
+ * @param {string[]} segments - The pattern's segments, braces expanded.
+ * @param {string[]} target - The path's segments.
+ * @param {function(number): boolean} arrive - Told each position; true ends the walk.
+ * @returns {boolean} Whether `arrive` ended it.
+ * @private
+ */
+function runtime_patternWalk(segments, target, arrive) {
+	const seen = new Set();
+	const reaches = (i, j) => {
+		// Each state once, so several `**` never make the walk exponential.
+		const key = i * (target.length + 1) + j;
+		if (SetMethods.has(seen, key)) return false;
+		SetMethods.add(seen, key);
+		if (j === target.length && arrive(i)) return true;
+		if (i === segments.length) return false;
+		if (StringMethods.includes(segments[i], "**")) return reaches(i + 1, j) || (j < target.length && reaches(i, j + 1));
+		return j < target.length && runtime_segmentMatches(segments[i], target[j]) && reaches(i + 1, j + 1);
+	};
+	return reaches(0, 0);
+}
+
+/**
+ * Whether a segment of a pattern stands for one segment of a path, or is `**`: a `?`, or a `**` inside a segment, also
+ * matches the dot between two, and an exclusion holding a dot is no single segment.
+ * @param {string} segment - The pattern's segment.
+ * @returns {boolean} Whether it does.
+ * @private
+ */
+function runtime_wholeSegment(segment) {
+	if (segment === "**") return true;
+	if (StringMethods.includes(segment, "**") || StringMethods.includes(segment, "?")) return false;
+	return StringMethods.includes(segment, "(") === StringMethods.includes(segment, ")");
+}
+
+/**
  * Whether a write pattern can match the path `target` or one beneath it (#667). It answers for what a pattern could
  * reach, so it errs toward yes: a segment holding `**` stands for any number of segments, and a pattern negated whole
  * (`!pattern`) reaches everything.
@@ -452,28 +490,13 @@ function runtime_patternReaches(pattern, target, beneath = false) {
 	for (let ofIndex = 0, ofList = expandBraces(pattern); ofIndex < ofList.length; ofIndex++) {
 		const alternative = ofList[ofIndex];
 		const segments = splitText(alternative, ".");
-		const seen = new Set();
-		const reaches = (i, j) => {
-			// The whole path matched: what is left of the pattern matches the path itself, or something beneath it.
-			if (j === target.length) return !beneath || i < segments.length;
-			if (i === segments.length) return false;
-			const key = i * (target.length + 1) + j;
-			// A guard against re-walking a state. No state is entered twice today: between two `**` segments the walk is
-			// one diagonal per start, and a `**` state always answers yes once it runs to the end of the path, so the
-			// search stops before any second visit. Kept so a change to either rule cannot make the walk exponential.
-			/* v8 ignore if */
-			if (SetMethods.has(seen, key)) return false;
-			SetMethods.add(seen, key);
-			if (StringMethods.includes(segments[i], "**")) return reaches(i + 1, j) || reaches(i, j + 1);
-			return runtime_segmentMatches(segments[i], target[j]) && reaches(i + 1, j + 1);
-		};
-		if (reaches(0, 0)) return true;
+		// The whole path matched: what is left of the pattern matches the path itself, or something beneath it.
+		if (runtime_patternWalk(segments, target, (i) => !beneath || i < segments.length)) return true;
 	}
 	return false;
 }
 
 /**
-<<<<<<< HEAD
  * Whether a pattern could match a path ending in one of the names: false only when it ends in a plain name that is none
  * of them.
  * @param {string} pattern - The pattern.
@@ -487,8 +510,6 @@ function runtime_endsInOneOf(pattern, names) {
 }
 
 /**
-||||||| parent of 77b761aa9 (fix: a member the module's own Proxy answers is decided at its own path once the plain instance has answered (#1994))
-=======
  * Whether a pattern matches the path `target` or a proper ancestor of it (#667, #2418): one of its alternatives is
  * consumed at or before the path ends, every segment of it matching on the way — a deny on an ancestor of the path
  * refuses every read beneath that ancestor, so the reads of the path are refusable by it. A pattern that reaches
@@ -527,7 +548,6 @@ function runtime_patternReachesAbove(pattern, target) {
 }
 
 /**
->>>>>>> 77b761aa9 (fix: a member the module's own Proxy answers is decided at its own path once the plain instance has answered (#1994))
  * Whether a write pattern matches the path `target` and every path beneath it (#667): one of its alternatives ends in
  * `.**` (or is `**`), and what comes before matches the path or a path above it. It answers yes only when sure.
  * @param {string} pattern - The write pattern, without `:write`.
@@ -3053,6 +3073,49 @@ export class PermissionManager extends ComponentBase {
 		const refuses = this.#callRulesMayRefuseSubtree(target, callerPath, names);
 		if (names === null) MapMethods.set(this.#readSubtreeCache, cacheKey, refuses);
 		return refuses;
+	}
+
+	/**
+	 * What the rules leave to decide at a path and beneath it, as text: for every rule that decides a call, a read or a
+	 * write, which parts of its target pattern and of its caller pattern are left once the path is consumed, and for each exact deny
+	 * at or above the path whether it covers what the path holds. Two paths with the same text are told apart by no rule,
+	 * at either or at any same path beneath them: a rule's level, effect, layer, order and condition are the rule's own,
+	 * and a condition is handed no path on these routes. The texts are finitely many, whatever the paths.
+	 *
+	 * @param {string} targetPath - Api path.
+	 * @param {function(string): boolean} dataMember - Whether a path is an object member of a module's data (see {@link enforceAccess}).
+	 * @returns {string|null} The text; null when some pattern cannot be read segment by segment, which tells nothing.
+	 * @example
+	 * // rule: deny ** → g.b.hidden
+	 * pm.rulesLeftAt("g.a", held) === pm.rulesLeftAt("g.b", held); // false
+	 */
+	rulesLeftAt(targetPath, dataMember) {
+		if (RegExpMethods.exec(/[\n\r\u2028\u2029]/, targetPath) !== null) return null;
+		const target = splitText(targetPath, ".");
+		const parts = [];
+		for (const entry of mapValues(this.#rules)) {
+			if (entry.hookType != null || entry.id === this.#reachRuleId || entry.id === this.#globalMetadataRuleId) continue;
+			// The caller's pattern too: code of the value runs as the node its path belongs to.
+			const patterns = [entry.pathPattern, entry.caller];
+			for (let side = 0; side < patterns.length; side++) {
+				const negated = StringMethods.startsWith(patterns[side], "!") && !StringMethods.startsWith(patterns[side], "!(");
+				const alternatives = expandBraces(negated ? StringMethods.slice(patterns[side], 1) : patterns[side]);
+				for (let index = 0; index < alternatives.length; index++) {
+					const segments = splitText(alternatives[index], ".");
+					if (!ArrayMethods.every(segments, runtime_wholeSegment)) return null;
+					const left = [];
+					runtime_patternWalk(segments, target, (at) => {
+						listPush(left, at);
+						return false;
+					});
+					if (left.length !== 0)
+						listPush(parts, `${entry.registrationSeq}/${side}/${index}:${ArrayMethods.join(ArrayMethods.sort(left), ",")}`);
+				}
+			}
+		}
+		const covering = this.#exactDenyPrefixesOf(`${targetPath}.`);
+		for (let index = 0; index < covering.length; index++) listPush(parts, `${covering[index]}=${dataMember(covering[index])}`);
+		return ArrayMethods.join(parts, "\u0000");
 	}
 
 	/**

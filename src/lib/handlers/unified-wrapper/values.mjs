@@ -4985,7 +4985,7 @@ export function ValuesLayer(Base) {
 			 */
 			___redactToJSONResult(result, path, readers, kept) {
 				if (!(#brand in this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/values", import.meta.url);
-				return resultViews(this, result, path, readers, kept);
+				return resultViews(this, result, path, readers, kept, false, this.____slothletInternal.impl);
 			}
 
 			/**
