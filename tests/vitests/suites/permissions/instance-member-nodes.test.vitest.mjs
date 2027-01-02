@@ -1005,6 +1005,24 @@ describe.each(CONFIGS)(
 			});
 		});
 
+		describe("a member the Proxy dropped is not listed, with or without rules", () => {
+			it.each([
+				["with no rules", undefined],
+				["with a deny set for someone else", { policy: "allow", rules: [deny("pd.deep.l2.other")] }]
+			])("Object.keys of the node lists what the Proxy lists now, %s", async (_name, permissions) => {
+				const api = await boot(config, permissions);
+				await api.ally;
+				const node = (await api.pd).deep.l2;
+				expect(node.o).toEqual({ k: 1 });
+				expect(Object.keys(node)).toEqual(["a", "o"]);
+				await api.pd.ctl.drop("o");
+				expect(Object.keys(node)).toEqual(["a"]);
+				expect(await api.ally.keysAt(["pd", "deep", "l2"])).toEqual(["a"]);
+				expect(JSON.parse(JSON.stringify(node))).toEqual({ a: 1 });
+				await api.slothlet.shutdown();
+			});
+		});
+
 		describe("an error a module's own code throws surfaces, whatever code it carries", () => {
 			// The node is loaded before the trap is armed, so lazy mode builds it as eager does, and the trap's error is met when a
 			// reader asks, not while the node is being built.
@@ -1018,6 +1036,7 @@ describe.each(CONFIGS)(
 				}
 			};
 
+			// A guard: the serialization already surfaced the error before this round, so this row is not one of the red ones.
 			it("surfaces from a parent's serialization, for the host and an allowed reader, when a member's key listing throws", async () => {
 				const api = await boot(config);
 				await api.ally;
@@ -1028,13 +1047,12 @@ describe.each(CONFIGS)(
 				await api.slothlet.shutdown();
 			});
 
-			it("does not throw from an allowed reader's inspection of the parent whose member's key listing throws, as plain util.inspect does not", async () => {
+			it("does not throw from an allowed reader's inspection of the parent whose member's key listing throws, and shows the member without its members", async () => {
 				const api = await boot(config);
 				await api.ally;
 				await armed(api, async () => {
 					const shown = await api.ally.inspectAt(["thparent"]);
-					expect(shown).not.toEqual("Error");
-					expect(shown).toContain("x: 1");
+					expect(shown).toEqual("{ x: 1, inner: Proxy({ a: 1 }) }");
 				});
 				await api.slothlet.shutdown();
 			});
