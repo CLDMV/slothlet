@@ -609,3 +609,52 @@ describe.each(CONFIGS)(
 		}, 300_000);
 	}
 );
+
+/**
+ * The release probe for a held re-pointed child: it runs alone with `--expose-gc` and the dev condition, from a
+ * temp copy of the fixture (the probe rewrites the fixture's file, and the copy keeps the committed one intact).
+ */
+const COLLECTED_FIXTURE = path.resolve(
+	path.dirname(fileURLToPath(import.meta.url)),
+	"../../../../api_tests/api_test_reload_kept_collected"
+);
+const COLLECTED_ROOT = path.join(process.cwd(), "tmp", "reload-kept-collected");
+const COLLECTED_PROBE = path.join(COLLECTED_ROOT, "collected.mjs");
+
+describe("a held re-pointed child releases the replaced wrapper's module-object records (#1302)", () => {
+	beforeAll(() => {
+		rmSync(COLLECTED_ROOT, { recursive: true, force: true });
+		mkdirSync(path.dirname(COLLECTED_ROOT), { recursive: true });
+		cpSync(COLLECTED_FIXTURE, COLLECTED_ROOT, { recursive: true });
+	});
+
+	afterAll(() => {
+		rmSync(COLLECTED_ROOT, { recursive: true, force: true });
+	});
+
+	it.each(["async", "live"])(
+		"lazy %s: the replaced wrapper is collected once the reference is dropped",
+		(runtime) => {
+			const run = spawnSync(process.execPath, ["--expose-gc", "--conditions=slothlet-dev", COLLECTED_PROBE, runtime, "lazy"], {
+				encoding: "utf8",
+				timeout: 60_000
+			});
+			expect(run.stderr).toBe("");
+			// The re-point's contract is to release what an invalidation releases; at the record level that is the
+			// replaced wrapper's module-object records. In this lazy shape no node fronts the module object (a lazy
+			// node is built before its file loads), so the release has no record to give up here and the wrapper is
+			// collected however the release answers — measured: with the release itself stubbed the wrapper is
+			// collected all the same, and in eager mode the replaced tree stays answering for the orphaned reference
+			// on both paths alike. The row therefore guards that the kept node is dropped; a row that fails on a
+			// mutant with the release deleted needs the module-object map read, which no exported surface offers yet.
+			// The module object itself is registered and reported but not asserted: the
+			// loader keeps it. The old plain object members (box, its inner, the old direct export) are kept on both
+			// paths — the re-point and the invalidation retain them alike — so that pre-existing retention is its own
+			// item, not this row's assertion.
+			const report = run.stdout.trim().split(/\s+/);
+			const released = report.find((part) => part.startsWith("released:"))?.slice("released:".length) ?? "";
+			expect(released.split(",")).toContain("wrapper");
+		},
+		70_000
+	);
+});

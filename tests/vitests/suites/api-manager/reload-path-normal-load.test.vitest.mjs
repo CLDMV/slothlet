@@ -7,9 +7,9 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-25T20:10:22-08:00 (1798258222)
+ *	@Last modified time: 2027-01-01T21:35:51-08:00 (1798868151)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -426,7 +426,7 @@ for (const { config, name } of CONFIGS) {
 			const root = makeTestTmpDirSync("reload-path-normal-load");
 			roots.push(root);
 			writeFiles(root, files);
-			const apiConfig = { ...config.api, mutations: { add: true, remove: true, reload: true } };
+			const apiConfig = { ...config.api, mutations: { add: true, remove: true, reload: true, freeze: true } };
 			const api = await slothlet({ ...config, base: root, silent: true, api: apiConfig });
 			instances.push(api);
 			return { api, root };

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T13:53:51-08:00 (1798840431)
+ *	@Last modified time: 2027-01-01T21:35:51-08:00 (1798868151)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -9754,6 +9754,10 @@ export class ApiManager extends ComponentBase {
 
 		// The reload starts a new generation for this module's loads (#1041).
 		this.slothlet[GENERATION_EPOCH] = (this.slothlet[GENERATION_EPOCH] ?? 0) + 1;
+		// The reload replaces the module's own registrations: what its getters ran, or what a caller was told about
+		// its unread getters, holds no more (#1606) — a reload of a path inside the module replaces them the same as
+		// a reload of the module does.
+		this.slothlet.handlers.ownership?.noteModuleLoad?.(moduleID);
 		const ownership = this.slothlet.handlers.ownership;
 		const unitPath =
 			plan.target.length > 0 ? ArrayMethods.join(concatLists(endpointParts, [plan.target[0]]), ".") : atRoot ? "." : entry.endpoint;
@@ -9853,6 +9857,23 @@ export class ApiManager extends ComponentBase {
 			freshWrapper.____slothletInternal.mode === "lazy" &&
 			!freshWrapper.____slothletInternal.state.materialized &&
 			typeof freshWrapper.____slothletInternal.materializeFunc === "function";
+		// What the re-arm keeps on the node: the keys the unit's build left out of the level, and every member that
+		// is not this reload's own to take — one another module contributes or holds, which a reload of the module
+		// leaves standing (#1449). Only the module's own members are re-armed with the fresh build.
+		const keepKeys = new Set();
+		if (plan.keep != null) SetMethods.forEach(plan.keep, (key) => SetMethods.add(keepKeys, key));
+		const reArmPath = ArrayMethods.join(targetParts, ".");
+		for (let ofIndex = 0, ofList = Reflect.ownKeys(wrapper); ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
+			if (isFrameworkReservedKey(key) || SetMethods.has(keepKeys, key)) continue;
+			const descriptor = Objects.getOwnPropertyDescriptor(wrapper, key);
+			const child = descriptor !== undefined && "value" in descriptor ? resolveWrapper(descriptor.value) : null;
+			if (child === null) continue;
+			if (
+				this._rootKeyContribution(child, `${reArmPath}.${String(key)}`, scope.reloadGroup, scope.ownershipBefore, scope.placement) !== "own"
+			)
+				SetMethods.add(keepKeys, key);
+		}
 		// A frozen or sealed node cannot be reset in place, so it takes the rebuild as eager mode applies it (#1302).
 		if (plan.kind === "folder" && isLazyFresh && Reflect.isExtensible(existing)) {
 			wrapper.___resetLazy(
@@ -9860,7 +9881,9 @@ export class ApiManager extends ComponentBase {
 				freshWrapper.____slothletInternal.memberNames,
 				freshWrapper.____slothletInternal.entryFolders,
 				freshWrapper.____slothletInternal.soleEntry,
-				freshWrapper.____slothletInternal.selfFile
+				freshWrapper.____slothletInternal.selfFile,
+				false,
+				keepKeys
 			);
 			freshWrapper.___invalidate();
 			// A callable node loads whatever the files give it now: a namespace takes the shell a fresh load builds (#1449).
@@ -9886,7 +9909,7 @@ export class ApiManager extends ComponentBase {
 					freshWrapper.____slothletInternal.soleEntry,
 					freshWrapper.____slothletInternal.selfFile,
 					false,
-					plan.keep
+					keepKeys
 				);
 				freshWrapper.___invalidate();
 				// A callable node loads whatever the files give it now: a namespace takes the shell a fresh load builds (#1449).

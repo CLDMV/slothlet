@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T17:05:10-08:00 (1798851910)
+ *	@Last modified time: 2027-01-01T21:35:51-08:00 (1798868151)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -3779,13 +3779,16 @@ export function MaterializeLayer(Base) {
 				for (let index = 0, list = mapEntriesToArray(changed); index < list.length; index++) {
 					const key = list[index][0];
 					const member = list[index][1];
-					// A lazy node answers a function's own `name` and `length` as the reloaded file's value holds them: the deletion of
-					// either is not carried onto the value the reload loaded, so the node lists what a fresh load lists.
+					// A lazy node answers a function's own built-in `name` and `length` as the reloaded file's value holds
+					// them: the deletion of one the fresh value holds as the language gave it is not carried onto the value
+					// the reload loaded, so the node lists what a fresh load lists. A name the file provides (a static, a
+					// definition beside the function) is a member like any other, and its deletion is carried (#1449).
 					if (
 						member === null &&
 						this.____slothlet.config?.mode === "lazy" &&
 						typeof impl === "function" &&
-						(key === "name" || key === "length")
+						(key === "name" || key === "length") &&
+						isBuiltinOf(impl, key, heldMemberDescriptor(this, key))
 					)
 						continue;
 					// A deletion the fresh value does not carry is spent (#1427): the file dropped the member, so nothing

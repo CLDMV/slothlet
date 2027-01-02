@@ -397,15 +397,27 @@ export class ApiCacheManager extends ComponentBase {
 		 */
 		const narrowLevel = (level, rest, route, levelKey, atRoot) => {
 			const key = rest[0];
+			// The level's self-named file: the one named like the level's own folder (at the module's root, like the
+			// mount's last segment). Its exports land on the level's node, and one of them may be the key the route
+			// goes through or the unit's target — the folder node merges with it, so a build that leaves the file out
+			// makes the node only in part (#1449).
+			const selfName = levelKey ?? (atRoot ? mountLeaf : null);
+			const selfNamed = (file) => selfName !== null && keyOf(file.name) === selfName;
 			const dir = ArrayMethods.find(level.directories, (candidate) => keyOf(candidate.name) === key);
 			if (dir && rest.length === 1) {
 				plan = { kind: "folder", target: concatLists(route, [key]), keep: new Set() };
-				return { files: filterList(level.files, (file) => keyOf(file.name) === key), directories: [dir] };
+				return {
+					files: filterList(level.files, (file) => keyOf(file.name) === key || selfNamed(file)),
+					directories: [dir]
+				};
 			}
 			if (dir) {
 				// Dropping the level's files must not turn it into the same-named wrapper it is not.
 				const keepFiles = level.files.length > 0 && levelKey !== null && keyOf(dir.name) === levelKey;
-				return { files: keepFiles ? level.files : [], directories: [narrowDir(dir, copyList(rest, 1), concatLists(route, [key]))] };
+				return {
+					files: keepFiles ? level.files : filterList(level.files, selfNamed),
+					directories: [narrowDir(dir, copyList(rest, 1), concatLists(route, [key]))]
+				};
 			}
 			if (wholeLevel) {
 				plan = { kind: "folder", target: route, keep: new Set() };

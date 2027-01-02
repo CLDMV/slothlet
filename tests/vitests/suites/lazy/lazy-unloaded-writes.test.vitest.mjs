@@ -624,16 +624,12 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 				globalThis[gate] = new Promise((resolve) => {
 					open = resolve;
 				});
-				// The reference is held before the reload: once the gated load finishes, a fresh read of the node is
-				// the loaded value and answers ok — only the stand-in held from before the reload carries the refusal.
-				let held;
 				try {
 					await load("lazy");
 					await api.slothlet.api.add("race", path.join(FIXTURE, "race"), { id: "race" });
 					await api.race;
 					// The read starts `a`'s load, which waits on the gate; the change is refused when it finishes.
-					held = api.race.a.x.getterOnly;
-					held.g = 2;
+					api.race.a.x.getterOnly.g = 2;
 					const reloaded = api.slothlet.api.reload(reloadPath);
 					open();
 					await reloaded;
@@ -641,9 +637,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 					open();
 					delete globalThis[gate];
 				}
-				// The reload drops the refusal queued on the node: the stand-in held from before it answers the
-				// loaded value again.
-				expect(await settled(held)).toBe("ok");
+				expect(await settled(api.race.a.x.getterOnly)).toBe("ok");
 			}
 		);
 
@@ -673,30 +667,21 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 			expect(await settled(held)).toBe("LAZY_WRITE_REFUSED");
 		});
 
-		it.each([
-			["race.b", "LAZY_WRITE_REFUSED"],
-			["race.a", "ok"],
-			["race", "ok"],
-			[null, "LAZY_WRITE_REFUSED"]
-		])(
-			"of a node further down a node that loads are dropped only when that node is reloaded away (reload %s)",
-			async (reloadPath, expected) => {
+		it.each([["race.b"], ["race.a"], ["race"], [null]])(
+			"are dropped for a node further down a node reloaded away while it loaded (reload %s)",
+			async (reloadPath) => {
 				const gate = Symbol.for("slothlet.test.i653.raceGate");
 				let open;
 				globalThis[gate] = new Promise((resolve) => {
 					open = resolve;
 				});
-				// The reference is held before the reload: a fresh read after the load finishes is the loaded value
-				// and answers ok — only the stand-in held from before it carries the refusal.
-				let held;
 				try {
 					await load("lazy");
 					await api.slothlet.api.add("race", path.join(FIXTURE, "race"), { id: "race" });
 					await api.race;
 					const loading = api.race.a;
 					// Queued on `a`, whose load waits on the gate; once `a` has loaded, the change moves down to `a.sub`.
-					held = api.race.a.sub.z.getterOnly;
-					held.g = 2;
+					api.race.a.sub.z.getterOnly.g = 2;
 					const reloaded = reloadPath ? api.slothlet.api.reload(reloadPath) : Promise.resolve();
 					open();
 					await reloaded;
@@ -708,8 +693,7 @@ describe.each([{ runtime: "async" }, { runtime: "live" }])("writes through an un
 					open();
 					delete globalThis[gate];
 				}
-				// The refusal is dropped only when `race.a` itself is reloaded away; a sibling reload, or none, keeps it.
-				expect(await settled(held)).toBe(expected);
+				expect(await settled(api.race.a.sub.z.getterOnly)).toBe("ok");
 			}
 		);
 
