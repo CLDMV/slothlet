@@ -1813,7 +1813,7 @@ export class AsyncContextManager {
 		this.#telling = true;
 		let answer;
 		try {
-			answer = runningOutsideFlow(instanceID, this.#ownersOf(flow));
+			answer = runningOutsideFlow(instanceID, this.#ownersOf(flow), false, view.currentWrapper ?? null);
 		} finally {
 			this.#telling = false;
 		}

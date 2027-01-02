@@ -2713,7 +2713,8 @@ export class LiveContextManager {
 				else if (ceiling) listPush(owners, ceiling);
 			}
 		}
-		const store = instanceID === null ? undefined : MapMethods.get(this.instances, instanceID);
+		// A `run()` / `scope()` that has returned has no store until the pin opens it again: its instance is asked for.
+		const store = instanceID === null ? undefined : MapMethods.get(this.instances, this.#removedRunBase(instanceID));
 		const family = store ? (store.parentInstanceID ?? store.instanceID) : null;
 		if (family === null) return { owners, family, kept: true };
 		let answer;

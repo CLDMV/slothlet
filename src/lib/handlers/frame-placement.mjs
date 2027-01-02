@@ -4619,10 +4619,12 @@ function framesOf(frames) {
  * @param {Array<object>} leaves - The leaves of the frame's file.
  * @param {{path: string, line: string, lineNumber?: number|null, columnNumber?: number|null}} frame - The frame.
  * @param {Iterable<object>} [outer] - The frames further out, innermost first.
+ * @param {object|null} [told=null] - The leaf the code's stretch was told as before, for a job it made: where it is a leaf
+ *   of the file and no frame names one, the code carries on as that leaf.
  * @returns {Array<object>} The one leaf, or every leaf.
  * @private
  */
-function runtime_narrowToLeaf(leaves, frame, outer = []) {
+function runtime_narrowToLeaf(leaves, frame, outer = [], told = null) {
 	if (leaves.length < 2 || !frame?.lineNumber || !frame.columnNumber) return leaves;
 	// The file the frame runs from: a lazy folder's node indexed at its only file has the folder as its own path.
 	const filePath = (
@@ -4636,11 +4638,14 @@ function runtime_narrowToLeaf(leaves, frame, outer = []) {
 	let best = runtime_leafHolding(leaves, source, frame);
 	if (!best) {
 		for (const further of framesOf(outer)) {
+			// Node's own code between the two (a resource's scope, an emitter) runs what the code beyond it gave it.
+			if (!further.async && StringMethods.startsWith(further.path, "node:") && runtime_isNodeScript(further)) continue;
 			if (!runtime_sameFileFrame(further, frame)) break;
 			if ((best = runtime_leafHolding(leaves, source, further))) break;
 		}
 	}
 	if (best) return [best];
+	if (told !== null && ArrayMethods.includes(leaves, told)) return [told];
 	return runtime_fileModuleOf(leaves);
 }
 
@@ -5238,9 +5243,11 @@ function frameDefiner(running = null) {
  * @param {boolean} [making=false] - Whether the code is told as it makes an async resource (from an async hook's
  *   `init`): Node's own frames that make the resource (a timer's, an immediate's, a microtask's) sit above the code
  *   that asked for it, and are not where a job began.
+ * @param {object|null} [told=null] - The leaf the code running was told as before, outside the flow (see
+ *   `runtime_narrowToLeaf`).
  * @internal
  */
-function runningOutsideFlow(instanceID, owners, making = false) {
+function runningOutsideFlow(instanceID, owners, making = false, told = null) {
 	const reference = MapMethods.get(LIVE_INSTANCES, instanceID);
 	const slothlet = reference ? WeakRefMethods.deref(reference) : null;
 	if (!slothlet) return null;
@@ -5359,14 +5366,14 @@ function runningOutsideFlow(instanceID, owners, making = false) {
 	// The leaf the code running is, read as code run while no call runs is read.
 	const trace = { ranOut: false };
 	const near = runtime_captureFrames(24);
-	let definer = runtime_definerAt(near, instanceID, trace, false);
+	let definer = runtime_definerAt(near, instanceID, trace, false, told);
 	// A capture that ended before the walk could say (the module's frame lies past the frames of slothlet's own, or what
 	// places it does) is read further, as the frames above are: a stack read to the end says who the code is, and one
 	// that is cut off again stays as read.
 	if (near.truncated && trace.ranOut) {
 		const farTrace = { ranOut: false };
 		const far = runtime_captureFrames(FAR_FRAMES);
-		const further = runtime_definerAt(far, instanceID, farTrace, false);
+		const further = runtime_definerAt(far, instanceID, farTrace, false, told);
 		if (!far.truncated || !farTrace.ranOut) definer = further;
 	}
 	return { outside: true, reader: definer?.wrapper?.____slothlet === slothlet ? definer.wrapper : null, begun: answer.begun === true };
@@ -5430,10 +5437,11 @@ function runtime_siteCount(_error, callSites) {
  *   past the last frame with nothing decided, or placing the code on its leaf needed frames past the last one.
  * @param {boolean} [withCallers=true] - Whether to work out the definer's `callers`, which a caller that reads only the definer's
  *   own leaf leaves out (the walk over the frames further out is the costly part).
+ * @param {object|null} [told=null] - The leaf the code was told as before (see {@link runtime_narrowToLeaf}).
  * @returns {{wrapper: object, callers: Array<object>}|{leaves: Array<object>, callers: Array<object>}|{unplaced: true, shared?: true}|null} The definer.
  * @private
  */
-function runtime_definerAt(frames, running, trace = null, withCallers = true) {
+function runtime_definerAt(frames, running, trace = null, withCallers = true, told = null) {
 	let index = -1;
 	// The helper file of an instance the innermost code runs in, while the walk looks for the leaf that called it.
 	let helper = null;
@@ -5478,7 +5486,8 @@ function runtime_definerAt(frames, running, trace = null, withCallers = true) {
 		const narrowed = runtime_narrowToLeaf(
 			leaves,
 			frame,
-			trace === null ? runtime_framesAfter(frames, index) : runtime_watchEnd(runtime_framesAfter(frames, index), trace)
+			trace === null ? runtime_framesAfter(frames, index) : runtime_watchEnd(runtime_framesAfter(frames, index), trace),
+			told
 		);
 		// The leaves whose code is further out on the stack ran this code: with no call to say who the caller is,
 		// they are its callers, so a module running another's code from a timer of its own does not count as the host.
