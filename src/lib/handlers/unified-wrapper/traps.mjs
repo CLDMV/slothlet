@@ -7,9 +7,9 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-30T16:04:32-08:00 (1798675472)
+ *	@Last modified time: 2027-01-01T22:32:13-08:00 (1798871533)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -3271,12 +3271,17 @@ export function TrapsLayer(Base) {
 							// which the walk leaves to the gated read it makes as its module, and the view decides each key by path.
 							if (extract) return WALK_CODE;
 							// The read below asks the Proxy for the member, and its get trap is the module's code (#1523):
-							// when the state does not answer the member held, it may be one the module added to its own
-							// target since the state was made, so a reader the rules refuse for the member is held before
-							// the ask, and the refusal runs none of them (see refuseClosedProxyMember). A member the state
-							// answers held reads through the membrane's settled copy, with none of the Proxy's traps run,
-							// and is gated after as it was.
-							if (settledProxyMember(wrapperInternal.impl, prop) !== true) refuseClosedProxyMember(wrapper, prop, kept);
+							// a member the state answers absent is answered from the record here, with none of the module's
+							// traps run to relearn it and none of its values handed out: the member reads as `undefined`,
+							// as it does on a plain object, and its path is not decided at all — the rules never decide a
+							// read of nothing (#1523). A member the state answers held reads through the membrane's settled
+							// copy, with none of the Proxy's traps run, and is gated after as it was. When the state does
+							// not answer the member held, it may be one the module added to its own target since the state
+							// was made, so a reader the rules refuse for the member is held before the ask, and the refusal
+							// runs none of them (see refuseClosedProxyMember).
+							const settledProxyMemberState = settledProxyMember(wrapperInternal.impl, prop);
+							if (settledProxyMemberState === false) return undefined;
+							if (settledProxyMemberState !== true) refuseClosedProxyMember(wrapper, prop, kept);
 							// A module's own Proxy answers as that module, whoever reads it (#597). What it hands out is not a node of its
 							// own, so the module's code among it — a method of a class instance behind a composition layer — is checked
 							// as a call of the node before it is handed out (#632).

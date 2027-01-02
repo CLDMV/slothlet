@@ -7,9 +7,9 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-31T18:36:56-08:00 (1798771016)
+ *	@Last modified time: 2027-01-01T22:32:13-08:00 (1798871533)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -134,14 +134,22 @@ describe.each(CONFIGS)("a refused operation on a module's own Proxy runs none of
 		}
 	});
 
-	it("a member the module adds to its own Proxy's target after the state was made is refused with none of its traps", async () => {
+	it("a member the module adds to its own Proxy's target after the state was made is decided on its own and left out", async () => {
 		await load(LATE);
 		await api.reader.capture();
 		const rows = await api.reader.rows();
-		expect(refusalOf(rows.lateJson.answer), "the stale toJSON read is refused").toBe("PERMISSION_DENIED");
-		expect(rows.lateJson.traps, "the stale toJSON read runs no traps").toEqual([]);
-		expect(refusalOf(rows.readLate.answer), "the stale member read is refused").toBe("PERMISSION_DENIED");
-		expect(rows.readLate.traps, "the stale member read runs no traps").toEqual([]);
+		// The member's path alone is denied: no refusal of the whole object. The `toJSON` member is there — the
+		// module put it on its own target before the ask, and the machinery's descriptor ask of the member saw it —
+		// so its read is decided on its own and left out for the reader it is denied to: no value of it is handed
+		// out. Deciding it consults the node, and the consults the ask already runs are the Proxy's get trap, the
+		// module's code — the row counts them. A member that isn't there (`late`, the prototype's `then`) is not
+		// decided at all: the state's word answers it, with none of the Proxy's traps run and none of its values
+		// handed out.
+		expect(refusalOf(rows.lateJson.answer), "the member-denied serialization is not refused").toBe(null);
+		expect(rows.lateJson.traps, "the member read's consults are counted").toEqual(["get:toJSON", "get:toJSON"]);
+		expect(rows.lateJson.answer, "the late toJSON is left out of the serialization").not.toContain("J2");
+		expect(refusalOf(rows.readLate.answer), "the stale member read is not refused").toBe(null);
+		expect(rows.readLate.traps, "the absent member's read runs no traps").toEqual([]);
 		expect(rows.thenAwait.answer, "the awaited node settles, nothing of the module's asked").toBe("object");
 		expect(rows.thenAwait.traps, "the await asks no trap of the Proxy").toEqual([]);
 	});

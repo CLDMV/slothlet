@@ -7,9 +7,9 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-31T18:32:54-08:00 (1798770774)
+ *	@Last modified time: 2027-01-01T22:32:12-08:00 (1798871532)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -1671,6 +1671,18 @@ function refuseClosedProxyMember(wrapper, prop, kept) {
 	if (!pm || !pm.isEnabled()) return;
 	const impl = wrapper.____slothletInternal?.impl;
 	if (!moduleProxyMember(impl)) return;
+	// A reader the rules deny the node itself is refused here, before the Proxy is asked anything (#1523), for
+	// the asks that are operations on the node: the language's conversion probes — `String`'s `Symbol.toPrimitive`,
+	// `toString`, `valueOf`, `JSON.stringify`'s `toJSON` — each of which runs the module's traps. A member ask is
+	// not an operation on the node: it is decided on its own, so a member the node does not hold reads as it does
+	// on the plain object (the state's word answers it, with none of the Proxy's traps run) and a member it holds
+	// is decided by its own member read below.
+	const nodePath = String(wrapper.____slothletInternal?.apiPath ?? "");
+	if (prop === "toString" || prop === "valueOf" || prop === "toJSON" || prop === Symbol.toPrimitive) {
+		const nodeDecision = readGateDecision(wrapper, nodePath, undefined, kept, null, null, "read", true, "none");
+		if (!nodeDecision.allowed)
+			throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: nodeDecision.caller, target: segmentsOf(nodePath) });
+	}
 	const memberPath = memberPathOf(wrapper, prop);
 	// A member the module's own Proxy holds of its own is decided by its member read: a reader whose traps the
 	// rules close for the member is refused here, before the Proxy is asked anything (#1523). The membrane's
@@ -1680,17 +1692,6 @@ function refuseClosedProxyMember(wrapper, prop, kept) {
 		if (!open.allowed) throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: open.caller, target: segmentsOf(memberPath) });
 		return;
 	}
-	// A member the state does not answer held may still be one the module added to its own Proxy's target since
-	// the state was made: the state answers what the stand-in asked, and the module writes its target with none
-	// of those asks (#1523). A reader the rules deny the member's read is refused here all the same, with none
-	// of the Proxy's traps run to learn whether the member is there — refused is the only answer that hands
-	// them nothing, held or not. `then` is not held here: an await of the node settles with it when the Proxy
-	// holds no `then` of its own (DECISION 2), and the then branch answers it from the settled state.
-	if (prop !== "then") {
-		const decision = readGateDecision(wrapper, memberPath, undefined, kept, null, null, "read", true, "none");
-		if (!decision.allowed)
-			throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: decision.caller, target: segmentsOf(memberPath) });
-	}
 	// A module's own Proxy over a function is the node's callable itself (#632): the conversion reads the
 	// language makes of it — `String`'s `Symbol.toPrimitive` and `toString`, `valueOf`, `JSON.stringify`'s
 	// `toJSON` — hand out the node's code or answer nothing, and reading one is held to the call of the node
@@ -1698,7 +1699,6 @@ function refuseClosedProxyMember(wrapper, prop, kept) {
 	// of a node the reader may not call runs nothing of the module's, and refuses as it did (#1540). `then` is
 	// not held here: an await of the node settles with it when the Proxy holds no `then` of its own (DECISION 2).
 	if (typeof impl === "function" && (prop === "toString" || prop === "valueOf" || prop === "toJSON" || prop === Symbol.toPrimitive)) {
-		const nodePath = String(wrapper.____slothletInternal?.apiPath ?? "");
 		const decision = readGateDecision(wrapper, nodePath, undefined, kept, null, null, "call", true, "none");
 		if (!decision.allowed)
 			throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: decision.caller, target: segmentsOf(nodePath) });
