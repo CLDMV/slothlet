@@ -482,6 +482,9 @@ class RunSnapshot extends Domain {
 		this.promises = new WeakMap();
 		/** An object the run's code handed a call as itself → true: the run holds it as itself (see {@link noteHandedIn}). */
 		this.handedIn = new WeakMap();
+		this.kNotes = new WeakMap();
+		this.kId = ++kRuns;
+		this.kHosted = false;
 		this.closed = false;
 		openSnapshots++;
 		// What the run it was opened in holds in its own copies is saved now, as of this run's start: the outer run changes
@@ -528,6 +531,7 @@ export function closeRunSnapshot(snap) {
 	snap.copyList = [];
 	snap.promises = new WeakMap();
 	snap.handedIn = new WeakMap();
+	snap.kNotes = new WeakMap();
 	// The tree the run started on is read through no more once it is closed, and its copies and views reach it (a copy
 	// is keyed to the snapshot that made it, a view reads through it): dropped, so a copy or view something kept holds
 	// does not keep the tree — and with it the instance — alive (#981).
@@ -1545,11 +1549,15 @@ function handedInBy(snap, value) {
  * @returns {*} What the run is handed.
  * @internal
  */
-export function handOutRaw(snap, value) {
+let kRuns = 0;
+/** Scratch: what a reader gets for an object inside a view (set by k-proto). */
+export const kHook = { inner: null };
+const K_ON = ["strict", "file", "place", "module"].includes(globalThis.process?.env?.SLOTHLET_K);
+export function handOutRaw(snap, value, kView = false) {
 	if (snap === null || snap.closed || value === null || typeof value !== "object") return value;
 	// An object the run's code handed a call is the run's as itself: a call that keeps or returns it hands it back as it
 	// was given (`echo(x) === x`, `box(x).x === x`), as plain JavaScript does.
-	if (handedInBy(snap, value)) return value;
+	if (K_ON ? !kView && snap.kHosted && snap.kNotes.get(value)?.host : handedInBy(snap, value)) return value;
 	const known = WeakMapMethods.get(RAW_VIEWS, value);
 	if (known !== undefined) {
 		if (known.snap === snap) return value;
@@ -1901,6 +1909,7 @@ export function viewOf(snap, raw) {
 			const value = Reflect.get(rawContent(snap, raw), prop, on);
 			if (on !== view && value === receiver) return value;
 			if (hidden && typeof value === "function") return privateMethod(view, raw, value);
+			if (kHook.inner !== null && value !== null && typeof value === "object" && Reflect.isExtensible(shell)) return kHook.inner(snap, view, value);
 			return handOutRaw(snap, value);
 		},
 		set: (_t, prop, value, receiver) => {
@@ -1953,7 +1962,8 @@ export function viewOf(snap, raw) {
 				target.length = described.value;
 				return Reflect.getOwnPropertyDescriptor(target, prop);
 			}
-			if ("value" in described) described.value = handOutRaw(snap, described.value);
+			if ("value" in described)
+				described.value = kHook.inner !== null && Reflect.isExtensible(target) ? kHook.inner(snap, view, described.value) : handOutRaw(snap, described.value);
 			// A closed shell holds the copy's members as the copy holds them: the attributes are answered as they stand,
 			// and the shell holds the same ones. While it is open none of the copy's members is fixed on it, so every
 			// descriptor is answered configurable, as a read of a plain object's is.

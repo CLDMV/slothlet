@@ -81,6 +81,7 @@ import { internals as brandRecordInternals } from "#handlers/unified-wrapper/bra
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { handsOutAsModule } from "#handlers/frame-placement";
+import { K, kNodeArgs, kNodeResult } from "#handlers/unified-wrapper/k-proto";
 import { absorbsFrameworkName, isFrameworkInternal, isFrameworkMarkerKey } from "#handlers/framework-internals";
 
 // This file's share of #helpers/builtins-join's internal bindings (taken once, as it loads).
@@ -737,6 +738,7 @@ function checkpointSettled(slothlet, promise) {
 			promise,
 			(value) => {
 				checkpointHandout(slothlet, value);
+				K.returned(value);
 				return value;
 			},
 			undefined,
@@ -4989,11 +4991,21 @@ export function TrapsLayer(Base) {
 					const path = wrapper.____slothletInternal.apiPath;
 					const dot = typeof path === "string" ? StringMethods.lastIndexOf(path, ".") : -1;
 					if (dot < 0 || (typeof path === "string" ? StringMethods.slice(path, dot + 1) : listCopy(path, dot + 1)) !== "toJSON") {
-						if (!anyRunOpen()) return applyTrap(target, thisArg, args);
+						const kOwn = K.mode !== 0 && !K.pass;
+						K.pass = false;
+						if (!anyRunOpen()) {
+							if (!kOwn) return applyTrap(target, thisArg, args);
+							kNodeArgs(wrapper, args, false);
+							const answer = applyTrap(target, thisArg, args);
+							kNodeResult(wrapper, answer, false);
+							return answer;
+						}
+						if (kOwn) kNodeArgs(wrapper, args, true);
 						// While a run is open, the file's exports are saved before its code runs outside every run, and what the
 						// call hands back as itself is saved before the caller has it (see helpers/run-snapshot).
 						wrapper.___checkpointFile();
 						const result = applyTrap(target, thisArg, args);
+						if (kOwn) kNodeResult(wrapper, result, true);
 						if (result !== null && typeof result === "object") {
 							// What an async call settles with is saved before the caller has it, as what a call returns is.
 							if (util.types.isPromise(result)) return checkpointSettled(wrapper.____slothlet, result);
