@@ -100,6 +100,7 @@ let trustedRootOwn,
 	releaseReplacedImplRecords,
 	handedLeafFunctions,
 	frameDefiner,
+	readAtLoadingTopLevel,
 	calledByHost,
 	hostCodeStart,
 	hostStartedByNames,
@@ -911,6 +912,10 @@ function enforceUnloadedCall(wrapper, targetPath, args) {
 /**
  * The rule {@link assertOwnedWrite} applies, for a change at a full api path: the one a loaded node applies to
  * a change to its member, and a lazy stand-in to a change at the path it stands for, before the node has loaded (#653).
+ * When no module's call runs and no run of the host carries the write, a write made while a file's top level runs is
+ * refused as unattributed (#2581): the loading file's top level has no owner of its own to check the write against, on
+ * the live runtime as the async one refuses it, and only the instance written on is asked whether one of its files'
+ * top levels is running.
  *
  * @param {object} wrapper - A wrapper of the instance the change is made in.
  * @param {string[]} parts - Segments of the api path changed.
@@ -943,6 +948,8 @@ function assertOwnedWriteAt(wrapper, parts, by = null, on = null, takesOverNode 
 		// No module's call runs: a module's function the host runs writes by its own module's rules (#1979).
 		const writer = hostRunDefiner(slothlet, false, null, { write: true }, identity);
 		if (writer !== null) return slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, on, takesOverNode, operation);
+		if (readAtLoadingTopLevel(slothlet))
+			throw new wrapper.____SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(ArrayMethods.join(parts, ".")) });
 		return false;
 	}
 	// Code a caller supplied to another module's call writes only where every module it acts for owns (#597).
@@ -3919,6 +3926,7 @@ export function RulesLayer(Base) {
 					checkedStandIn = methods.waiting.checkedStandIn;
 					ACTING_FOR = methods.uw.ACTING_FOR;
 					frameDefiner = methods.uw.frameDefiner;
+					readAtLoadingTopLevel = methods.uw.runtime_readAtLoadingTopLevel;
 					calledByHost = methods.uw.calledByHost;
 					hostCodeStart = methods.uw.hostCodeStart;
 					hostStartedByNames = methods.uw.hostStartedByNames;
