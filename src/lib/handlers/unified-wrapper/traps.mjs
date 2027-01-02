@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-23T16:58:00-08:00 (1798073880)
+ *	@Last modified time: 2026-12-25T10:30:19-08:00 (1798223419)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -718,6 +718,64 @@ function instanceForOwnNode(args, receiver, slothlet, kept) {
 }
 
 /**
+ * The module making a call, told while the call is being made.
+ * @param {object} wrapper - The called node's wrapper.
+ * @returns {object|null} Its wrapper; null for the host.
+ * @private
+ */
+function consumerOf(wrapper) {
+	const { contextManager, instanceID } = wrapper.____slothlet;
+	return contextManager?.getCallerIdentity?.(instanceID)?.currentWrapper ?? null;
+}
+
+/**
+ * How a call's hand-out tells who awaits it (#1369), for the live runtime with permissions on: on Node 24 and earlier
+ * the stack no longer says so once the engine calls `then`, only while it reads it.
+ * @param {object} wrapper - The called node's wrapper.
+ * @returns {{read: function(): (function(): boolean), run: function(function, function(): boolean): *}|null} See
+ *   `deferThenableHandout`; null elsewhere.
+ * @private
+ */
+function thenReaderOf(wrapper) {
+	const { contextManager, instanceID, handlers } = wrapper.____slothlet;
+	if (contextManager?.carriesFlowCaller !== false || handlers?.permissionManager?.isEnabled() !== true) return null;
+	return { read: () => contextManager.thenReader(instanceID), run: (call, ofHost) => contextManager.runReadThen(call, ofHost) };
+}
+
+/**
+ * The flow of whoever is making a call, taken while the call is being made, to run code of the call's hand-out in once
+ * the call has returned (#1369): a module's call keeps that module entered, so code run then is placed as it would be
+ * during the call. A call of the host's enters nothing.
+ *
+ * The call's reactions need it: without it, on Node 24.15's live runtime, a message getter an error hook reads while
+ * reacting to a rejected settlement is taken for the leaf whose `then` rejected, not for the module that wrote it.
+ *
+ * @param {object} wrapper - The called node's wrapper.
+ * @param {object|null} [consumer] - The caller, when already told (see {@link consumerOf}).
+ * @returns {function(function): *} Runs a function in that flow and returns what it returns.
+ * @private
+ */
+function consumerFlowOf(wrapper, consumer = consumerOf(wrapper)) {
+	const { contextManager, instanceID } = wrapper.____slothlet;
+	if (!consumer) return (fn) => fn();
+	return (fn) => {
+		// Kept out of the entered call's own return value, so a thenable `fn` returns is handed on as it is.
+		let answer;
+		contextManager.runInContext(
+			instanceID,
+			() => {
+				answer = fn();
+			},
+			null,
+			[],
+			consumer,
+			true
+		);
+		return answer;
+	};
+}
+
+/**
  * Run a hooked call whose path has around hooks.
  *
  * @param {object} wrapper - The UnifiedWrapper being invoked.
@@ -932,29 +990,29 @@ function runAroundPipeline(wrapper, hookManager, arounds, strategy, thisArg, cal
 		// through hands that view on; one that returns a thenable of its own keeps the immediate
 		// observation the around contract pins (#607), as the chain below observes it.
 		if (isThenableShape(result)) {
-			const deferred = deferThenableHandout(
+			let viewed = true;
+			const handed = deferThenableHandout(
 				result,
 				(value) => settleValue(afterReaction(value)),
 				(error) => {
 					recordAsTarget(error);
 					return settleError(error);
 				},
-				() => {}
+				(then) => {
+					viewed = false;
+					return hookManager.observeThenable(
+						result,
+						afterReaction,
+						recordAsTarget,
+						() => onUnobserved({ type: "function", timestamp: wrapper.____clock.now() }),
+						then
+					);
+				},
+				consumerFlowOf(wrapper),
+				thenReaderOf(wrapper)
 			);
-			if (deferred !== undefined) {
-				deferredHandout = deferred;
-				return deferred;
-			}
-			// A `then` that is a non-writable, non-configurable own property cannot be deferred (a Proxy
-			// must answer it with its own value): react to it now. This is the one read of
-			// `then` left on this path (#1341), and only for that thenable.
-			return hookManager.observeThenable(
-				result,
-				afterReaction,
-				recordAsTarget,
-				() => onUnobserved({ type: "function", timestamp: wrapper.____clock.now() }),
-				result.then
-			);
+			if (viewed) deferredHandout = handed;
+			return handed;
 		}
 		const afterResult = hookManager.executeAfterHooks(path, result, coreArgs, api, ctx, errorSink);
 		return afterResult.modified ? afterResult.result : result;
@@ -3772,15 +3830,20 @@ export function TrapsLayer(Base) {
 								if (typeof queuedThen === "function") return settleThenable(result, fulfilledReaction, rejectedReaction, queuedThen);
 								return fulfilledReaction(result);
 							}
-							if (!hasHooks && !frontsBump && wrapper.____slothlet.config?.hook?.errors !== "suppress") {
-								return result;
-							}
-							const deferred = deferThenableHandout(result, fulfilledReaction, rejectedReaction, () => {});
-							if (deferred !== undefined) return deferred;
-							// A `then` that is a non-writable, non-configurable own property cannot be deferred (a Proxy
-							// must answer it with its own value): react to it now. This is the one read of
-							// `then` left on this path (#1341), and only for that thenable.
-							return settleThenable(result, fulfilledReaction, rejectedReaction, result.then);
+							// The host's await of it is told as the view's `then` is read, where the runtime cannot tell it later.
+							const reader = thenReaderOf(wrapper);
+							const plain = !hasHooks && !frontsBump && wrapper.____slothlet.config?.hook?.errors !== "suppress";
+							if (plain && reader === null) return result;
+							const consumer = consumerOf(wrapper);
+							if (plain && consumer !== null) return result;
+							return deferThenableHandout(
+								result,
+								fulfilledReaction,
+								rejectedReaction,
+								(then) => settleThenable(result, fulfilledReaction, rejectedReaction, then),
+								consumerFlowOf(wrapper, consumer),
+								reader
+							);
 						}
 
 						// Sync result - execute after hooks (can modify result)

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T13:36:47-08:00 (1797975407)
+ *	@Last modified time: 2026-12-25T11:33:58-08:00 (1798227238)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -2963,8 +2963,9 @@ const MAX_CHAIN = 64;
  * running inside the call may be code those calls handed in, however it got there (bound, behind a getter or a Proxy,
  * nested in data, kept from an earlier call), so it runs under all of them: returning a closure to a module lends that
  * module nothing it can pass on. The one exception is a stand-in slothlet handed to the call's own code and has seen
- * handed nowhere else, run by that code (see {@link outerCallerCeiling}).
- * @param {{parent?: object|null, flagged?: boolean}|null|undefined} record - The call.
+ * handed nowhere else, run by that code (see {@link outerCallerCeiling}). A callback registered inside such a call runs
+ * under the same calls: its record names the call it was registered in (`through`, see {@link handedThrough}).
+ * @param {{parent?: object|null, flagged?: boolean, through?: object|null}|null|undefined} record - The call.
  * @returns {object|ReadonlyArray<object>|null} The suppliers as a ceiling, or null when the call was handed no code
  *   by a module.
  * @internal
@@ -2973,12 +2974,45 @@ const MAX_CHAIN = 64;
  */
 function supplierChainCeiling(record) {
 	const parts = [];
-	for (let current = record, depth = 0; current?.flagged && current.parent && depth < MAX_CHAIN; current = current.parent, depth++) {
+	for (
+		let current = record?.through ?? record, depth = 0;
+		current?.flagged && current.parent && depth < MAX_CHAIN;
+		current = current.parent, depth++
+	) {
 		if (current.parent.wrapper && WeakSetMethods.has(trustedRootOwn.genuineWrappers, current.parent.wrapper))
 			listPush(parts, current.parent.wrapper);
 		if (current.parent.ceiling) listPush(parts, current.parent.ceiling);
 	}
 	return parts.length ? Reflect.apply(combineCeilings, undefined, parts) : null;
+}
+
+/**
+ * The call whose suppliers a callback registered in a call stays held to (see {@link supplierChainCeiling}): the call
+ * itself when a module handed it code, or the one a callback running now was registered in. The async runtime's store
+ * carries that call into the callback; the live runtime keeps it on the callback's record.
+ * @param {{parent?: object|null, flagged?: boolean, through?: object|null}|null|undefined} record - The call that registers.
+ * @returns {object|null} The call, or null when no module handed it code.
+ * @internal
+ */
+function handedThrough(record) {
+	return record?.through ?? (record?.flagged && record.parent ? record : null);
+}
+
+/**
+ * Whom code in a flow a module's call started is held to (#1369): that call's leaf, the ceiling it carried, and the calls
+ * that handed code down to it, as for any other module's code inside the call. The leaf's own code answers for the leaf
+ * alone, and code of a call that handed it down for that call and the leaf, as {@link resolveSupplier} has it.
+ * @param {{wrapper: object, ceiling?: object|ReadonlyArray<object>|null}} starter - The call's record.
+ * @param {object|null} who - The leaf whose code is running.
+ * @returns {object|ReadonlyArray<object>|null} The ceiling.
+ * @internal
+ */
+function flowStarterCeiling(starter, who) {
+	const chain = supplierChainCeiling(starter);
+	const told =
+		who === starter.wrapper ||
+		(starter.wrapper.____slothlet?.config?.permissions?.caller?.ceiling !== "chain" && ArrayMethods.includes(ceilingMembers(chain), who));
+	return combineCeilings(starter.wrapper, starter.ceiling ?? null, told ? null : chain);
 }
 
 /**
@@ -5426,7 +5460,8 @@ function runtime_loadIsAtPath(loading, path) {
  * a loading instance (a helper the file imports, evaluated as part of the load) is pinned by a ladder (#1175) —
  * every pending candidate a load of the one file (the same module either way) is that file's load; else the load
  * whose file's import reached the helper first, the first importer the graph recorded, is the load that evaluated it;
- * else one pending load alone reaches it through other files, and is it. `false` when nothing could be told — the
+ * else one pending load alone reaches it through other files, and is it. A frame of a file the instance has already
+ * built leaves from, which no pending load is for, is not the one pending load's code. `false` when nothing could be told — the
  * registration is refused, never guessed (#1175); null when it is not a loading file's code.
  * @param {Iterable<{slothlet: object, filePath: string, moduleID: string|null}>} loads - The loads pending.
  * @returns {object|false|null} The load, false, or null.
@@ -5490,7 +5525,13 @@ function loadOnStack(loads) {
 			);
 			if (own.length) return own[0];
 		}
-		if (sameInstance.length === 1) return sameInstance[0];
+		// One load pending: the frame is that load's, unless it is in a file the instance has already built leaves from
+		// (no pending load is for it, or it would have answered above). Handing such a frame to the one load would be a
+		// guess: the code is a function of one of those leaves, and who it runs as is for the call identity to say. With
+		// several loads pending nothing is guessed: the ladder below names the one whose import reached the file, or
+		// refuses (#1175).
+		if (sameInstance.length === 1)
+			return runtime_loadedFileLeaves(sameInstance[0].slothlet, frame.path, mount).length ? null : sameInstance[0];
 		// Every pending candidate is a load of the one file, for the same mount: the same module either way, so the
 		// file's load stands for the registration, whichever of them the engine is running (#1175).
 		const first = sameInstance[0];
@@ -6884,14 +6925,16 @@ function runtime_isUntaggedCopy(frame) {
  * runtime that cannot tell which call started it (the live runtime). A module's call can start an async function and
  * return without awaiting it: the async runtime's store carries that call into the function's flow, so its rules hold
  * the code however long it runs. The live runtime reads who is calling from the calls in flight, and once the call
- * that started the flow has returned no frame says which module that was. Unless the flow is the host's own (the host's
- * code is what awaits it), any module could have started it, so every one of them has to allow what the code does,
- * along with its definer: with nothing denied the code runs as before, and it is refused where one of them would be.
+ * that started the flow has returned no frame says which module that was. Where the runtime recorded that call, the
+ * flow is held to it, the ceiling it carried and the definer. Without a record, and unless the flow is the host's own
+ * (the host's code is what awaits it), any module could have started it, so every one of them has to allow what the code
+ * does, along with its definer: with nothing denied the code runs as before, and it is refused where one of them would be.
  * Code the host or a package calls synchronously, and a callback Node runs (a timer's, an event's), have their caller's
  * frames below and are left as they are.
  * @param {object|null} definer - The definer {@link runtime_definerAt} read.
  * @param {Iterable<object> & {truncated: boolean}} frames - The frames it read.
- * @returns {object|null} The definer, with every module of its instance among its callers when it is held to them.
+ * @returns {object|null} The definer, with the recorded call's modules, or every module of its instance, among its callers
+ *   when it is held to them.
  * @private
  */
 function runtime_holdDetachedJob(definer, frames) {
@@ -6909,14 +6952,13 @@ function runtime_holdDetachedJob(definer, frames) {
 	const starter = slothlet.contextManager.runningFlowStarter?.() ?? null;
 	const started =
 		starter && WeakSetMethods.has(trustedRootOwn.genuineWrappers, starter.wrapper) && starter.wrapper.____slothlet === slothlet
-			? concatLists([starter.wrapper], ceilingMembers(starter.ceiling ?? null))
+			? ceilingMembers(flowStarterCeiling(starter, definer.wrapper ?? null))
 			: [];
-	const letGo = runtime_jobLetGo(frames, slothlet);
-	if (!letGo && !started.length) return definer;
-	return {
-		...definer,
-		callers: setToArray(setFrom(concatLists(definer.callers, started, letGo ? runtime_instanceLeaves(slothlet) : [])))
-	};
+	// The recorded call says whose flow it is, unless a call is waiting: the code may then be one that call has to answer for.
+	const told = started.length !== 0 && slothlet.contextManager.callsWaiting?.(slothlet.instanceID) !== true;
+	const any = !told && runtime_jobLetGo(frames, slothlet) ? runtime_instanceLeaves(slothlet) : [];
+	if (!started.length && !any.length) return definer;
+	return { ...definer, callers: setToArray(setFrom(concatLists(definer.callers, started, any))) };
 }
 
 /**
@@ -6949,7 +6991,8 @@ function runtime_jobLetGo(frames, slothlet) {
 				// the job: it is no flow a module let go of.
 				if (isFrameworkPath(frame.path) && !frame.evaluated) {
 					if (!frame.async) {
-						outermostOwn = false;
+						// Except where it only calls a hand-out's `then` for code that is not the host's.
+						if (slothlet.contextManager.runsOthersThen?.() !== true) outermostOwn = false;
 						continue;
 					}
 				}
@@ -8523,7 +8566,9 @@ export function internals(consumer) {
 		setModuleNodeResolver,
 		setResultAttributor,
 		stackHoldsInstanceCode,
-		supplierChainCeiling
+		supplierChainCeiling,
+		handedThrough,
+		flowStarterCeiling
 	};
 }
 
@@ -8590,6 +8635,10 @@ const guarded_setHandedOutCheck = guardInternal(setHandedOutCheck, "setHandedOut
 const guarded_setInboundOriginal = guardInternal(setInboundOriginal, "setInboundOriginal", import.meta.url);
 /** @type {typeof handedLeafFunctions} */
 const guarded_handedLeafFunctions = guardInternal(handedLeafFunctions, "handedLeafFunctions", import.meta.url);
+/** @type {typeof handedThrough} */
+const guarded_handedThrough = guardInternal(handedThrough, "handedThrough", import.meta.url);
+/** @type {typeof flowStarterCeiling} */
+const guarded_flowStarterCeiling = guardInternal(flowStarterCeiling, "flowStarterCeiling", import.meta.url);
 /** @type {typeof supplierChainCeiling} */
 const guarded_supplierChainCeiling = guardInternal(supplierChainCeiling, "supplierChainCeiling", import.meta.url);
 /** @type {typeof resolveSupplier} */
@@ -8649,6 +8698,8 @@ export {
 	guarded_setInboundOriginal as setInboundOriginal,
 	guarded_handedLeafFunctions as handedLeafFunctions,
 	guarded_supplierChainCeiling as supplierChainCeiling,
+	guarded_handedThrough as handedThrough,
+	guarded_flowStarterCeiling as flowStarterCeiling,
 	guarded_resolveSupplier as resolveSupplier,
 	guarded_recordInstanceOwner as recordInstanceOwner,
 	guarded_isInstanceOwnerFile as isInstanceOwnerFile,
