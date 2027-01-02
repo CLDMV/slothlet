@@ -7661,9 +7661,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								// names none keeps the value the view reads.
 								fixOnShell(
 									prop,
-									"value" in full && !forked()
-										? { __proto__: null, ...full, value: "value" in descriptor ? descriptor.value : readMember(prop, view) }
-										: full
+									"value" in full ? { __proto__: null, ...full, value: "value" in descriptor ? descriptor.value : readNow(prop) } : full
 								);
 							return made;
 						},
