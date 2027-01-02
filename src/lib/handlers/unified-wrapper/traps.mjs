@@ -347,9 +347,9 @@ let reservedKeysOwn,
 	adoptAccessor,
 	checkedAccessorHalves,
 	ownHalf,
-	isCheckedHalf,
 	unviewedHalf,
-	shellHalf,
+	shellHalves,
+	runHeldHalf,
 	frameworkWrite,
 	givenAsIs,
 	givenViewOn,
@@ -1114,9 +1114,7 @@ function writeModuleObject(wrapper, object, prop, value) {
 	}
 	if ("value" in held) return held.writable === true && Reflect.defineProperty(object, prop, { __proto__: null, value });
 	if (typeof held.set !== "function") return false;
-	// A checking half decides at its call for whoever runs the write (#1470), as a write the node routes
-	// runs it; the module's own half runs as the module's (#597).
-	isCheckedHalf(held.set) ? Reflect.apply(held.set, object, [value]) : wrapper.___runAccessor(held.set, object, [value]);
+	runHeldHalf(wrapper, prop, held.set, object, [value]);
 	return true;
 }
 
@@ -1334,10 +1332,7 @@ function writeOnReceiver(wrapper, target, prop, value, receiver) {
 	if (accessor && accessor.proxy !== true) {
 		if (typeof accessor.descriptor.set !== "function") return false;
 		assertOwnedWrite(wrapper, prop);
-		// The half that is about to run decides how it runs: a checking half of another node or member runs
-		// directly, as whoever writes, and a fresh half or an adopted one runs as the node's module (#1470).
-		if (isCheckedHalf(accessor.descriptor.set)) FunctionMethods.call(accessor.descriptor.set, receiver, value);
-		else wrapper.___runAccessor(accessor.descriptor.set, receiver, [value], false);
+		runHeldHalf(wrapper, prop, accessor.descriptor.set, receiver, [value], false);
 		return true;
 	}
 	const held =
@@ -1950,9 +1945,9 @@ export function TrapsLayer(Base) {
 					adoptAccessor = methods.materialize.adoptAccessor;
 					checkedAccessorHalves = methods.materialize.checkedAccessorHalves;
 					ownHalf = methods.nodes.ownHalf;
-					isCheckedHalf = methods.materialize.isCheckedHalf;
+					runHeldHalf = methods.materialize.runHeldHalf;
 					unviewedHalf = methods.materialize.unviewedHalf;
-					shellHalf = methods.materialize.shellHalf;
+					shellHalves = methods.materialize.shellHalves;
 					frameworkWrite = methods.framework.write;
 					givenAsIs = methods.given.asIs;
 					givenViewOn = methods.given.viewOn;
@@ -4297,7 +4292,7 @@ export function TrapsLayer(Base) {
 						// or re-halved, and the decision of a half it hands out rides on the gates the node's own read and
 						// write of the member make. The engine's own check of a definition is answered the member as the
 						// target holds it, so a description given back stays the definition it was.
-						return engineCheck || ownDesc.configurable === false ? ownDesc : checkedAccessorHalves(wrapper, prop, ownDesc);
+						return engineCheck || asHeld || ownDesc.configurable === false ? ownDesc : checkedAccessorHalves(wrapper, prop, ownDesc);
 					}
 
 					// #446 (general form of #443): the branches below surface a property from the wrapper or the
@@ -4340,7 +4335,8 @@ export function TrapsLayer(Base) {
 							const described = virtualizeDescriptor(desc);
 							// The halves the description holds are the ones that decide at their call (#1470): a half a module takes
 							// from it checks who runs it, as the read and the assignment of the member are held to whoever makes them.
-							if (!("value" in described)) return checkedAccessorHalves(wrapper, prop, described);
+							// A view asking for the member as it is held (every read of a module does, to tell a fixed one) takes no half.
+							if (!("value" in described)) return asHeld ? described : checkedAccessorHalves(wrapper, prop, described);
 							// A primitive member is held as a node of its own; its description holds the primitive, as a read of
 							// the member answers it.
 							const heldNode = resolveWrapper(described.value);
@@ -4465,8 +4461,10 @@ export function TrapsLayer(Base) {
 						// A member that is the node's own function, or an ancestor's, is described holding that node, as reading it gives.
 						const cycle = implDescriptor && "value" in implDescriptor ? nodeInCycle(wrapper, implDescriptor.value) : null;
 						if (cycle !== null) return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: cycle.___createProxy() });
-						if (implDescriptor !== null)
-							return virtualizeDescriptor(checkedAccessorHalves(wrapper, prop, describeImplMember(wrapper, implDescriptor)));
+						if (implDescriptor !== null) {
+							const held = describeImplMember(wrapper, implDescriptor);
+							return virtualizeDescriptor(asHeld ? held : checkedAccessorHalves(wrapper, prop, held));
+						}
 					}
 
 					return undefined;
@@ -5858,17 +5856,12 @@ export function TrapsLayer(Base) {
 							// through the node) is described by halves of the framework's own, and is the data it reads.
 							const isNodeAccessor = !isArrayAccessor && !("value" in descriptor) && (ownHalf(descriptor.get) || ownHalf(descriptor.set));
 							if (isNodeAccessor) {
-								// The shell holds the half with no taker (see HOST_TAKE_KEY in materialize), since a fixed member names
-								// one function for everyone: the half it holds decides for whoever runs it, never for the take that
-								// closed the node — the take's own half would answer the sealed member as the closer's read for every
-								// reader after it (#1470). The half is built around the one the node holds, which a checking half of
-								// this node's member stands for; a half of another node or member runs inside it as it holds. With
-								// the permission system off the member is held as the node holds it, as closing it does.
+								const held = shellHalves(wrapper, key, descriptor);
 								Reflect.defineProperty(target, key, {
 									__proto__: null,
-									get: typeof descriptor.get === "function" ? shellHalf(wrapper, descriptor.get, "get", key) : descriptor.get,
-									set: typeof descriptor.set === "function" ? shellHalf(wrapper, descriptor.set, "set", key) : descriptor.set,
-									enumerable: descriptor.enumerable,
+									get: held.get,
+									set: held.set,
+									enumerable: held.enumerable,
 									configurable: true
 								});
 								continue;

@@ -407,26 +407,75 @@ function unviewedHalf(wrapper, prop, half) {
 }
 
 /**
- * The half a closed shell takes for a member's accessor (#1470): the half the node holds, behind the one the
- * description or view that hands it out keeps, taken as one with no taker — the shell's half decides for whoever
- * runs it, as the node's own closing hands one out, so a half the closer kept decides for the closer no longer. A
- * half the node does not hold as its own yet is adopted first (see {@link adoptAccessor}), so a module's raw half
- * runs as the module's, then checked (see {@link checkedAccessorHalf}), so it decides for whoever runs it. With the
- * permission system off, and where no wrapper stands for the node, the half is held as it stands, its view off.
- * @param {object|null} wrapper - The node's wrapper, or null when the shell copies a value no wrapper stands for.
- * @param {Function} half - The half as the description or view holds it, maybe still in its view.
- * @param {"get"|"set"} kind - Which half it is.
+ * An accessor as a closed or fixed member holds it for everyone (#1470): the one place that decides which halves
+ * change. A half of slothlet's own (an adopted one or a checking one) goes back to the half the node holds and is
+ * checked with no taker, so it decides for whoever runs it, never for who closed or fixed the member. A half that is
+ * not slothlet's is one the run wrote itself, since what a module's object holds is adopted where it is read (see
+ * {@link contentHalves}): it stays exactly the function that was written. With the permission system off, and where
+ * no wrapper stands for the node, nothing changes.
+ * @param {object|null} wrapper - The node's wrapper, or null when no wrapper stands for the value.
  * @param {string|symbol} prop - The member's key.
- * @returns {Function} The half the shell takes.
+ * @param {PropertyDescriptor|undefined} described - The member as described, viewed or recorded.
+ * @returns {PropertyDescriptor|undefined} The member to hold: the same object when no half changes.
  * @private
  *
  * @example
- * given.get = shellHalf(wrapper, described.get, "get", key);
+ * Reflect.defineProperty(shell, key, shellHalves(wrapper, key, described));
  */
-function shellHalf(wrapper, half, kind, prop) {
-	const bare = unviewedHalf(wrapper, prop, half);
-	if (!(wrapper?.____slothlet.handlers?.permissionManager?.isEnabled() ?? false)) return bare;
-	return checkedAccessorHalf(wrapper, adoptAccessor(wrapper, { [kind]: bare })[kind], kind, prop, null);
+function shellHalves(wrapper, prop, described) {
+	if (!described || "value" in described || !checksHalves(wrapper)) return described;
+	const held = { __proto__: null, ...described };
+	if (ownHalf(held.get)) held.get = checkedAccessorHalf(wrapper, unviewedHalf(wrapper, prop, held.get), "get", prop, null);
+	if (ownHalf(held.set)) held.set = checkedAccessorHalf(wrapper, unviewedHalf(wrapper, prop, held.set), "set", prop, null);
+	return held;
+}
+
+/**
+ * An accessor read off what a module's object holds, or held when a run started, with its halves adopted as the
+ * node's (see {@link adoptAccessor}), so a run tells it from an accessor the run wrote itself (#1470).
+ * @param {object|null} wrapper - The node's wrapper, or null when no wrapper stands for the value.
+ * @param {PropertyDescriptor|undefined} described - The member as the content holds it.
+ * @returns {PropertyDescriptor|undefined} The member with its halves adopted.
+ * @private
+ *
+ * @example
+ * contentHalves(wrapper, Reflect.getOwnPropertyDescriptor(object, prop));
+ */
+function contentHalves(wrapper, described) {
+	if (!described || "value" in described || !checksHalves(wrapper)) return described;
+	return { __proto__: null, ...described, ...adoptAccessor(wrapper, described) };
+}
+
+/**
+ * Whether the halves of a node's accessors are checked: a wrapper stands for the node and permissions are on.
+ * @param {object|null} wrapper - The node's wrapper.
+ * @returns {boolean} Whether they are.
+ * @private
+ */
+function checksHalves(wrapper) {
+	return wrapper?.____slothlet.handlers?.permissionManager?.isEnabled() ?? false;
+}
+
+/**
+ * Run a half a member holds, as part of an access the node already decided (#1470): the one place that decides how a
+ * held half runs. Its `self` view comes off, and this member's own checking half goes back to the half the node
+ * holds (see {@link unviewedHalf}). What is left is asked, not what was held: a checking half of another node or
+ * member runs directly, for whoever makes the access, and any other half runs as the node's module.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member's key.
+ * @param {Function} half - The half as it is held.
+ * @param {*} receiver - Its `this`.
+ * @param {Array<*>} args - Its arguments.
+ * @param {boolean} [attribute=true] - Whether the answer is attributed to the node, as a call's result is.
+ * @returns {*} What it returned.
+ * @private
+ *
+ * @example
+ * runHeldHalf(wrapper, "total", held.set, object, [value]);
+ */
+function runHeldHalf(wrapper, prop, half, receiver, args, attribute = true) {
+	const held = unviewedHalf(wrapper, prop, half);
+	return isCheckedHalf(held) ? Reflect.apply(held, receiver, args) : wrapper.___runAccessor(held, receiver, args, attribute);
 }
 
 /**
@@ -477,6 +526,26 @@ function checkedAccessorHalves(wrapper, prop, descriptor) {
 	if (typeof descriptor.get === "function") out.get = checkedAccessorHalf(wrapper, unwrapSelfView(adopted.get), "get", prop, taker);
 	if (typeof descriptor.set === "function") out.set = checkedAccessorHalf(wrapper, unwrapSelfView(adopted.set), "set", prop, taker);
 	return out;
+}
+
+/**
+ * An accessor a run's record holds, as its reader is handed it (#1470): a half of slothlet's own decides at its call
+ * as every described half does (see {@link checkedAccessorHalves}), and one the run wrote stays as it was written.
+ * @param {object|null} wrapper - The node's wrapper, or null when no wrapper stands for the value.
+ * @param {string|symbol} prop - The member's key.
+ * @param {PropertyDescriptor} recorded - The member as the record holds it.
+ * @returns {PropertyDescriptor} The member to describe.
+ * @private
+ *
+ * @example
+ * recordedHalves(wrapper, "total", entry.descriptor);
+ */
+function recordedHalves(wrapper, prop, recorded) {
+	const ourGet = ownHalf(recorded.get);
+	const ourSet = ownHalf(recorded.set);
+	if (wrapper === null || (!ourGet && !ourSet)) return recorded;
+	const checked = checkedAccessorHalves(wrapper, prop, recorded);
+	return { __proto__: null, ...recorded, ...(ourGet ? { get: checked.get } : null), ...(ourSet ? { set: checked.set } : null) };
 }
 
 /**
@@ -1188,10 +1257,11 @@ export function MaterializeLayer(Base) {
 					adoptAccessor,
 					checkedAccessorHalves,
 					checkedAccessorHalf,
-					isCheckedHalf,
-					nodeOriginalHalf,
 					unviewedHalf,
-					shellHalf,
+					shellHalves,
+					contentHalves,
+					recordedHalves,
+					runHeldHalf,
 					adoptArrayIntegrity,
 					syncArrayIntegrity,
 					checkpointLoaded
