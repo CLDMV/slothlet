@@ -23,7 +23,7 @@
  *  enforceCodeMember (rules), functionOf (views), hasOwn (views), hasOwnMember (rules), memberHoldsCode (rules),
  *  memberPathOf (membrane), moduleKey (nodes), moduleObjectOf (nodes), nodeAtPath (nodes), nodeWrapperOf (nodes),
  *  prototypeChain (nodes), prototypeHandleOf (nodes), readGateDecision (rules), readsNothingBeneath (rules),
- *  recordedPrototype (run), resolveEnforcedCaller (rules), sameLookup (nodes), searchBudget (membrane), searchDepth
+ *  recordedPrototype (run), runAsMaker (run), resolveEnforcedCaller (rules), sameLookup (nodes), searchBudget (membrane), searchDepth
  *  (membrane), startPrototypes (run).
  * @module @cldmv/slothlet/handlers/unified-wrapper/values
  * @internal
@@ -191,7 +191,8 @@ let trustedRootOwn,
 	definesOnInstance,
 	liveReceiver,
 	runStoredViewFor,
-	runSelfDelegated;
+	runSelfDelegated,
+	runAsMaker;
 /** The proxy registry's accessors (see `Values.#proxyRegistry`), set when the class is defined. */
 let registeredWrapper, isRegisteredProxy, registerProxy;
 let isClassInstance;
@@ -2233,23 +2234,24 @@ function isModuleProxy(value) {
 /**
  * The module's own Proxy an impl stands for, past every composition layer the build put over it and the stand-in a
  * handed-out Proxy is — a node fronting one looked through as well — for an object, an array or a function target
- * alike (#2061). Null for any other impl. Nothing of the Proxy's runs: only slothlet's own records are read, as a
- * print reads.
+ * alike (#2061), with the node its code runs as: the one its stand-in was made for, or the given one for a Proxy held
+ * as it is. Null for any other impl. Nothing of the Proxy's runs: only slothlet's own records are read, as a print reads.
  * @param {*} impl - The impl to peel.
- * @returns {object|Function|null} The Proxy, or null.
+ * @param {object} wrapper - The node's wrapper.
+ * @returns {{proxy: object|Function, owner: object}|null} The Proxy and whose it is, or null.
  * @private
  *
  * @example
- * moduleProxyBehind(moduleProxyOver({ n: 0 })); // the Proxy
- * moduleProxyBehind(layerOver(moduleProxyOver({ n: 0 }))); // the Proxy under the layer
+ * moduleProxyBehind(moduleProxyOver({ n: 0 }), wrapper).proxy; // the Proxy
+ * moduleProxyBehind(layerOver(moduleProxyOver({ n: 0 })), wrapper).proxy; // the Proxy under the layer
  */
-function moduleProxyBehind(impl) {
+function moduleProxyBehind(impl, wrapper) {
 	if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return null;
 	let at = impl;
 	while (isCompositionLayer(at)) at = layerUnderlying(at);
-	if (isModuleProxy(at)) return at;
+	if (isModuleProxy(at)) return { proxy: at, owner: wrapper };
 	const record = WeakMapMethods.has(STAND_IN_RECORDS, at) ? WeakMapMethods.get(STAND_IN_RECORDS, at) : null;
-	return record !== null && isModuleProxy(record.original) ? record.original : null;
+	return record !== null && isModuleProxy(record.original) ? { proxy: record.original, owner: record.owner } : null;
 }
 
 /**
@@ -3283,31 +3285,269 @@ function textAnswer(wrapper, args, produce) {
 	}
 }
 
+/** What reads the options a print of Node's takes when it is given none, which a module can change; null in a host without them. */
+const INSPECT_DEFAULTS = isNode ? capturedDescriptor(Processes.getBuiltinModule("node:util").inspect, "defaultOptions").get : null;
+
+/** The object behind each module's Proxy, once found: it never changes. */
+const PROXY_TARGETS = new WeakMap();
+
+/** What {@link proxyTargetOf} answers for a revoked Proxy, which has no object behind it. */
+const REVOKED_TARGET = Objects.freeze({ __proto__: null });
+
 /**
- * What the host is shown for a node over a module's own Proxy (#2061): the text plain JavaScript prints for the Proxy,
- * which runs none of its traps, followed by the members the node holds beside it (a named export, a module added below
- * the node). It is text, so whoever the ask is taken for, the Proxy is not handed out. The print is slothlet's own
- * `util.inspect`: an `inspect` the caller passes to the hook is never given the Proxy.
- * @param {object} wrapper - The node's wrapper.
+ * The object behind a module's own Proxy, found without running a trap or a print hook. The engine's print walks that
+ * object, not the Proxy, and calls `stylize` as a method of its print context, whose undocumented `seen` list holds the
+ * objects being walked. The walk stops at the first such call. It reads the object's `constructor` and
+ * `Symbol.toStringTag` as any print does, so it runs as the module the Proxy is of.
  * @param {object} moduleProxy - The Proxy.
- * @param {Array<*>} args - The hook's arguments.
- * @returns {string} The text.
+ * @param {object} owner - The node the Proxy's code runs as.
+ * @returns {object|null} The object, {@link REVOKED_TARGET}, or null when it is another Proxy or cannot be found: an
+ *  object the print shows without a `stylize` call (an empty one), or a host whose print context has no `seen`.
  * @private
  */
-function moduleProxyShown(wrapper, moduleProxy, args) {
+function proxyTargetOf(moduleProxy, owner) {
+	if (INSPECT_DEFAULTS === null) return null;
+	const known = WeakMapMethods.get(PROXY_TARGETS, moduleProxy);
+	if (known !== undefined) return known;
+	const stop = Objects.freeze({ __proto__: null });
+	// Walk until `met` answers true for a `stylize` call.
+	const walk = (showProxy, met) => {
+		try {
+			ENGINE_INSPECT(moduleProxy, {
+				showProxy,
+				customInspect: false,
+				showHidden: true,
+				getters: false,
+				sorted: false,
+				colors: false,
+				depth: 0,
+				maxArrayLength: 100,
+				stylize(text) {
+					if (met(this?.seen, text)) throw stop;
+					return "";
+				}
+			});
+		} catch {
+			// Stopped, or the object refused to be read: what was met until then stands.
+		}
+	};
+	let target = null;
+	runAsMaker(
+		owner,
+		() => {
+			// Asked to show the Proxy itself, the print names a Proxy behind it before it reads anything of that one.
+			let nested = false;
+			walk(true, (_, text) => {
+				nested = text === "Proxy [Array]";
+				return true;
+			});
+			if (nested) return;
+			walk(false, (seen, text) => {
+				if (!Arrays.isArray(seen)) return false;
+				if (seen.length > 0) target = seen[0];
+				else if (text === "<Revoked Proxy>") target = REVOKED_TARGET;
+				return target !== null;
+			});
+		},
+		undefined,
+		[],
+		false,
+		true
+	);
+	if (target !== null && target !== REVOKED_TARGET) WeakMapMethods.set(PROXY_TARGETS, moduleProxy, target);
+	return target;
+}
+
+/** The language's prototypes an object may have for its print to be told from its own members, with their constructors' names. */
+const PRINTED_PROTOTYPES = mapFrom(
+	mapList(
+		[
+			Objects.prototype,
+			Arrays.prototype,
+			Map.prototype,
+			Set.prototype,
+			Date.prototype,
+			Functions.prototype,
+			Reflect.getPrototypeOf(async function () {}),
+			Reflect.getPrototypeOf(function* () {}),
+			Reflect.getPrototypeOf(async function* () {})
+		],
+		(prototype) => [prototype, capturedDescriptor(capturedDescriptor(prototype, "constructor").value, "name").value]
+	)
+);
+
+/** What the engine's print walks a `Map` and a `Set` through, as the language defines it: `[holder, key, function]`. */
+const PRINTED_WALKS = mapFrom(
+	mapList([new Map(), new Set()], (sample) => {
+		const prototype = Reflect.getPrototypeOf(sample);
+		const steps = [
+			[prototype, "size"],
+			[prototype, Symbol.iterator],
+			[Reflect.getPrototypeOf(sample[Symbol.iterator]()), "next"]
+		];
+		return [
+			prototype,
+			mapList(steps, (step) => {
+				const taken = capturedDescriptor(step[0], step[1]);
+				return [step[0], step[1], taken.value ?? taken.get];
+			})
+		];
+	})
+);
+
+/**
+ * Whether what the engine's print reads by name on an object, or on a prototype of it, runs code: a display hook, a
+ * `Symbol.toStringTag` getter, or a `constructor` other than the prototype's own, whose name and `instanceof` test the
+ * print asks for.
+ * @param {object|Function} holder - The object or prototype, not a Proxy.
+ * @param {string} [name] - For one of {@link PRINTED_PROTOTYPES}, its constructor's name.
+ * @returns {boolean} True when it does.
+ * @private
+ */
+function printReadsRunCode(holder, name) {
+	if (Reflect.getOwnPropertyDescriptor(holder, INSPECT_CUSTOM) !== undefined) return true;
+	const tag = Reflect.getOwnPropertyDescriptor(holder, Symbol.toStringTag);
+	if (tag !== undefined && !("value" in tag)) return true;
+	const made = Reflect.getOwnPropertyDescriptor(holder, "constructor")?.value;
+	if (name === undefined || typeof made !== "function") return typeof made === "function";
+	if (util.types.isProxy(made) || Reflect.getOwnPropertyDescriptor(made, "name")?.value !== name) return true;
+	if (Reflect.getOwnPropertyDescriptor(made, "prototype")?.value !== holder) return true;
+	for (let at = made; at !== null && at !== Functions.prototype; at = Reflect.getPrototypeOf(at))
+		if (util.types.isProxy(at) || Reflect.getOwnPropertyDescriptor(at, Symbol.hasInstance) !== undefined) return true;
+	return false;
+}
+
+/**
+ * Whether the engine's print of a value, with no getters run and nothing hidden shown, could run code: a display hook
+ * anywhere in it, or anything else the print would run (see {@link printReadsRunCode}). Read from descriptors, so
+ * nothing runs. Only plain objects, arrays, `Map`, `Set`, `Date` and ordinary functions are told; every other kind (a
+ * Proxy, a class or its instance, an error), and data past the code search's reach, could. This is not
+ * {@link memberHoldsCode}, which asks whether a value holds a module's code: a function is code, and its print runs none.
+ * @param {*} value - The value.
+ * @param {number} depth - Levels still allowed, this one included.
+ * @param {{remaining: number, values: Set<object>, prototypes: Set<object>}} state - Properties still allowed, and what
+ *  was found to run nothing.
+ * @returns {boolean} True when it could.
+ * @private
+ */
+function printRunsCode(value, depth, state) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function") || SetMethods.has(state.values, value)) return false;
+	if (depth <= 0 || util.types.isProxy(value)) return true;
+	SetMethods.add(state.values, value);
+	const prototype = Reflect.getPrototypeOf(value);
+	if (printReadsRunCode(value)) return true;
+	for (let link = prototype; link !== null && !SetMethods.has(state.prototypes, link); link = Reflect.getPrototypeOf(link)) {
+		const name = MapMethods.get(PRINTED_PROTOTYPES, link);
+		if (name === undefined || printReadsRunCode(link, name)) return true;
+		SetMethods.add(state.prototypes, link);
+	}
+	const types = util.types;
+	const isArray = Arrays.isArray(value);
+	const isMap = types.isMap(value);
+	const isCollection = isMap || types.isSet(value);
+	if (typeof value === "function") {
+		// A class prints by its heritage's name; its `prototype` is the one that cannot be written.
+		if (prototype === null || typeof Reflect.getOwnPropertyDescriptor(value, "name")?.value !== "string") return true;
+		if (Reflect.getOwnPropertyDescriptor(value, "prototype")?.writable === false) return true;
+	} else if (isCollection) {
+		const steps = prototype === null ? undefined : MapMethods.get(PRINTED_WALKS, prototype);
+		if (steps === undefined || isMap !== (prototype === Map.prototype)) return true;
+		for (let index = 0; index < steps.length; index++) {
+			const live = Reflect.getOwnPropertyDescriptor(steps[index][0], steps[index][1]);
+			if (engineOf(live?.value ?? live?.get) !== steps[index][2]) return true;
+		}
+		const entries = isMap ? mapEntriesToArray(value) : setToArray(value);
+		for (let index = 0; index < entries.length; index++) {
+			state.remaining -= 1;
+			if (state.remaining < 0) return true;
+			if (!isMap) {
+				if (printRunsCode(entries[index], depth - 1, state)) return true;
+			} else if (printRunsCode(entries[index][0], depth - 1, state) || printRunsCode(entries[index][1], depth - 1, state)) return true;
+		}
+	} else if (isArray) {
+		if (value.length > state.remaining) return true;
+	} else if (!types.isDate(value)) {
+		if ((prototype !== null && prototype !== Objects.prototype) || isSlotObject(value) || types.isModuleNamespaceObject(value)) return true;
+	}
+	const keys = Reflect.ownKeys(value);
+	state.remaining -= keys.length;
+	if (state.remaining < 0) return true;
+	for (let index = 0; index < keys.length; index++) {
+		const key = keys[index];
+		if (isCollection && (key === "size" || key === Symbol.iterator)) return true;
+		const descriptor = Reflect.getOwnPropertyDescriptor(value, key);
+		if (!("value" in descriptor)) {
+			// The print shows a getter as `[Getter]`, but reads an array's elements to line them up, and may read an object
+			// of no prototype to tell its kind.
+			if (isArray || prototype === null) return true;
+			continue;
+		}
+		if (prototype === null && key === "href") return true;
+		if ((descriptor.enumerable || isArray) && printRunsCode(descriptor.value, depth - 1, state)) return true;
+	}
+	return false;
+}
+
+/**
+ * Whether the host's print of a module's own Proxy could run code, so that whose code it is would have to be told: the
+ * one decision between the engine's print of the Proxy and the node's own display. When in doubt it could.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {{proxy: object, owner: object}} held - The Proxy and the node its code runs as.
+ * @param {object} options - The print's options, the defaults included.
+ * @returns {boolean} True when it could.
+ * @private
+ */
+function proxyPrintRunsCode(wrapper, held, options) {
+	if (INSPECT_DEFAULTS === null || options.showProxy || options.showHidden || options.getters || typeof options.sorted === "function")
+		return true;
+	// A hook the node or a layer over the Proxy holds is run by the node's display, and is not on the Proxy's object.
+	if (hasOwn(wrapper, INSPECT_CUSTOM)) return true;
+	for (let at = wrapper.____slothletInternal.impl; isCompositionLayer(at); at = layerUnderlying(at))
+		if (ArrayMethods.includes(layerHeldKeys(at), INSPECT_CUSTOM)) return true;
+	try {
+		const target = proxyTargetOf(held.proxy, held.owner);
+		if (target === null) return true;
+		if (target === REVOKED_TARGET) return false;
+		const state = { remaining: searchBudget(wrapper.____slothlet).remaining, values: new Set(), prototypes: new Set() };
+		return printRunsCode(target, searchDepth(wrapper.____slothlet), state);
+	} catch {
+		// An object that refuses to be described.
+		return true;
+	}
+}
+
+/**
+ * What the host is shown for a node over a module's own Proxy (#2061), when printing the Proxy can run no code (see
+ * {@link proxyPrintRunsCode}): the text plain JavaScript prints for the Proxy, which runs none of its traps, followed by
+ * the members the node holds beside it (a named export, a module added below the node). It is text, so whoever the ask
+ * is taken for, the Proxy is not handed out. The print is slothlet's own `util.inspect`: an `inspect` the caller passes
+ * to the hook is never given the Proxy.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {Array<*>} args - The hook's arguments.
+ * @returns {string|null} The text, or null when the node's own display is to be shown.
+ * @private
+ */
+function moduleProxyShown(wrapper, args) {
+	const impl = wrapper.____slothletInternal.impl;
+	// An object target only: a function target prints as the function it is.
+	const held = typeof impl === "object" ? moduleProxyBehind(impl, wrapper) : null;
+	if (held === null) return null;
 	const printing = WeakMapMethods.get(proxyPrinting, wrapper);
-	// The Proxy's target leads back to the node: the engine's print starts over in a print of its own, so the repeat
-	// is marked here.
+	// A member beside the Proxy leads back to the node: the engine's print starts over in a print of its own, so the
+	// repeat is marked here.
 	if (printing !== undefined) {
 		printing.repeated = true;
 		return "[Circular *1]";
 	}
 	const depth = args[0] === undefined ? args[1]?.depth : args[0];
-	const options = depth === undefined ? { ...args[1] } : { ...args[1], depth };
+	const options = { ...INSPECT_DEFAULTS?.(), ...args[1] };
+	if (depth !== undefined) options.depth = depth;
+	if (proxyPrintRunsCode(wrapper, held, options)) return null;
 	const state = { repeated: false };
 	WeakMapMethods.set(proxyPrinting, wrapper, state);
 	try {
-		let text = ENGINE_INSPECT(moduleProxy, options);
+		// Nothing in it has a hook: with hooks off, one put there while a `stylize` of the caller's runs is not run either.
+		let text = ENGINE_INSPECT(held.proxy, { ...options, customInspect: false });
 		if (depth === null || depth === undefined || depth >= 0) {
 			const beside = {};
 			const show = (key, held) => {
@@ -3888,9 +4128,9 @@ function shownValue(wrapper, args, forModule) {
 			return inspectShown(atWrapper, args, forModule);
 		}
 	}
-	// A module's own Proxy is its own display (#2061): printing the plain Proxy reads its target and handler directly and
-	// runs none of its traps, so the host's ask is answered with that print as text (see moduleProxyShown). A module's
-	// ask takes the members walk below, which reads each member as the module may.
+	// A module's own Proxy is its own display (#2061): printing the plain Proxy reads its target directly and runs none of
+	// its traps, so the host's ask is answered with that print as text while it can run no code (see moduleProxyShown).
+	// Any other host's ask, and a module's, takes the walk below.
 	// A hook the node's value holds under the symbol is the value's own (#1285): the ask of the value runs it, as plain JS
 	// answers it — Node reads the hook off a proxy's target, so the target's display hook hands the ask to it. A module's
 	// ask runs it the same way the view's does (#1400): a reader that may read and call the node is shown what the value
@@ -3898,9 +4138,8 @@ function shownValue(wrapper, args, forModule) {
 	// unrun (#632), and a reader that cannot be told counts as one. The hook never runs on the value itself for a module's
 	// ask: what the module is handed is the node, and a class instance's own state is no module's to read (#1395).
 	{
-		// An object target only: a function target prints as the function it is.
-		const moduleProxy = internal.impl !== null && typeof internal.impl === "object" ? moduleProxyBehind(internal.impl) : null;
-		if (moduleProxy !== null && !forModule) return moduleProxyShown(wrapper, moduleProxy, args);
+		const text = forModule ? null : moduleProxyShown(wrapper, args);
+		if (text !== null) return text;
 		const own = wrapper.___valueInspectHook();
 		// A proxy revoked after it was held answers nothing — the ask above is what proved it, and the one ask of
 		// it a live proxy's traps cannot answer or refuse decided it (#2001) — so the node shows the text plain
@@ -4377,14 +4616,12 @@ function defineProxyInspect(wrapper, target) {
 		Objects.defineProperty(target, util.inspect.custom, {
 			__proto__: null,
 			// A module's ask, and one no one can be told for, is answered as text (see textAnswer). The host is answered
-			// with the plain print of a module's own Proxy (see moduleProxyShown), or with what arrayShown shows. Shown
+			// with the plain print of a module's own Proxy that can run no code (see moduleProxyShown), or with what arrayShown shows. Shown
 			// through the node, so each element is read as the caller reading it may: the caller's `inspect` is not
 			// trusted with the backing array, which a callback that returns its argument would take.
 			value: registerInspectHook(function (...args) {
 				if (wrapper.___inspectReaderIsModule()) return textAnswer(wrapper, args, () => arrayShown(wrapper, args));
-				const moduleProxy = moduleProxyBehind(wrapper.____slothletInternal.impl);
-				if (moduleProxy !== null) return moduleProxyShown(wrapper, moduleProxy, args);
-				return arrayShown(wrapper, args);
+				return moduleProxyShown(wrapper, args) ?? arrayShown(wrapper, args);
 			}),
 			writable: false,
 			enumerable: false,
@@ -4597,6 +4834,7 @@ export function ValuesLayer(Base) {
 					snapshotBarrier = methods.run.snapshotBarrier;
 					runStoredViewFor = methods.run.runStoredViewFor;
 					runSelfDelegated = methods.run.runSelfDelegated;
+					runAsMaker = methods.run.asMaker;
 					realClass = registered;
 					moduleKey = methods.module.key;
 					moduleObjectOf = methods.module.objectOf;
