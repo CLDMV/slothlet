@@ -314,6 +314,73 @@ function hasOwnClass(value) {
 }
 
 /**
+ * What a member becomes once `given` is defined over it, as the language completes a definition
+ * (ValidateAndApplyPropertyDescriptor): a field `given` leaves out comes from what the member held, and the member
+ * keeps its kind unless `given` names the other one. The one place that answers it; whether the member takes the
+ * definition at all is {@link takesDefinition}.
+ * @param {object} given - The definition as it was given.
+ * @param {object|undefined} current - The descriptor the member holds, or undefined for a new member.
+ * @returns {object} The complete descriptor.
+ * @internal
+ *
+ * @example
+ * completeDefinition({ writable: false }, { value: 1, writable: true, enumerable: true, configurable: true });
+ * // { value: 1, writable: false, enumerable: true, configurable: true }
+ */
+export function completeDefinition(given, current) {
+	const merged = { __proto__: null };
+	const accessor = "get" in given || "set" in given;
+	const data = "value" in given || "writable" in given;
+	if (accessor && !data) {
+		merged.get = "get" in given ? given.get : current?.get;
+		merged.set = "set" in given ? given.set : current?.set;
+	} else if (data && !accessor) {
+		merged.value = "value" in given ? given.value : current?.value;
+		merged.writable = "writable" in given ? given.writable === true : current?.writable === true;
+	} else if (!accessor && !data) {
+		if (current === undefined) {
+			merged.value = undefined;
+			merged.writable = false;
+		} else if ("get" in current || "set" in current) {
+			merged.get = current.get;
+			merged.set = current.set;
+		} else {
+			merged.value = current.value;
+			merged.writable = current.writable === true;
+		}
+	}
+	merged.enumerable = "enumerable" in given ? given.enumerable === true : current?.enumerable === true;
+	merged.configurable = "configurable" in given ? given.configurable === true : current?.configurable === true;
+	return merged;
+}
+
+/**
+ * Whether a member held as `current` takes the definition `given`, as an ordinary object holding it does: a
+ * configurable one takes any, a fixed one only what leaves it as it is or makes a writable one read-only.
+ * @param {PropertyDescriptor} current - The descriptor the member holds.
+ * @param {PropertyDescriptor} given - The definition.
+ * @returns {boolean} Whether it takes it.
+ * @internal
+ *
+ * @example
+ * takesDefinition({ value: 1, writable: false, enumerable: true, configurable: false }, { value: 2 }); // false
+ */
+export function takesDefinition(current, given) {
+	if (current.configurable) return true;
+	if (given.configurable === true) return false;
+	if ("enumerable" in given && given.enumerable !== current.enumerable) return false;
+	const isAccessor = "get" in given || "set" in given;
+	const isData = "value" in given || "writable" in given;
+	if (!isAccessor && !isData) return true;
+	if (isAccessor !== !("value" in current)) return false;
+	if (isAccessor) {
+		return (!("get" in given) || given.get === current.get) && (!("set" in given) || given.set === current.set);
+	}
+	if (current.writable) return true;
+	return given.writable !== true && (!("value" in given) || Objects.is(given.value, current.value));
+}
+
+/**
  * The member a layer holds once `descriptor` is defined over `current` (what it held before, if
  * anything), in the form `Object.defineProperty` gives an object's property: an accessor descriptor
  * gives an accessor and a data descriptor a data member, each keeping what `descriptor` leaves out from

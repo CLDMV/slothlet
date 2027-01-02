@@ -26,6 +26,7 @@ import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { segmentsOf } from "#helpers/segments";
 import { util, EventEmitter, scheduleMacrotask } from "#helpers/platform";
 import {
+	completeDefinition,
 	isCompositionLayer,
 	layerForwards,
 	layerHeldKeys,
@@ -5040,6 +5041,10 @@ export function TrapsLayer(Base) {
 						// that object too, as the same assignment to the object does, so the module's code reads what was written
 						// (#746). The object refusing the write (a member it holds read-only) refuses it here, before the node
 						// changes.
+						// A node of a run's tree keeps what it writes on itself, so the value it fronts is not there to refuse a write
+						// to a member it holds read-only: the node refuses it, as the value would.
+						if (runTreeNode && !ownWrite && !hasOwn(wrapper, prop) && !runTreeHides(wrapper, prop) && !reportsWritable(wrapper, prop))
+							return false;
 						const moduleObject = ownWrite || runTreeNode ? null : moduleObjectOf(wrapper, prop);
 						if (moduleObject !== null && !writeModuleObject(wrapper, moduleObject, prop, value)) return false;
 						// A member defined read-only through the node takes no assignment, as on an object (#749).
@@ -5893,11 +5898,6 @@ export function TrapsLayer(Base) {
 					defineProperty: placingTrap(
 						wrapper,
 						(target, prop, descriptor) => {
-							// The mark a run opened in another leaves around the definition that reaches this node (see run's
-							// `nestedDefine`): taken as the trap starts, so no rule or condition it runs sees it, and it counts only
-							// for this node and member.
-							const nestedMark = runShared.NESTED_DEFINE;
-							if (nestedMark !== null) runShared.NESTED_DEFINE = null;
 							// A member defined can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
 							wrapper.____slothlet._bumpFrontEpoch();
 							if (prop === "then" && isAwaitableThen(descriptor)) {
@@ -6078,52 +6078,24 @@ export function TrapsLayer(Base) {
 							const bindsTarget = definitionBindsTarget(target, wrapper, prop, descriptor);
 							// A partial definition binding the shell (`{ configurable: false }`) keeps the member as it is: the shell
 							// takes the rest of its descriptor from the member, its value as the node holds it (#603 review).
+							// A definition that names every field of its kind completes itself, so the member is not read for it (#2057).
 							let shellDescriptor = descriptor;
 							let completesAccessor = false;
-							// A definition a run opened in another makes keeps next's answer (#2149): the completion
-							// from the node's own store and from an accessor member is an ordinary run's and the host's.
-							const completing = nestedMark === null || nestedMark.node !== wrapper || nestedMark.prop !== prop;
-							const namesAccessor = "get" in descriptor || "set" in descriptor;
-							const namesData = "value" in descriptor || "writable" in descriptor;
-							if (bindsTarget && !hasOwn(target, prop) && !namesAccessor) {
-								// A definition that names every field of its kind completes itself: nothing is left for the
-								// member to fill, so the lookups do not run (#2057).
-								if (!("value" in descriptor && "writable" in descriptor && "enumerable" in descriptor && "configurable" in descriptor)) {
-									// The member may live on the node's own store rather than on the shell: a definition that
-									// does not bind the shell lands there alone, so the shell takes what a partial over it
-									// keeps from the node's member, its accessor form included (#2057). Without it the partial
-									// would stand on the shell as a data member of no value, pinning reads to nothing.
-									const member =
-										getOwnPropertyDescriptorTrap(target, prop, false) ??
-										(completing && hasOwn(wrapper, prop) ? Reflect.getOwnPropertyDescriptor(wrapper, prop) : undefined);
-									if (member !== undefined) {
-										if ("value" in member) {
-											shellDescriptor = {
-												__proto__: null,
-												value: shellValue(wrapper, prop),
-												// The member's own writability is taken with the rest of its descriptor: a member already
-												// read-only stays so, as the same partial definition of the plain object leaves it (#2147).
-												writable: member.writable !== false,
-												enumerable: member.enumerable,
-												configurable: member.configurable,
-												...descriptor
-											};
-										} else if (completing && !namesData) {
-											// An accessor member keeps its halves: the shell takes them rather than a data member
-											// of no value standing in for one, which the node's reads would contradict (#2057).
-											// A definition that names value or writable takes the member as data, as the language
-											// converts an accessor one, so the shell takes the definition as it was given.
-											completesAccessor = true;
-											shellDescriptor = {
-												__proto__: null,
-												get: member.get,
-												set: member.set,
-												enumerable: member.enumerable,
-												configurable: member.configurable,
-												...descriptor
-											};
-										}
-									}
+							if (
+								bindsTarget &&
+								!hasOwn(target, prop) &&
+								!("value" in descriptor && "writable" in descriptor && "enumerable" in descriptor && "configurable" in descriptor)
+							) {
+								// The member may live on the node's own store rather than on the shell (#2057).
+								const member =
+									getOwnPropertyDescriptorTrap(target, prop, false) ??
+									(hasOwn(wrapper, prop) ? Reflect.getOwnPropertyDescriptor(wrapper, prop) : undefined);
+								if (member !== undefined) {
+									shellDescriptor = completeDefinition(
+										descriptor,
+										"value" in member ? { __proto__: null, ...member, value: shellValue(wrapper, prop) } : member
+									);
+									completesAccessor = !("value" in shellDescriptor);
 								}
 							}
 							// A node built from a copy of a module's own object defines the member on that object too, as the same
