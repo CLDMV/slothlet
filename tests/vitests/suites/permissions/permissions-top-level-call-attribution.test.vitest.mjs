@@ -7,9 +7,9 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-19T12:30:17-08:00 (1797712217)
+ *	@Last modified time: 2027-01-01T21:22:18-08:00 (1798867338)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -467,8 +467,6 @@ describe.each(rows)("a call a file's top level makes as it loads > $runtime / $m
 
 		// #1716's own example: the file's top-level call is decided as the file's module path — refused under a deny
 		// rule on it or on mnt.**, allowed with no rule, and allowed by an allow rule under a deny policy.
-		// Removed with the #1716 split: the "policy deny" rows (all four modes) fail by design until the rest of the
-		// fix builds — tracked in #2620, re-add them from there.
 		it.each([
 			{
 				name: "a deny rule on mnt.** -> secret.**",
@@ -476,7 +474,13 @@ describe.each(rows)("a call a file's top level makes as it loads > $runtime / $m
 				policy: "allow",
 				expected: DENIED
 			},
-			{ name: "no rule", rules: [], policy: "allow", expected: "S" }
+			{ name: "no rule", rules: [], policy: "allow", expected: "S" },
+			{
+				name: "policy deny with an allow rule on mnt.** -> secret.**",
+				rules: [{ caller: "mnt.**", target: "secret.**", effect: "allow" }],
+				policy: "deny",
+				expected: "S"
+			}
 		])("#1716's example: $name", async ({ rules, policy, expected }) => {
 			await build(topLevel([`answer = await globalThis.${HOST}.secret.get();`]), rules, { policy });
 			expect(await api.mnt.q.w.f()).toBe(true);
