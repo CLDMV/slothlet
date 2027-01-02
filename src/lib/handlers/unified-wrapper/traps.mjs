@@ -6193,6 +6193,8 @@ export function TrapsLayer(Base) {
 				// Once a restart() replaces this wrapper's tree, every trap forwards to the live tree (#504).
 				const proxyTraps = withRestartForwarding(proxyHandler, wrapper);
 				wrapper.____slothletInternal.proxy = enrollFront(proxyTarget, proxyTraps, () => wrapper.___brandRoute());
+				// The traps of the proxy that fronts the node now: a reload rebinds a held proxy by re-pointing them (#1690).
+				wrapper.____slothletInternal.frontTraps = proxyTraps;
 				WeakMapMethods.set(NODE_TARGETS, wrapper, proxyTarget);
 				if (Arrays.isArray(proxyTarget)) adoptArrayIntegrity(wrapper);
 				else adoptObjectIntegrity(wrapper);

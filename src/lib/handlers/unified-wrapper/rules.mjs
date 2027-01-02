@@ -656,6 +656,63 @@ const NO_STORED_VALUE = Symbol("slothlet.noStoredValue");
  * const set = placingTrap(wrapper, setTrap, (args) => args[2], "set");
  */
 function placingTrap(wrapper, trap, valueOf, kind) {
+	const journaled = placingJournalTrap(wrapper, trap, valueOf, kind);
+	return (...args) => {
+		// Whether the path had owning entries before this write: a write that creates the path makes its stack, and a
+		// delete of such a path takes the whole stack with it (#1690 prototype).
+		const ownership = wrapper.____slothlet.handlers?.ownership;
+		const path = kind !== "delete" && typeof args[1] === "string" && ownership?.entriesOf ? memberPath(wrapper, args[1]) : null;
+		const fresh = path !== null && ownership.entriesOf(path).length === 0;
+		const done = FunctionMethods.apply(journaled, undefined, args);
+		if (done) recordNodeWrite(wrapper, args[1], kind === "delete" ? undefined : args[3], kind === "delete", fresh);
+		return done;
+	};
+}
+
+/**
+ * Record a change code made to a member of a node of the instance's tree on the member's ownership stack (#1690
+ * prototype): the writing module, or the root module for the host. The build's and the framework's own writes, a run's
+ * tree, and a receiver of its own record nothing.
+ * @param {object} wrapper - The node changed.
+ * @param {*} prop - The member.
+ * @param {*} receiver - The receiver the trap was given.
+ * @returns {void}
+ * @private
+ */
+function memberPath(wrapper, prop) {
+	const parts = filterList(splitText(String(wrapper.____slothletInternal.apiPath), "."), Boolean);
+	listPush(parts, prop);
+	return ArrayMethods.join(parts, ".");
+}
+
+function recordNodeWrite(wrapper, prop, receiver, deleted = false, fresh = false) {
+	if (typeof prop !== "string" || isFrameworkReservedKey(prop) || receiverIsForeign(wrapper, receiver)) return;
+	const slothlet = wrapper.____slothlet;
+	if (MapMethods.has(FRAMEWORK_WRITES, wrapper) || slothlet.____buildDepth > 0) return;
+	const internal = wrapper.____slothletInternal;
+	if ((internal.epoch ?? 0) < 0 || slothlet.api !== slothlet[INSTANCE_FIELD]("api")) return;
+	const heldForRun = runShared.RUN_WRITE;
+	if (heldForRun !== null && heldForRun.node === wrapper) return;
+	const ownership = slothlet.handlers?.ownership;
+	if (!ownership?.recordWrite) return;
+	const parts = filterList(splitText(String(internal.apiPath), "."), Boolean);
+	listPush(parts, prop);
+	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	const writer = identity && !identity.unresolved ? (identity.currentWrapper ?? null) : null;
+	ownership.recordWrite(
+		ArrayMethods.join(parts, "."),
+		writer?.____slothletInternal?.moduleID ?? slothlet.baseModuleID ?? null,
+		writer?.____slothletInternal?.apiPath ?? null,
+		deleted,
+		fresh
+	);
+}
+
+/**
+ * The journaling half of {@link placingTrap}.
+ * @private
+ */
+function placingJournalTrap(wrapper, trap, valueOf, kind) {
 	const place = placingTrapOf(wrapper, trap, valueOf);
 	return (...args) => {
 		const journal = wrapper.____slothlet.____writeJournal;

@@ -35,6 +35,7 @@ import {
 	Map,
 	mapEntries,
 	mapEntriesToArray,
+	mapKeysToArray,
 	mapFrom,
 	mapList,
 	MapMethods,
@@ -282,6 +283,8 @@ export class OwnershipManager extends ComponentBase {
 		this.moduleToPath = new Map(); // moduleID → Set<apiPath>
 		/** @type {Map<string, Array<object>>} */
 		this.pathToModule = new Map(); // apiPath → Array<{moduleID, source, timestamp, value}>
+		/** The paths a write entry was recorded at (#1690 prototype): an index for writesUnder, pruned as it reads. @type {Set<string>} */
+		this.writePaths = new Set();
 		this._unregisteredModules = new Set(); // moduleIDs that have been explicitly unregistered
 		this.moduleEndpoints = new Map(); // moduleID → mount endpoint (e.g. ".", "lib.config")
 		/** @type {Map<string, Set<string>>} */
@@ -551,7 +554,7 @@ export class OwnershipManager extends ComponentBase {
 		const entry =
 			MapMethods.get(this.pathToModule, apiPath) == null
 				? undefined
-				: ArrayMethods.find(MapMethods.get(this.pathToModule, apiPath), (candidate) => candidate.moduleID === moduleID);
+				: ArrayMethods.find(MapMethods.get(this.pathToModule, apiPath), (candidate) => candidate.moduleID === moduleID && !candidate.isWrite);
 		if (!entry || !origin?.exportPath) return;
 		if (origin.filePath) entry.filePath = origin.filePath;
 		entry.exportPath = origin.exportPath;
@@ -801,7 +804,7 @@ export class OwnershipManager extends ComponentBase {
 
 		// Check for duplicate registration - if this moduleID is already in the stack, don't add again
 		const stack = MapMethods.get(this.pathToModule, apiPath);
-		const existingEntry = ArrayMethods.find(stack, (entry) => entry.moduleID === moduleID);
+		const existingEntry = ArrayMethods.find(stack, (entry) => entry.moduleID === moduleID && !entry.isWrite);
 		if (existingEntry) {
 			// Update existing entry instead of creating duplicate
 			existingEntry.source = source;
@@ -992,7 +995,7 @@ export class OwnershipManager extends ComponentBase {
 		if (!stack || stack.length === 0) return undefined;
 		let fallback;
 		for (let i = stack.length - 1; i >= 0; i--) {
-			if (stack[i].shadowedBy) continue;
+			if (stack[i].shadowedBy || stack[i].isWrite) continue;
 			if (!stack[i].isMergeLoss) return stack[i];
 			if (fallback === undefined) fallback = stack[i];
 		}
@@ -1184,7 +1187,7 @@ export class OwnershipManager extends ComponentBase {
 		// "current") must resolve the same skip-merge-loss entry getCurrentOwner() would, not just
 		// the literal last element (#372: a merge loser can sit anywhere in the stack).
 		const index = moduleID
-			? ArrayMethods.findIndex(stack, (entry) => entry.moduleID === moduleID)
+			? ArrayMethods.findIndex(stack, (entry) => entry.moduleID === moduleID && !entry.isWrite)
 			: ArrayMethods.indexOf(stack, this.#currentEntry(stack));
 		if (index === -1) {
 			return { action: "none", removedModuleId: null, restoreModuleId: null };
@@ -1207,7 +1210,8 @@ export class OwnershipManager extends ComponentBase {
 		}
 
 		// If stack empty, delete path entirely
-		if (stack.length === 0) {
+		// A path no module holds any more goes with its writes: what was written there went with the member.
+		if (!ArrayMethods.some(stack, (entry) => !entry.isWrite)) {
 			MapMethods.delete(this.pathToModule, apiPath);
 			return { action: "delete", removedModuleId, restoreModuleId: null, wasCurrent };
 		}
@@ -1345,7 +1349,91 @@ export class OwnershipManager extends ComponentBase {
 	 * @public
 	 */
 	getPathHistory(apiPath) {
-		return MapMethods.get(this.pathToModule, apiPath) || [];
+		const stack = MapMethods.get(this.pathToModule, apiPath) || [];
+		return ArrayMethods.some(stack, (entry) => entry.isWrite) ? filterList(stack, (entry) => !entry.isWrite) : stack;
+	}
+
+	/**
+	 * The owning entries of a path's stack, write entries left out (#1690 prototype): the one accessor stack readers use.
+	 * @param {string} apiPath - The path.
+	 * @returns {Array<Object>} The entries, oldest first.
+	 * @public
+	 */
+	entriesOf(apiPath) {
+		const stack = MapMethods.get(this.pathToModule, apiPath);
+		return stack ? filterList(stack, (entry) => !entry.isWrite) : [];
+	}
+
+	/**
+	 * Record a write code made at `apiPath` (#1690 prototype): the path's stack keeps one write entry, the latest, on top.
+	 * It owns nothing; a reload reads it to put back what is written there.
+	 * @param {string} apiPath - The path written or deleted.
+	 * @param {?string} moduleID - The writing module, or the root module for the host.
+	 * @param {?string} [writerPath=null] - The api path of the leaf whose code wrote, or null for the host.
+	 * @returns {void}
+	 * @public
+	 */
+	recordWrite(apiPath, moduleID, writerPath = null, deleted = false, creates = false) {
+		if (typeof apiPath !== "string" || apiPath === "") return;
+		let stack = MapMethods.get(this.pathToModule, apiPath);
+		const prior = stack ? ArrayMethods.find(stack, (entry) => entry.isWrite) : undefined;
+		// A delete of a member no file builds (code created it, or nothing owns it) leaves nothing to put back: the
+		// path's stack goes, the entries the created value registered with it.
+		if (deleted && (prior?.creates === true || !(stack && ArrayMethods.some(stack, (entry) => !entry.isWrite)))) {
+			if (stack) MapMethods.delete(this.pathToModule, apiPath);
+			if (prior?.creates === true) {
+				const under = `${apiPath}.`;
+				for (const key of mapKeysToArray(this.pathToModule)) if (StringMethods.startsWith(key, under)) MapMethods.delete(this.pathToModule, key);
+			}
+			return;
+		}
+		// A write over a path a write created still creates it; a write over a built path never does.
+		creates = !deleted && (creates || prior?.creates === true);
+		if (!stack) MapMethods.set(this.pathToModule, apiPath, (stack = []));
+		const at = ArrayMethods.findIndex(stack, (entry) => entry.isWrite);
+		if (at !== -1) listSplice(stack, at, 1);
+		this.writeSeq = (this.writeSeq ?? 0) + 1;
+		SetMethods.add(this.writePaths, apiPath);
+		listPush(stack, { moduleID, writerPath, source: "write", isWrite: true, isMergeLoss: true, timestamp: this.clock.now(), seq: this.writeSeq, value: undefined, creates });
+	}
+
+	/**
+	 * The write entries at and below each of `paths`, by write order (#1690 prototype).
+	 * @param {string[]} paths - The paths.
+	 * @returns {Array<{apiPath: string, entry: Object}>} The entries, oldest first.
+	 * @public
+	 */
+	writesUnder(paths) {
+		const found = [];
+		// Only the paths a write was recorded at are read; one whose write entry is gone leaves the index here.
+		for (const path of setToArray(this.writePaths)) {
+			const stack = MapMethods.get(this.pathToModule, path);
+			const entry = stack ? ArrayMethods.find(stack, (candidate) => candidate.isWrite) : undefined;
+			if (!entry) {
+				SetMethods.delete(this.writePaths, path);
+				continue;
+			}
+			if (!ArrayMethods.some(paths, (at) => path === at || StringMethods.startsWith(path, `${at}.`))) continue;
+			listPush(found, { apiPath: path, entry });
+		}
+		ArrayMethods.sort(found, (a, b) => a.entry.seq - b.entry.seq);
+		return found;
+	}
+
+	/**
+	 * Put a write entry back on its path's stack, on top (#1690 prototype).
+	 * @param {string} apiPath - The path.
+	 * @param {Object} entry - The entry {@link OwnershipManager#writesUnder} answered.
+	 * @returns {void}
+	 * @public
+	 */
+	putWrite(apiPath, entry) {
+		let stack = MapMethods.get(this.pathToModule, apiPath);
+		if (!stack) MapMethods.set(this.pathToModule, apiPath, (stack = []));
+		const at = ArrayMethods.findIndex(stack, (candidate) => candidate.isWrite);
+		if (at !== -1) listSplice(stack, at, 1);
+		listPush(stack, entry);
+		SetMethods.add(this.writePaths, apiPath);
 	}
 
 	/**
@@ -1552,7 +1640,7 @@ export class OwnershipManager extends ComponentBase {
 			const entry =
 				MapMethods.get(this.pathToModule, path) == null
 					? /* v8 ignore next */ undefined
-					: ArrayMethods.find(MapMethods.get(this.pathToModule, path), (candidate) => candidate.moduleID === moduleID);
+					: ArrayMethods.find(MapMethods.get(this.pathToModule, path), (candidate) => candidate.moduleID === moduleID && !candidate.isWrite);
 			// `entry` is always found here: a path present in moduleToPath[moduleID] always has a matching
 			// pathToModule entry, because register(), removePath() and unregister() update both maps in
 			// lockstep. The `!entry` arm is a defensive floor against a map desync no public path produces
@@ -1588,7 +1676,7 @@ export class OwnershipManager extends ComponentBase {
 		const entry =
 			MapMethods.get(this.pathToModule, apiPath) == null
 				? undefined
-				: ArrayMethods.find(MapMethods.get(this.pathToModule, apiPath), (candidate) => candidate.moduleID === moduleID);
+				: ArrayMethods.find(MapMethods.get(this.pathToModule, apiPath), (candidate) => candidate.moduleID === moduleID && !candidate.isWrite);
 		if (!entry) return;
 		entry.value = snapshot.value;
 		// The restored value is what is live at the path again, so the Proxy mark follows it (#1627): a candidate's
@@ -1637,7 +1725,7 @@ export class OwnershipManager extends ComponentBase {
 		const entry =
 			MapMethods.get(this.pathToModule, apiPath) == null
 				? undefined
-				: ArrayMethods.find(MapMethods.get(this.pathToModule, apiPath), (candidate) => candidate.moduleID === moduleID);
+				: ArrayMethods.find(MapMethods.get(this.pathToModule, apiPath), (candidate) => candidate.moduleID === moduleID && !candidate.isWrite);
 		if (!entry) return undefined;
 		return {
 			value: entry.value,
@@ -1891,7 +1979,11 @@ export class OwnershipManager extends ComponentBase {
 					paths = entry5[1];
 				return [id, setToArray(paths)];
 			}),
-			pathToModule: mapEntriesToArray(this.pathToModule)
+			// Owning entries only: write entries are carried by the reload that reads them (#1690 prototype).
+			pathToModule: filterList(
+				mapList(mapEntriesToArray(this.pathToModule), (pair) => [pair[0], filterList(pair[1], (entry) => !entry.isWrite)]),
+				(pair) => pair[1].length > 0
+			)
 		};
 	}
 

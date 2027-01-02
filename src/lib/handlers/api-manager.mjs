@@ -1011,6 +1011,9 @@ export class ApiManager extends ComponentBase {
 	 * @public
 	 */
 	assertOwnedWrite(parts, callerWrapper, inFlight = null) {
+		// The one write a reload is putting back, at its own path by its own module, was allowed when it was made: it reads
+		// after the reload as it read before (#1690). Nothing else is exempt, not another path, not another module's code.
+		if (this.#replayExempts(parts, callerWrapper)) return;
 		if (!this.frameworkProtected()) return;
 		if (callerWrapper) {
 			const callerPath = String(callerWrapper.____slothletInternal?.apiPath ?? "");
@@ -1909,6 +1912,7 @@ export class ApiManager extends ComponentBase {
 	 * @private
 	 */
 	#assertModuleMountWrite(parts, writer, inFlight = null, ceilings = selfModuleCeilings(this.slothlet, writer)) {
+		if (this.#replayExempts(parts, writer)) return;
 		if (!this.ownershipEnforced()) return;
 		if (!writer.____slothletInternal) {
 			throw new this.SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(ArrayMethods.join(parts, ".")) });
@@ -6662,6 +6666,16 @@ export class ApiManager extends ComponentBase {
 			// the reload built for a run (#1136).
 			const target = this.slothlet.api;
 			const runtimeWrites = unifiedWrapperOwn.treeWrites(target);
+			// #1690 prototype: the keys the reload names are placed again from the current files, as a fresh instance places
+			// them, and what code wrote there is put back from the ownership stacks' write entries.
+			const placed = await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => this.#reloadByPlacement({ moduleID, apiPath, options }));
+			if (placed !== null) {
+				const covered = (key) => SetMethods.has(placed, key);
+				runtimeWrites.root = filterList(runtimeWrites.root, (pair) => !covered(pair[0]));
+				for (const key of setValues(placed)) MapMethods.delete(runtimeWrites.nodes, key);
+				unifiedWrapperOwn.keepTreeWrites(target, runtimeWrites);
+				return;
+			}
 			// ModuleID-based reload: rebuild single cache and restore all paths
 			if (moduleID) await this._reloadByModuleID(moduleID);
 			// ApiPath-based reload: rebuild all contributing caches
@@ -6675,6 +6689,527 @@ export class ApiManager extends ComponentBase {
 			expected: "{ moduleID } or { apiPath }",
 			received: params
 		});
+	}
+
+	/**
+	 * #1690 prototype. Reload what a moduleID or a path names by placing each key it covers again, from the current files,
+	 * the way a fresh instance places it, then putting back what code wrote there from the ownership stacks' write entries.
+	 *
+	 * The keys: each root key of a root-mounted module named (old build and new), or the endpoint of a module mounted below
+	 * the root; a path reload keeps only the root key the path is under. For each key, every module whose content lands
+	 * there (a root module whose build has the key, a module mounted at or below it) is a contributor, in add order.
+	 * The write entries at and below each key are read with the value the tree holds there now; the key is taken off;
+	 * every contributor is rebuilt from disk, in add order, and placed with its add's collision mode (setValueAtPath, then
+	 * registerSubtree, as addApiComponent does); then the writes go back on in write order, a write under a later-written
+	 * path skipped, a write whose parent is gone or holds one value skipped.
+	 *
+	 * @param {{moduleID?: string, apiPath?: string, options?: object}} params - What the reload names.
+	 * @returns {Promise<?Set<string>>} The root keys placed again, or null when this reload is left to the old path (the base
+	 *   module is named or contributes, or no cache covers the path).
+	 * @private
+	 */
+	/** The write a reload is putting back, while it is put back (#1690 prototype). @type {?{path: string, moduleID: string}} */
+	#replaying = null;
+
+	async #reloadByPlacement({ moduleID, apiPath }) {
+		const cacheManager = this.slothlet.handlers.apiCacheManager;
+		const ownership = this.slothlet.handlers.ownership;
+		if (!cacheManager || !ownership?.writesUnder) return null;
+		const isRootEp = (endpoint) => endpoint === "." || endpoint === "";
+		let named;
+		if (moduleID) {
+			if (!cacheManager.has(moduleID)) return null;
+			named = [moduleID];
+		} else {
+			if (apiPath === "." || apiPath === "") return null;
+			named = this._findAffectedCaches(apiPath);
+			if (named.length === 0) return null;
+		}
+		const baseID = this.slothlet.baseModuleID;
+		const rootKeyOf = apiPath ? splitText(apiPath, ".")[0] : null;
+		// The base found as the cache covering a path it has no content at is not reloaded by it.
+		if (!moduleID && rootKeyOf !== null)
+			named = filterList(named, (id) => {
+				const entry = cacheManager.get(id);
+				return !(id === baseID || entry?.endpoint === ".") || (entry?.api != null && Objects.hasOwn(entry.api, rootKeyOf));
+			});
+		if (named.length === 0) return null;
+		if (ArrayMethods.some(named, (id) => id === baseID || cacheManager.get(id)?.endpoint === ".")) return null;
+		const mountedOf = (entry, built) =>
+			entry.file && !isRootEp(entry.endpoint) && typeof built !== "function" && built && Objects.keys(built).length === 1
+				? built[Objects.keys(built)[0]]
+				: built;
+
+		// The keys the reload places.
+		const units = new Set();
+		const unitsOf = (entry, built) => {
+			if (isRootEp(entry.endpoint)) {
+				for (const key of Objects.keys(built ?? {})) {
+					if (key === "slothlet" || key === "shutdown" || key === "destroy" || isFrameworkReservedKey(key)) continue;
+					if (rootKeyOf === null || key === rootKeyOf) SetMethods.add(units, key);
+				}
+			} else if (rootKeyOf === null || entry.endpoint === rootKeyOf || StringMethods.startsWith(entry.endpoint, `${rootKeyOf}.`) || StringMethods.startsWith(apiPath ?? "", `${entry.endpoint}.`) || apiPath === entry.endpoint) {
+				SetMethods.add(units, entry.endpoint);
+			}
+		};
+		for (const id of named) unitsOf(cacheManager.get(id), cacheManager.get(id).api);
+
+		// Contributors, in add order: the base first, then each add.
+		const order = [];
+		for (const record of this.state.addHistory) {
+			const id = record.moduleID;
+			if (!ArrayMethods.includes(order, id) && cacheManager.has(id)) listPush(order, id);
+		}
+		const contributes = (id, unit, built) => {
+			const entry = cacheManager.get(id);
+			if (isRootEp(entry.endpoint)) return !StringMethods.includes(unit, ".") && built !== null && built !== undefined && Objects.hasOwn(built, unit);
+			return entry.endpoint === unit || StringMethods.startsWith(entry.endpoint, `${unit}.`);
+		};
+		// The base's own content at a key is left to the old path.
+		const baseEntry = baseID ? cacheManager.get(baseID) : null;
+		// The base's cache holds the live root: what it loaded at a key is told by its own entry there.
+		const baseContributes = (unit) =>
+			baseEntry !== null &&
+			baseEntry !== undefined &&
+			ArrayMethods.some(ownership.getPathHistory(unit), (entry) => entry.moduleID === baseID && entry.source !== CREATED_SOURCE);
+		const unitList = () => setToArray(units);
+		for (const unit of unitList()) {
+			if (baseContributes(unit)) return null;
+		}
+
+		// What was written at and below each key, with what the tree holds there now.
+		const descriptorAt = (parts) => {
+			let holder = this.slothlet.api;
+			for (let i = 0; i < parts.length - 1; i++) {
+				const step = Reflect.getOwnPropertyDescriptor(holder, parts[i]);
+				const node = step && "value" in step ? resolveWrapper(step.value) : null;
+				if (node === null) return null;
+				holder = node;
+			}
+			return Reflect.getOwnPropertyDescriptor(holder, parts[parts.length - 1]) ?? null;
+		};
+
+		// Rebuild every contributor, in add order, after the keys are off (the builds register their entries in add order).
+		const fresh = new Map();
+		const rebuild = async (id) => {
+			if (MapMethods.has(fresh, id)) return MapMethods.get(fresh, id);
+			if (ArrayMethods.includes(named, id)) {
+				this.slothlet[GENERATION_EPOCH] = (this.slothlet[GENERATION_EPOCH] ?? 0) + 1;
+				this.slothlet.handlers.eventManager?.onModuleReloaded?.(id);
+			}
+			// A module the reload names is imported again from its files; another module at its keys is built again from the
+			// modules it already imported, so its code and module state are the ones it had (#1449, RELOAD.md).
+			const built = await cacheManager.rebuildCache(id, { reimport: ArrayMethods.includes(named, id) });
+			MapMethods.set(fresh, id, built);
+			return built;
+		};
+
+		// The proxy each key holds before the reload: it is rebound to the node placed there (#1690).
+		const heldTops = new Map();
+		const priorAt = new Map();
+		const takeDown = (unitPaths) => {
+			for (const unit of unitPaths) {
+				const before = descriptorAt(splitText(unit, "."));
+				if (before && "value" in before && resolveWrapper(before.value) !== null) MapMethods.set(heldTops, unit, before.value);
+			}
+			const written = mapList(ownership.writesUnder(unitPaths), ({ apiPath: at, entry }) => ({
+				at,
+				entry,
+				descriptor: descriptorAt(splitText(at, "."))
+			}));
+			const created = [];
+			// The owning entries at each written path before the reload (see the build-only entries below).
+			for (const one of written) MapMethods.set(priorAt, one.at, ownership.entriesOf(one.at));
+			for (const ofEntry of mapEntries(ownership.pathToModule)) {
+				const at = ofEntry[0];
+				if (!ArrayMethods.some(unitPaths, (unit) => at === unit || StringMethods.startsWith(at, `${unit}.`))) continue;
+				for (const entry of ofEntry[1]) if (entry.source === CREATED_SOURCE) listPush(created, { at, entry });
+			}
+			for (const unit of unitPaths) {
+				const parts = splitText(unit, ".");
+				if (parts.length === 1) {
+					const api = this.slothlet.api;
+					const bound = this.slothlet.boundApi;
+					this.#beforeRootChange(api);
+					frameworkWrite(api, () => Reflect.deleteProperty(api, unit));
+					frameworkWrite(bound, () => Reflect.deleteProperty(bound, unit));
+				} else {
+					let holder = this.slothlet.boundApi;
+					for (let i = 0; i < parts.length - 1 && holder; i++) holder = readApiMember(holder, parts[i]);
+					if (holder && (typeof holder === "object" || typeof holder === "function"))
+						frameworkWrite(holder, () => Reflect.deleteProperty(holder, parts[parts.length - 1]));
+				}
+				ownership.forgetPath(unit);
+			}
+			return { written, created };
+		};
+		// Take the keys off, then build and place every contributor in add order, as the adds built and placed them: each
+		// build records its entries after the modules before it are in place.
+		const paths = unitList();
+		const taken = takeDown(paths);
+		const written = taken.written;
+		const created = taken.created;
+		const builtOf = (id) => {
+			const entry = cacheManager.get(id);
+			return mountedOf(entry, MapMethods.has(fresh, id) ? MapMethods.get(fresh, id) : entry.api);
+		};
+		// Place one contributor at the given keys, as its add placed it.
+		const placeAt = async (id, unitPaths) => {
+			const entry = cacheManager.get(id);
+			const built = builtOf(id);
+			for (const unit of unitPaths) {
+				if (!contributes(id, unit, built)) continue;
+				const collisionMode = entry.collisionMode ?? "merge";
+				const options = { mutateExisting: collisionMode === "merge", collisionMode, moduleID: id, sourceFolder: entry.folderPath };
+				let value;
+				let at;
+				if (isRootEp(entry.endpoint)) {
+					value = built[unit];
+					at = splitText(unit, ".");
+				} else {
+					value = built;
+					at = splitText(entry.endpoint, ".");
+					if (resolveWrapper(value) === null) {
+						const container = new unifiedWrapperOwn.UnifiedWrapper(this.slothlet, {
+							apiPath: entry.endpoint,
+							mode: this.____config.mode,
+							isCallable: typeof value === "function",
+							moduleID: id,
+							filePath: entry.folderPath,
+							sourceFolder: entry.folderPath
+						});
+						container.___setImpl(value, id);
+						value = container.___createProxy();
+					}
+				}
+				const one = await this.setValueAtPath(this.slothlet.api, at, value, options);
+				const two = await this.setValueAtPath(this.slothlet.boundApi, at, value, options);
+				if (one || two) ownership.registerSubtree(value, id, ArrayMethods.join(at, "."), { collisionMode });
+			}
+		};
+		for (let index = 0; index < order.length; index++) {
+			const id = order[index];
+			const isNamed = ArrayMethods.includes(named, id);
+			if (!isNamed && !ArrayMethods.some(paths, (unit) => contributes(id, unit, builtOf(id)))) continue;
+			// A path reload rebuilds every module whose files load at the key (they are all named); a module reload rebuilds
+			// that module, and the others at its keys are placed from the builds they have (#1449: what a load of the
+			// named thing builds, nothing more).
+			await rebuild(id);
+			if (isNamed) {
+				// A key the module's new build adds is taken off and placed too, the modules before it there first.
+				const before = new Set(units);
+				unitsOf(cacheManager.get(id), builtOf(id));
+				for (const unit of unitList()) {
+					if (SetMethods.has(before, unit)) continue;
+					if (baseContributes(unit)) {
+						SetMethods.delete(units, unit);
+						continue;
+					}
+					const more = takeDown([unit]);
+					for (const one of more.written) listPush(written, one);
+					for (const one of more.created) listPush(created, one);
+					listPush(paths, unit);
+					for (let earlier = 0; earlier < index; earlier++) {
+						const earlierID = order[earlier];
+						if (!contributes(earlierID, unit, builtOf(earlierID))) continue;
+						await rebuild(earlierID);
+						await placeAt(earlierID, [unit]);
+					}
+				}
+			}
+			await placeAt(id, paths);
+		}
+		ArrayMethods.sort(written, (x, y) => x.entry.seq - y.entry.seq);
+		// A module built again from the modules it already imported reads a member a write left on its own exported object
+		// (#746 writes through): at a written path, it keeps only the entry its build had there before the reload, with
+		// that entry's value, so the member stays the write's and goes with the writer, as on a fresh instance.
+		for (const { at } of written) {
+			const stack = MapMethods.get(ownership.pathToModule, at);
+			if (!stack) continue;
+			const prior = MapMethods.get(priorAt, at) ?? [];
+			for (let i = stack.length - 1; i >= 0; i--) {
+				const entry = stack[i];
+				if (entry.isWrite || entry.source === CREATED_SOURCE || ArrayMethods.includes(named, entry.moduleID)) continue;
+				if (!MapMethods.has(fresh, entry.moduleID)) continue;
+				const had = ArrayMethods.find(prior, (old) => old.moduleID === entry.moduleID && old.source !== CREATED_SOURCE);
+				if (had !== undefined) {
+					if (Objects.hasOwn(had, "value")) entry.value = had.value;
+					continue;
+				}
+				ownership.removePath(at, entry.moduleID);
+				if (MapMethods.get(ownership.pathToModule, at) !== stack) break;
+			}
+		}
+		for (const id of mapKeysToArray(fresh)) {
+			const entry = cacheManager.get(id);
+			const built = MapMethods.get(fresh, id);
+			if (ArrayMethods.includes(named, id) || !isRootEp(entry.endpoint)) cacheManager.set(id, { ...entry, api: built, timestamp: this.clock.now() });
+			else {
+				const api = { ...(entry.api ?? {}) };
+				for (const unit of paths) if (Objects.hasOwn(built, unit)) api[unit] = built[unit];
+				cacheManager.set(id, { ...entry, api, timestamp: this.clock.now() });
+			}
+		}
+
+		// Put the writes back, in write order.
+		{
+		for (let index = 0; index < written.length; index++) {
+			const { at, entry, descriptor } = written[index];
+			const superseded = ArrayMethods.some(
+				written,
+				(later, laterIndex) => laterIndex > index && StringMethods.startsWith(at, `${later.at}.`)
+			);
+			if (!superseded) this.#putWriteBack(splitText(at, "."), descriptor, entry);
+			if (descriptorAt(splitText(at, ".")) !== null || descriptor === null) ownership.putWrite(at, entry);
+		}
+		}
+		for (const { at, entry } of created) {
+			if (descriptorAt(splitText(at, ".")) === null) continue;
+			ownership.register({ moduleID: entry.moduleID, apiPath: at, value: entry.value, source: CREATED_SOURCE, collisionMode: "merge" });
+		}
+		// The proxies held to the replaced nodes front what the key holds now.
+		for (const unit of paths) await this.#rebindHeld(unit, MapMethods.get(heldTops, unit));
+
+		for (const id of named) {
+			this.slothlet.handlers.permissionManager?.onModuleReloaded?.(id);
+			if (this.slothlet.handlers.versionManager) await this.slothlet.handlers.versionManager.onVersionedModuleReload(id);
+		}
+		const rootKeys = new Set();
+		for (const unit of paths) SetMethods.add(rootKeys, splitText(unit, ".")[0]);
+		return rootKeys;
+	}
+
+	/**
+	 * Rebind the proxies held to the nodes a reload replaced at `unit` to the nodes it placed (#1690 prototype): path by
+	 * path, where the held node and the placed node are both nodes and the held proxy can front the placed one, the held
+	 * proxy's traps are re-pointed at the placed node (`___rebindFront`), the held proxy goes back in the slot, and the
+	 * entry that held the placed node at that path holds the held proxy. All state is the placed node's, as a fresh build
+	 * has it. A lazy placed node under a held node that had loaded is loaded so its children can be paired. Where the held
+	 * proxy can't front the placed node (a kind change its target can't take) the placed node stays and the held
+	 * reference breaks, as a settling proxy swap does.
+	 * @param {string} unit - The key's path.
+	 * @param {*} heldTop - The proxy the key held before the reload, or undefined.
+	 * @returns {Promise<void>}
+	 * @private
+	 */
+	/**
+	 * Rebind the proxies the replaced tree held at each root key to the nodes a full reload placed (#1690 prototype).
+	 * @param {object|Function} replacedApi - The api object of the replaced tree.
+	 * @returns {Promise<void>}
+	 * @internal
+	 */
+	async rebindReplacedRoot(replacedApi) {
+		for (const key of Reflect.ownKeys(replacedApi)) {
+			if (typeof key !== "string" || key === "slothlet" || isFrameworkReservedKey(key)) continue;
+			const d = Reflect.getOwnPropertyDescriptor(replacedApi, key);
+			if (!d || !("value" in d) || resolveWrapper(d.value) === null) continue;
+			await this.#rebindHeld(key, d.value);
+		}
+	}
+
+	async #rebindHeld(unit, heldTop) {
+		if (heldTop === undefined) return;
+		const parts = splitText(unit, ".");
+		const ownership = this.slothlet.handlers.ownership;
+		const holderOf = (root) => {
+			let holder = root;
+			for (let i = 0; i < parts.length - 1 && holder; i++) holder = readApiMember(holder, parts[i]);
+			return holder;
+		};
+		const apiHolder = parts.length === 1 ? this.slothlet.api : holderOf(this.slothlet.api);
+		if (!apiHolder) return;
+		const key = parts[parts.length - 1];
+		const now = Reflect.getOwnPropertyDescriptor(parts.length === 1 ? apiHolder : (resolveWrapper(apiHolder) ?? apiHolder), key);
+		if (!now || !("value" in now)) return;
+		const putTop = (proxy) => {
+			if (parts.length === 1) {
+				frameworkWrite(this.slothlet.api, () => Reflect.set(this.slothlet.api, unit, proxy));
+				frameworkWrite(this.slothlet.boundApi, () => Reflect.set(this.slothlet.boundApi, unit, proxy));
+				return;
+			}
+			const boundHolder = holderOf(this.slothlet.boundApi);
+			for (const holder of [apiHolder, boundHolder]) if (holder) frameworkWrite(holder, () => Reflect.set(holder, key, proxy));
+		};
+		const seen = new Set();
+		const pair = async (heldProxy, placedProxy, path, putBack) => {
+			const held = resolveWrapper(heldProxy);
+			const placed = resolveWrapper(placedProxy);
+			if (held === null || placed === null || held === placed || SetMethods.has(seen, held)) return;
+			SetMethods.add(seen, held);
+			if (placed.___rebindFront(heldProxy) === "slot") {
+				putBack(heldProxy);
+				const stack = MapMethods.get(ownership.pathToModule, path);
+				if (stack) for (const entry of stack) if (entry.value === placedProxy) entry.value = heldProxy;
+			}
+			const kids = [];
+			for (const name of Reflect.ownKeys(held)) {
+				if (typeof name !== "string" || isFrameworkReservedKey(name)) continue;
+				const d = Reflect.getOwnPropertyDescriptor(held, name);
+				if (d && "value" in d && resolveWrapper(d.value) !== null) listPush(kids, [name, d.value]);
+			}
+			if (kids.length === 0) return;
+			if (placed.____slothletInternal.mode === "lazy" && placed.____slothletInternal.state?.materialized === false) await placed.___materialize();
+			for (const [name, heldKid] of kids) {
+				const d = Reflect.getOwnPropertyDescriptor(placed, name);
+				if (!d || !("value" in d) || resolveWrapper(d.value) === null) continue;
+				await pair(heldKid, d.value, `${path}.${name}`, (proxy) => Reflect.defineProperty(placed, name, { ...d, value: proxy }));
+			}
+		};
+		await pair(heldTop, now.value, unit, putTop);
+	}
+
+	/**
+	 * Put one recorded write back on the tree (#1690 prototype): `descriptor` at `parts`, or the member taken off for null.
+	 * A root member goes back as the reload keeps a root write; a deeper one onto the node above it, as a reload keeps a
+	 * node's write (a lazy node holds it until it loads). Nothing is put where the parent is gone or holds one value.
+	 * @param {string[]} parts - The path.
+	 * @param {?PropertyDescriptor} descriptor - What the tree held there.
+	 * @returns {void}
+	 * @private
+	 */
+	#putWriteBack(parts, descriptor, entry) {
+		const target = this.slothlet.api;
+		// The node above the member, on the tree as placed now; none, or one holding one value, takes no member.
+		let parent = this.slothlet.boundApi;
+		for (let i = 0; i < parts.length - 1; i++) {
+			const step = Reflect.getOwnPropertyDescriptor(i === 0 ? target : resolveWrapper(parent), parts[i]);
+			const node = step && "value" in step ? resolveWrapper(step.value) : null;
+			if (node === null || node.___holdsValue?.()) return;
+			parent = step.value;
+		}
+		const key = parts[parts.length - 1];
+		// A deletion, and an accessor definition, go back as the reload keeps them (a lazy node holds them until it loads).
+		if (descriptor === null || !("value" in descriptor)) {
+			if (parts.length === 1) {
+				unifiedWrapperOwn.keepTreeWrites(target, { root: [[key, descriptor]], nodes: new Map(), held: new Map() });
+				return;
+			}
+			const node = resolveWrapper(parent);
+			node.___keepRuntimeWrites(
+				descriptor === null
+					? { own: new Map(), changed: new Map([[key, null]]), children: new Map(), after: new Set() }
+					: { own: new Map([[key, descriptor]]), changed: new Map(), children: new Map(), after: new Set() }
+			);
+			return;
+		}
+		// A value goes back through the write it was made with: module code's through ApiManager#setOwnedProperty as the
+		// leaf that wrote it, the host's as an assignment on the node above it. The value is the one the tree held, so a
+		// node written there is the same node. A write a module's own node took in place (its value changed, the node
+		// stayed) goes back as that value, onto the node placed now, as the write was made on the node placed then.
+		// Below the root the written value goes back, not its node, so the node above builds it as the write built it.
+		let value = descriptor.value;
+		const held = value !== null && (typeof value === "object" || typeof value === "function") ? resolveWrapper(value) : null;
+		if (
+			held !== null &&
+			(parts.length > 1 ||
+				(held.____slothletInternal.userAssigned !== true &&
+					held.____slothletInternal.moduleID != null &&
+					held.____slothletInternal.apiPath === ArrayMethods.join(parts, ".")))
+		)
+			value = held.___holdsValue() ? held.___heldValue() : unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(held);
+		descriptor = { ...descriptor, value };
+		try {
+			// A module's write goes back as the leaf that wrote it: at the root through ApiManager#setOwnedProperty, below
+			// it as an assignment on the node above made as that leaf. The host's goes back as an assignment.
+			// The leaf that wrote, or, when its file no longer has it, another node of the same module: the write stays the
+			// module's, as it read before (the file that changed held the leaf, not the written key).
+			const writer = entry.writerPath ? (this.#nodeAtPath(entry.writerPath) ?? this.#nodeOfModule(entry.moduleID)) : null;
+			this.#replaying = { path: ArrayMethods.join(parts, "."), moduleID: entry.moduleID };
+			if (writer !== null && parts.length === 1) {
+				this.setOwnedProperty(ArrayMethods.join(parts, "."), descriptor.value, writer);
+				return;
+			}
+			if (writer !== null && this.slothlet.contextManager?.runAsIdentity) {
+				this.slothlet.contextManager.runAsIdentity(this.slothlet.instanceID, { currentWrapper: writer }, () =>
+					Reflect.set(parent, key, descriptor.value)
+				);
+				return;
+			}
+			Reflect.set(parent, key, descriptor.value);
+		} catch {
+			// A write that can't stand on the tree as placed now (a frozen node, a value the node above refuses) is not made.
+		} finally {
+			this.#replaying = null;
+		}
+	}
+
+	/**
+	 * Whether a write is the one a reload is putting back (#1690 prototype): the same path, made as the same module.
+	 * @param {string[]} parts - The path written.
+	 * @param {?object} writer - The wrapper writing.
+	 * @returns {boolean} True for the replayed write only.
+	 * @private
+	 */
+	#replayExempts(parts, writer) {
+		const replaying = this.#replaying;
+		if (replaying === null) return false;
+		if (ArrayMethods.join(parts, ".") !== replaying.path) return false;
+		return writer == null || writer.____slothletInternal?.moduleID === replaying.moduleID;
+	}
+
+	/**
+	 * Put back, after a full reload, the writes another ownership registry records at and below `keys`, read off the tree
+	 * they were made on (#1690 prototype): each through the write it was made with, oldest first, a write under a later
+	 * written path skipped; the entries go onto this registry with their order.
+	 * @param {object} fromOwnership - The replaced tree's ownership.
+	 * @param {object} fromRoot - The replaced tree's root.
+	 * @param {string[]} keys - The root keys.
+	 * @returns {Promise<void>}
+	 * @internal
+	 */
+	async replayRecordedWrites(fromOwnership, fromRoot, keys) {
+		const ownership = this.slothlet.handlers.ownership;
+		if (!fromOwnership?.writesUnder || !ownership?.putWrite || keys.length === 0) return;
+		const descriptorAt = (parts) => {
+			let holder = fromRoot;
+			for (let i = 0; i < parts.length - 1; i++) {
+				const step = Reflect.getOwnPropertyDescriptor(holder, parts[i]);
+				const node = step && "value" in step ? resolveWrapper(step.value) : null;
+				if (node === null) return null;
+				holder = node;
+			}
+			return Reflect.getOwnPropertyDescriptor(holder, parts[parts.length - 1]) ?? null;
+		};
+		const written = mapList(fromOwnership.writesUnder(keys), ({ apiPath: at, entry }) => ({ at, entry, descriptor: descriptorAt(splitText(at, ".")) }));
+		{
+			await unifiedWrapperOwn.asFrameworkOp(this.slothlet, () => {
+				for (let index = 0; index < written.length; index++) {
+					const { at, entry, descriptor } = written[index];
+					const superseded = ArrayMethods.some(written, (later, laterIndex) => laterIndex > index && StringMethods.startsWith(at, `${later.at}.`));
+					if (!superseded) this.#putWriteBack(splitText(at, "."), descriptor, entry);
+					ownership.putWrite(at, { ...entry });
+				}
+			});
+		}
+	}
+
+	/**
+	 * The node at an api path of the live tree, read off the nodes' own members without running anything (#1690 prototype).
+	 * @param {string} apiPath - The path.
+	 * @returns {?object} The node's wrapper, or null.
+	 * @private
+	 */
+	#nodeOfModule(moduleID) {
+		const entry = this.slothlet.handlers.apiCacheManager?.get(moduleID);
+		if (!entry) return null;
+		if (entry.endpoint && entry.endpoint !== ".") return this.#nodeAtPath(entry.endpoint);
+		for (const key of Objects.keys(entry.api ?? {})) {
+			const node = this.#nodeAtPath(key);
+			if (node !== null && node.____slothletInternal.moduleID === moduleID) return node;
+		}
+		return null;
+	}
+
+	#nodeAtPath(apiPath) {
+		let holder = this.slothlet.api;
+		let node = null;
+		for (const part of splitText(apiPath, ".")) {
+			const step = Reflect.getOwnPropertyDescriptor(holder, part);
+			node = step && "value" in step ? resolveWrapper(step.value) : null;
+			if (node === null) return null;
+			holder = node;
+		}
+		return node;
 	}
 
 	/**

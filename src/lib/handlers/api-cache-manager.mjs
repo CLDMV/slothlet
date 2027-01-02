@@ -343,7 +343,7 @@ export class ApiCacheManager extends ComponentBase {
 	 * const freshApi = await cacheManager.rebuildCache("plugins_abc123");
 	 * cacheManager.set("plugins_abc123", { ...existingEntry, api: freshApi, timestamp: Date.now() });
 	 */
-	async rebuildCache(moduleID) {
+	async rebuildCache(moduleID, { reimport = true } = {}) {
 		const entry = this.get(moduleID);
 
 		if (!entry) {
@@ -382,8 +382,8 @@ export class ApiCacheManager extends ComponentBase {
 		const file = entry.file ?? null;
 		// The rebuild's stamp is noted on the loader before it builds: a lazy file of the module that loads later imports
 		// under it, and a copy of a tree made in between loads it the same (#1302).
-		const stamp = Dates.now();
-		this.slothlet.processors?.loader?.noteReload?.(moduleID, stamp);
+		const stamp = reimport ? Dates.now() : undefined;
+		if (reimport) this.slothlet.processors?.loader?.noteReload?.(moduleID, stamp);
 		const freshApi = await this.slothlet.builders.builder.buildAPI({
 			dir: file ? file.dir : entry.folderPath,
 			// #471: the base entry of an instance with no base directory rebuilds to an empty root.

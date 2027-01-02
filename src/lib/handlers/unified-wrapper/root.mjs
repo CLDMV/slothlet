@@ -421,13 +421,39 @@ function noteRootWrite(slothlet, api, prop, written) {
 	if (!written) {
 		const keys = WeakMapMethods.get(ROOT_WRITES, api);
 		if (keys !== undefined) SetMethods.delete(keys, prop);
-		if (!own) noteRootKey(ROOT_DELETES, api, prop);
+		if (!own) {
+			noteRootKey(ROOT_DELETES, api, prop);
+			recordRootWrite(slothlet, api, prop, true);
+		}
 		return;
 	}
 	const deleted = WeakMapMethods.get(ROOT_DELETES, api);
 	if (deleted !== undefined) SetMethods.delete(deleted, prop);
 	if (own) return;
 	noteRootKey(ROOT_WRITES, api, prop);
+	recordRootWrite(slothlet, api, prop);
+}
+
+/**
+ * Record a change to an api root member on the member's ownership stack (#1690 prototype): the writing module, or the
+ * root module for the host.
+ * @param {object} slothlet - The instance.
+ * @param {object|Function} api - The api object changed.
+ * @param {string|symbol} prop - The member.
+ * @returns {void}
+ * @private
+ */
+function recordRootWrite(slothlet, api, prop, deleted = false) {
+	if (typeof prop !== "string" || api !== slothlet.api) return;
+	const ownership = slothlet.handlers?.ownership;
+	if (!ownership?.recordWrite) return;
+	const writer = rootChangeWriter(slothlet);
+	ownership.recordWrite(
+		prop,
+		writer?.____slothletInternal?.moduleID ?? slothlet.baseModuleID ?? null,
+		writer?.____slothletInternal?.apiPath ?? null,
+		deleted
+	);
 }
 
 /**

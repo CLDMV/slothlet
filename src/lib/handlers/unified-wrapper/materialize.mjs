@@ -1533,6 +1533,39 @@ export function MaterializeLayer(Base) {
 			 * @example
 			 * if (internal.proxyTraps !== null) wrapper.___upgradeToCallableProxy();
 			 */
+			___rebindFront(heldProxy) {
+				// #1690: a reload placed this node fresh; a proxy held to the node it replaced fronts it from now on. Every
+				// trap of the held proxy is re-pointed at this node's proxy and the held proxy is registered for this node;
+				// all state stays this node's. Answers "slot" when the held proxy's target answers as this node's does
+				// (typeof, Array.isArray): it becomes the node's proxy and goes back at the key, `===` to what the key reads.
+				// Answers "forward" when a function target would front a node that is no function: the held reference reads
+				// the new node, the key holds the node's own proxy (a fresh instance's typeof). Answers null when the held
+				// proxy can't front it (an object or array shell and a function, or an object shell and an array): a swap.
+				const internal = this.____slothletInternal;
+				const held = resolveWrapper(heldProxy);
+				if (held === null || held === this) return null;
+				const traps = held.____slothletInternal.frontTraps;
+				if (!traps || held.____slothletInternal.proxy !== heldProxy) return null;
+				const own = internal.proxy;
+				if (own === heldProxy || Objects.isFrozen(heldProxy) || !Objects.isExtensible(heldProxy)) return null;
+				const heldCallable = typeof heldProxy === "function";
+				const ownCallable = typeof own === "function";
+				const sameShape = heldCallable === ownCallable && Arrays.isArray(heldProxy) === Arrays.isArray(own);
+				if (!sameShape && !heldCallable) return null;
+				// A run open now reads the held node as of its start (the traps save it before a change).
+				if (anyRunOpen()) snapshotBarrier(held);
+				if (!sameShape) {
+					forwardHandlerTo(traps, () => internal.proxy, this);
+					registerProxy(heldProxy, this);
+					return "forward";
+				}
+				forwardHandlerTo(traps, () => own, this);
+				internal.proxy = heldProxy;
+				internal.frontTraps = null;
+				registerProxy(heldProxy, this);
+				return "slot";
+			}
+
 			___upgradeToCallableProxy() {
 				const wrapper = this;
 				const internal = wrapper.____slothletInternal;
@@ -1543,8 +1576,10 @@ export function MaterializeLayer(Base) {
 
 				const target = createNamedProxyTarget(internal.apiPath, "callableProxy");
 				defineProxyInspect(wrapper, target);
-				const newProxy = enrollFront(target, withRestartForwarding(internal.proxyHandler, wrapper), () => wrapper.___brandRoute());
+				const upgradedTraps = withRestartForwarding(internal.proxyHandler, wrapper);
+				const newProxy = enrollFront(target, upgradedTraps, () => wrapper.___brandRoute());
 				internal.proxy = newProxy;
+				internal.frontTraps = upgradedTraps;
 				// The node's closing is the new target's: a freeze or a seal after this goes to it.
 				WeakMapMethods.set(NODE_TARGETS, wrapper, target);
 				internal.proxyHandler = null;
@@ -1603,6 +1638,7 @@ export function MaterializeLayer(Base) {
 				const traps = withRestartForwarding(handler, wrapper);
 				const newProxy = enrollFront(target, traps, () => wrapper.___brandRoute());
 				internal.proxy = newProxy;
+				internal.frontTraps = traps;
 				// The node's closing is the new target's: a freeze or a seal after this goes to it.
 				WeakMapMethods.set(NODE_TARGETS, wrapper, target);
 				if (Arrays.isArray(target)) adoptArrayIntegrity(wrapper);

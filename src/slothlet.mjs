@@ -3874,6 +3874,7 @@ class Slothlet {
 			const runtimeWrites = this.#runtimeWritesOf(view.api);
 			this.#keepRuntimeWrites(this.api, runtimeWrites);
 			handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
+			for (const one of oldHandlers.ownership?.writesUnder?.(rootKeysOf(oldHandlers.ownership)) ?? []) handlers.ownership?.putWrite?.(one.apiPath, { ...one.entry });
 		}
 		if (kind === "reload") {
 			const savedHooks = oldHandlers.hookManager?.exportHooks?.();
@@ -4567,8 +4568,17 @@ class Slothlet {
 			if (now === undefined || seen === undefined || !Objects.is(now.value, seen.value) || now.get !== seen.get || now.set !== seen.set)
 				MapMethods.delete(runtimeWrites.nodes, key);
 		}
-		this.#keepRuntimeWrites(this.api, runtimeWrites);
+		// #1690 prototype: the keys the old ownership records writes at are put back through the writes themselves.
+		const recorded = new Set();
+		for (const one of oldHandlers.ownership?.writesUnder?.(rootKeysOf(oldHandlers.ownership)) ?? []) recorded.add(one.apiPath.split(".")[0]);
+		const keptWrites = {
+			...runtimeWrites,
+			root: runtimeWrites.root.filter((pair) => !recorded.has(pair[0])),
+			nodes: new Map([...runtimeWrites.nodes].filter((pair) => !recorded.has(pair[0])))
+		};
+		this.#keepRuntimeWrites(this.api, keptWrites);
 		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, this.#runtimeWritePaths(runtimeWrites));
+		await this.handlers.apiManager?.replayRecordedWrites?.(oldHandlers.ownership, replacedApi, [...recorded]);
 
 		// 8. Hook registrations (hook.on()) carry into the new HookManager, read last so hooks registered while the
 		//    reload ran come along.
@@ -4626,6 +4636,8 @@ class Slothlet {
 		//     module's own object, which the ESM loader keeps for as long as the process runs, so leaving them holds the
 		//     replaced tree — and every tree before it — reachable for the instance's whole life.
 		this.#releaseReplacedTree(replacedApi);
+		// #1690 prototype: a proxy held to a node of the replaced tree fronts the node placed at its path now.
+		await this.handlers.apiManager?.rebindReplacedRoot?.(replacedApi);
 		// The loads the full reload replaced are generations of their own now: the ones nothing holds on drain at once,
 		// the rest when their own work ends (#1041).
 		this[GENERATION_REPLACED](null);
@@ -5513,6 +5525,18 @@ class Slothlet {
  *   api: { collision: { initial: "merge", api: "error" } }
  * });
  */
+/**
+ * The top-level keys an ownership registry has stacks for (#1690 prototype).
+ * @param {object} ownership - The registry.
+ * @returns {string[]} The keys.
+ * @private
+ */
+function rootKeysOf(ownership) {
+	const keys = new Set();
+	for (const path of ownership?.pathToModule?.keys?.() ?? []) keys.add(String(path).split(".")[0]);
+	return [...keys];
+}
+
 export async function slothlet(config) {
 	const instance = new Slothlet();
 	// The package whose code is creating the instance is the host's own (#714).

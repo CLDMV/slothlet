@@ -2280,7 +2280,7 @@ export class ApiBuilder extends ComponentBase {
 						// exports — is data.
 						if (SetMethods.has(namespaces, path)) return "namespace";
 						const entry = ArrayMethods.find(
-							MapMethods.get(ownership.pathToModule, path) ?? [],
+							(ownership.entriesOf ? ownership.entriesOf(path) : (MapMethods.get(ownership.pathToModule, path) ?? [])),
 							(candidate) => candidate.moduleID === moduleID
 						);
 						return typeof entry?.value === "function" ? "function" : "data";
@@ -2300,7 +2300,7 @@ export class ApiBuilder extends ComponentBase {
 						visiblePaths = filterList(ownedPaths, (path) => {
 							if (!permissionManager.isPrivateTarget(path)) return true;
 							const entry = ArrayMethods.find(
-								MapMethods.get(ownership.pathToModule, path) ?? [],
+								(ownership.entriesOf ? ownership.entriesOf(path) : (MapMethods.get(ownership.pathToModule, path) ?? [])),
 								(candidate) => candidate.moduleID === moduleID
 							);
 							// No `?? null` on the file path: checkAccess already defaults that parameter to
