@@ -353,6 +353,70 @@ function layerMember(current, descriptor) {
 }
 
 /**
+ * Whether plain JS refuses a write of a member of a value: the value, or what it inherits from, holds the member read-only
+ * or with no setter, or nothing holds it and the value takes no new members. Only descriptors are read. A module's own
+ * Proxy is asked nothing: what it does with a write is its `set` trap's to decide. A composition layer is the
+ * framework's own Proxy, and answers for what it composes and the value under it.
+ * @param {object} value - The value written to.
+ * @param {string|symbol} key - The member.
+ * @param {boolean} ownGone - The writer no longer holds the value's own member, so only what it inherits is asked.
+ * @returns {boolean} True when the write is refused.
+ * @internal
+ * @example
+ * refusesMemberWrite(Object.freeze({ a: 1 }), "a", false); // true
+ */
+export function refusesMemberWrite(value, key, ownGone) {
+	const layered = isCompositionLayer(value);
+	for (let link = value; link !== null; link = Reflect.getPrototypeOf(link)) {
+		if ((link !== value || !layered) && util.types.isProxy(link)) return false;
+		if (link === value && ownGone) continue;
+		const described = Reflect.getOwnPropertyDescriptor(link, key);
+		if (described !== undefined) return "value" in described ? !described.writable : described.set === undefined;
+	}
+	return !Reflect.isExtensible(layered ? layerUnderlying(value) : value);
+}
+
+/**
+ * Complete a definition made from the descriptor the member held, as the language's
+ * ValidateAndApplyPropertyDescriptor completes one (#2057): a definition that names only some of the fields fills the
+ * rest from what the member held and keeps its kind — an accessor stays an accessor, data stays data, and one naming
+ * neither kind keeps the member's kind whole. `current` is undefined for a member nothing holds yet: a definition with
+ * no kind makes the member's default shape, as a fresh one on a plain object is.
+ * @param {object} given - The definition as it was given.
+ * @param {object|undefined} current - The descriptor the member holds, or undefined.
+ * @returns {object} The complete descriptor to keep.
+ * @internal
+ * @example
+ * completeRunDefine({ configurable: false }, { get: () => 1, enumerable: true, configurable: true }); // keeps the getter
+ */
+export function completeRunDefine(given, current) {
+	const merged = { __proto__: null };
+	const accessor = "get" in given || "set" in given;
+	const data = "value" in given || "writable" in given;
+	if (accessor && !data) {
+		merged.get = "get" in given ? given.get : current?.get;
+		merged.set = "set" in given ? given.set : current?.set;
+	} else if (data && !accessor) {
+		merged.value = "value" in given ? given.value : current?.value;
+		merged.writable = "writable" in given ? given.writable === true : current?.writable === true;
+	} else if (!accessor && !data) {
+		if (current === undefined) {
+			merged.value = undefined;
+			merged.writable = false;
+		} else if ("get" in current || "set" in current) {
+			merged.get = current.get;
+			merged.set = current.set;
+		} else {
+			merged.value = current.value;
+			merged.writable = current.writable === true;
+		}
+	}
+	merged.enumerable = "enumerable" in given ? given.enumerable === true : current?.enumerable === true;
+	merged.configurable = "configurable" in given ? given.configurable === true : current?.configurable === true;
+	return merged;
+}
+
+/**
  * A layer over a value the build must not change (see {@link copyForComposition}). Members added to it
  * are held by the layer; every other operation goes to the value, which stays the receiver: a getter
  * runs on it, and a method it inherits (a class's, a built-in's) or owns (one its constructor assigned)
@@ -461,12 +525,9 @@ function layerOver(underlying, members = [], hidden = [], handOut = null, writte
 			// the layer, and a member the value holds read-only as its own is refused, as a write to the
 			// value's own would be. An accessor's setter is the value's code writing the value, so a write
 			// through the copy takes the member instead of running it.
-			if (handOut !== null) {
-				let held;
-				for (let o = underlying; o !== null && held === undefined; o = Reflect.getPrototypeOf(o))
-					held = Reflect.getOwnPropertyDescriptor(o, key);
-				if (held !== undefined && forwards(key) && ("value" in held ? held.writable === false : held.set === undefined)) return false;
-			}
+			// What the run added at the key is the run's own and answers below; a key it removed is not asked of the value.
+			if (handOut !== null && !MapMethods.has(added, key) && refusesMemberWrite(underlying, key, SetMethods.has(removed, key)))
+				return false;
 			const member = MapMethods.get(added, key);
 			if (handOut !== null && (!member || ("value" in member && member.writable))) SetMethods.add(runs, key);
 			if (member && !("value" in member)) {

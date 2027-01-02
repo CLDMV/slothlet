@@ -471,6 +471,83 @@ describe("a definition naming one attribute, in a run with a tree of its own", (
 	);
 });
 
+/** A function or a class instance holding an accessor with a setter, a getter alone and a data member. */
+function accessed(kind) {
+	const value = KINDS[kind]();
+	let stored = 1;
+	Object.defineProperty(value, "pair", {
+		get: () => stored,
+		set: (next) => {
+			stored = next;
+		},
+		enumerable: true,
+		configurable: true
+	});
+	Object.defineProperty(value, "shown", { get: () => 2, enumerable: true, configurable: true });
+	Object.defineProperty(value, "free", { value: 1, writable: true, enumerable: true, configurable: true });
+	return value;
+}
+
+const REDEFINED = [
+	{ name: "a getter and setter made fixed", key: "pair", descriptor: () => ({ configurable: false }) },
+	{ name: "a new getter made fixed", key: "pair", descriptor: () => ({ get: () => 3, configurable: false }) },
+	{ name: "a new getter", key: "pair", descriptor: () => ({ get: () => 3 }) },
+	{ name: "a getter and setter hidden from listing", key: "pair", descriptor: () => ({ enumerable: false }) },
+	{ name: "a value over a getter", key: "shown", descriptor: () => ({ value: 5, configurable: false }) },
+	{ name: "a getter over a value", key: "free", descriptor: () => ({ get: () => 4, configurable: false }) }
+];
+
+/** What a definition leaves: the refusal, or the member as described, read, and read after a write it takes or refuses. */
+function redefined(holder, key, descriptor) {
+	try {
+		Object.defineProperty(holder, key, descriptor);
+	} catch (error) {
+		return { refused: error.constructor.name };
+	}
+	const held = Object.getOwnPropertyDescriptor(holder, key);
+	const read = holder[key];
+	let write = "taken";
+	try {
+		holder[key] = 7;
+	} catch (error) {
+		write = error.constructor.name;
+	}
+	return {
+		get: typeof held.get,
+		set: typeof held.set,
+		writable: held.writable,
+		enumerable: held.enumerable,
+		read,
+		write,
+		after: holder[key]
+	};
+}
+
+const REDEFINED_CONFIGS = [];
+for (const cfg of CONFIGS)
+	for (const [site, kind] of [
+		["mount", "function"],
+		["fresh", "function"],
+		["fresh", "instance"]
+	])
+		for (const row of REDEFINED) REDEFINED_CONFIGS.push({ ...cfg, site, kind, ...row });
+
+describe("an accessor defined again, or over, in a run with a tree of its own", () => {
+	it.each(REDEFINED_CONFIGS)(
+		"$mode/$runtime/$isolation/$site/$kind: $name, as in plain JS",
+		async ({ kind, key, descriptor, name: _, ...cfg }) => {
+			await make(cfg);
+			const place = cfg.site === "mount" ? "held" : "fresh";
+			if (cfg.site === "mount") api.tree.first.held = { x: 1 };
+			await api.slothlet.api.add(`tree.first.${place}`, { default: accessed(kind) }, { id: "N" });
+			await api.slothlet.context.run.self({}, async (view) => {
+				await view.slothlet.api.add("runOwn", OTHER);
+				expect(redefined(view.tree.first[place], key, descriptor())).toEqual(redefined(accessed(kind), key, descriptor()));
+			});
+		}
+	);
+});
+
 describe("serializing what holds a class instance after a write in a run", () => {
 	it.each(HELD_CONFIGS)("$mode/$runtime/$isolation/$tree/$site: an instance in $holder shows the run's write", async (cfg) => {
 		expect(await serializedWithin(cfg, Counted)).toEqual({ count: 5 });

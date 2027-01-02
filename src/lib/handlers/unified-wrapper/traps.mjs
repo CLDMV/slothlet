@@ -32,7 +32,9 @@ import {
 	layerMethodOriginal,
 	layerUnderlying,
 	holdMember,
-	VALUE_REVOKED
+	VALUE_REVOKED,
+	refusesMemberWrite,
+	completeRunDefine
 } from "#helpers/composition";
 import { isFrameworkName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { settleThenable, isHookProcessed, failureSource } from "#handlers/hook-manager";
@@ -1003,20 +1005,9 @@ function runTreeFixedRefused(wrapper, prop, descriptor) {
 function runTreeWriteRefused(wrapper, prop) {
 	const internal = wrapper.____slothletInternal;
 	const impl = internal.impl;
-	const layered = isCompositionLayer(impl);
 	if (!frontsOwnMembers(internal, impl)) return false;
 	if (runTreeHolds(wrapper, prop)) return false;
-	const hidden = runTreeHides(wrapper, prop);
-	// A composition layer is the framework's own Proxy, and answers for what it composes and the value under it.
-	for (let link = impl; link !== null; link = Reflect.getPrototypeOf(link)) {
-		if (link !== impl || !layered) {
-			if (util.types.isProxy(link)) return false;
-		}
-		if (link === impl && hidden) continue;
-		const described = Reflect.getOwnPropertyDescriptor(link, prop);
-		if (described !== undefined) return "value" in described ? !described.writable : described.set === undefined;
-	}
-	return !Reflect.isExtensible(layered ? layerUnderlying(impl) : impl);
+	return refusesMemberWrite(impl, prop, runTreeHides(wrapper, prop));
 }
 
 /**
@@ -5198,7 +5189,8 @@ export function TrapsLayer(Base) {
 
 				/**
 				 * A definition completed from the member as it is: what it does not name stays, the value included, as on an
-				 * object. One that names a getter or a setter, and one over no data member, is returned as given.
+				 * object. In a run's own tree an accessor is completed too; outside one, a definition that names a getter or a
+				 * setter, and one over no data member, is returned as given.
 				 * @param {object} target - The proxy target.
 				 * @param {string|symbol} prop - The member.
 				 * @param {PropertyDescriptor} descriptor - What the definition asked for.
@@ -5206,19 +5198,23 @@ export function TrapsLayer(Base) {
 				 * @private
 				 */
 				const completedDefinition = (target, prop, descriptor) => {
-					if ("get" in descriptor || "set" in descriptor) return descriptor;
+					const own = inRunTree(wrapper);
+					if (!own && ("get" in descriptor || "set" in descriptor)) return descriptor;
 					const member = getOwnPropertyDescriptorTrap(target, prop, false);
-					if (!member || !("value" in member)) return descriptor;
+					if (!member || (!own && !("value" in member))) return descriptor;
 					// The member's own writability is taken with the rest of its descriptor: a member already read-only stays
 					// so, as the same partial definition of the plain object leaves it (#2147).
-					return {
-						__proto__: null,
-						value: shellValue(wrapper, prop),
-						writable: member.writable !== false,
-						enumerable: member.enumerable,
-						configurable: member.configurable,
-						...descriptor
-					};
+					const current =
+						"value" in member
+							? {
+									__proto__: null,
+									value: shellValue(wrapper, prop),
+									writable: member.writable !== false,
+									enumerable: member.enumerable,
+									configurable: member.configurable
+								}
+							: member;
+					return completeRunDefine(descriptor, current);
 				};
 
 				// A class's own `prototype` is read-only and not configurable, and a definition of a node that would make it
