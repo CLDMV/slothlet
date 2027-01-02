@@ -292,6 +292,19 @@ function frameworkWriteOpen(node) {
 }
 
 /**
+ * Whether a value written to the node is stored raw with no node of it because the framework itself is building:
+ * inside the synchronous extent of one {@link frameworkWrite} on it while a build is in flight. Neither alone opens
+ * it — the framework's own writes outside a build (the carry into a run's copy, a put-back after a reload) and a
+ * write other code makes while a build is suspended store a node the rules are checked on, as any write does (#1408).
+ * @param {object} wrapper - The wrapper written.
+ * @returns {boolean} Whether the value is stored raw.
+ * @internal
+ */
+function storeRawOnlyWhileBuild(wrapper) {
+	return frameworkWriteOpen(wrapper) && (wrapper.____slothlet?.____buildDepth ?? 0) > 0;
+}
+
+/**
  * Refuse an access a module makes through an api node it was handed once its instance has shut down: the node reads,
  * lists, describes and calls nothing for it then, whatever it was allowed while the instance ran. The host reading its
  * own `api` is no module's access and is not refused here.
@@ -3752,6 +3765,7 @@ export function RulesLayer(Base) {
 					extractChainRead,
 					FRAMEWORK_WRITES,
 					frameworkWriteOpen,
+					storeRawOnlyWhileBuild,
 					ROOT_PROXIES,
 					refuseEndedAccess,
 					registerRunView,

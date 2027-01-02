@@ -238,6 +238,7 @@ let reservedKeysOwn,
 	reportWalkActive,
 	FRAMEWORK_WRITES,
 	frameworkWriteOpen,
+	storeRawOnlyWhileBuild,
 	SELF_VIEW_NODES,
 	isUnchangingDefinition,
 	SELF_INSTANCE_NODES,
@@ -1810,7 +1811,7 @@ function givenShellPrototype(wrapper, prototype) {
  * self.secret.holder.late.hidden; // read through the node at secret.holder.late.hidden, gated as any member
  */
 function definedValueNode(wrapper, target, prop, descriptor) {
-	if (!("value" in descriptor) || frameworkWriteOpen(wrapper)) return null;
+	if (!("value" in descriptor) || storeRawOnlyWhileBuild(wrapper)) return null;
 	const value = descriptor.value;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
 	if (util.types.isProxy(value) || resolveWrapper(value) !== null) return null;
@@ -2047,6 +2048,7 @@ export function TrapsLayer(Base) {
 					refuseNodeStructureClose = methods.rules.refuseNodeStructureClose;
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
 					frameworkWriteOpen = methods.rules.frameworkWriteOpen;
+					storeRawOnlyWhileBuild = methods.rules.storeRawOnlyWhileBuild;
 					NO_STORED_VALUE = methods.rules.NO_STORED_VALUE;
 					rulesShared = methods.rules.rulesShared;
 					arrayKeyHolder = methods.rules.arrayKeyHolder;
@@ -5695,15 +5697,17 @@ export function TrapsLayer(Base) {
 						//
 						// This trap is shared with the framework's own build (modes-processor scaffolds namespace
 						// containers via `api[categoryName] = {}`, each write wrapped in frameworkWrite), so
-						// wrap-on-set applies ONLY to the framework's own writes: those store the value raw, exactly
-						// as before, so scaffolding is untouched. A write other code makes while a build is in flight
-						// is a user assignment like any other (#1408). A user assignment is additionally
+						// wrap-on-set applies ONLY to the framework's own writes while it builds: those store the
+						// value raw, exactly as before, so scaffolding is untouched. A write other code makes while a
+						// build is in flight, and the framework's own write outside a build (the carry into a run's
+						// copy, a put-back after a reload), is a user assignment like any other (#1408). A user
+						// assignment is additionally
 						// tagged `userAssigned` so a later selective reload preserves it verbatim instead of merging
 						// the reloaded module's content into it. Skipped either way: primitives; opaque built-ins
 						// (___createChildWrapper returns null); native proxies and existing wrappers (never iterate
 						// a version dispatcher's traps — mirrors ___adoptImplChildren's proxy skip).
-						const inBuild = frameworkWriteOpen(wrapper);
-						const stored = inBuild ? value : wrapper.___wrapOnSet(prop, value);
+						const storeRaw = storeRawOnlyWhileBuild(wrapper);
+						const stored = storeRaw ? value : wrapper.___wrapOnSet(prop, value);
 						// A member defined `configurable: false` keeps its attributes: a writable one takes the new value where it
 						// stands, a read-only one refuses the write, as on an object (#936).
 						const fixedHere = Objects.getOwnPropertyDescriptor(wrapper, prop);
@@ -5732,7 +5736,7 @@ export function TrapsLayer(Base) {
 						if (runTreeNode) markRunTreeHeld(wrapper, prop);
 						// Remember a genuine user assignment by key, so adopting a (re)materialized impl never mistakes
 						// it for a stale module child and clears it (#543). Build-time scaffolding is not recorded.
-						if (!inBuild) {
+						if (!storeRaw) {
 							if (!wrapper.____slothletInternal.userAssignedKeys) wrapper.____slothletInternal.userAssignedKeys = new Set();
 							SetMethods.add(wrapper.____slothletInternal.userAssignedKeys, prop);
 						}
