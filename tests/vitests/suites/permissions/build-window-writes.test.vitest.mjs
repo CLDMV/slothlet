@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T02:41:47-08:00 (1798800107)
+ *	@Last modified time: 2027-01-02T01:57:34-08:00 (1798883854)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -84,7 +84,46 @@ const EXTRA_SOURCE = `
 export const e = 1;
 `;
 
-const WRITE_BODY = `
+// An unmounted helper the loading top level imports from beside the api root; it is no module of the
+// instance's, so its code answers through whoever runs it.
+const HELPER_SOURCE = `
+const record = (name, run) => {
+	try {
+		const made = run();
+		globalThis.LW_R.push(name + ":" + (typeof made === "function" ? "fn" : String(made)));
+	} catch (error) {
+		globalThis.LW_R.push(name + ":" + (error.code ?? error.name));
+	}
+};
+export const fillSync = (api, key) => {
+	record("set", () => Reflect.set(api.data.obj, key, 5));
+	record("pin", () => api.slothlet.pin(() => 1));
+	record("bind", () => api.slothlet.bind(() => 1));
+};
+export async function fill(api, key) {
+	await 0;
+	fillSync(api, key);
+}
+export async function fillCb(api, f) {
+	await 0;
+	f();
+}
+`;
+
+const TOOLS_SOURCE = `
+import { self } from "@cldmv/slothlet/runtime";
+export async function fill(key) {
+	await 0;
+	try {
+		Reflect.set(self.data.obj, key, 5);
+		globalThis.LW_R.push("set:true");
+	} catch (error) {
+		globalThis.LW_R.push("set:" + (error.code ?? error.name));
+	}
+}
+`;
+
+const JOB_BODY = `
 const node = globalThis.LW_NODE, root = globalThis.LW_ROOT, kind = globalThis.LW_KIND;
 const tryWrite = (run) => {
 	try {
@@ -193,6 +232,193 @@ export const z = 1;
 export const lateRun = () => Reflect.set(node, "store", 5);
 `;
 
+const WRITE_BODY = `
+import { fillSync, fill, fillCb } from "../lib/fill.mjs";
+const node = globalThis.LW_NODE, root = globalThis.LW_ROOT, kind = globalThis.LW_KIND;
+const tryWrite = (run) => {
+	try {
+		globalThis.LW_R.push(String(run()));
+	} catch (error) {
+		globalThis.LW_R.push(error.code ?? error.name);
+	}
+};
+const tryMake = (name, make) => {
+	try {
+		const made = make();
+		globalThis.LW_R.push(name + ":" + (typeof made === "function" ? "fn" : "no"));
+	} catch (error) {
+		globalThis.LW_R.push(name + ":" + (error.code ?? error.name));
+	}
+};
+if (node) {
+	if (kind === "set") tryWrite(() => Reflect.set(node, "store", 5));
+	if (kind === "object") tryWrite(() => Reflect.set(node, "store", { a: 5 }));
+	if (kind === "define") tryWrite(() => Reflect.defineProperty(node, "store", { value: 5, writable: true, enumerable: true, configurable: true }));
+	if (kind === "delete") tryWrite(() => Reflect.deleteProperty(node, "gone"));
+	if (kind === "root") tryWrite(() => Reflect.set(root, "fresh", 5));
+	if (kind === "hostfn") tryWrite(() => globalThis.LW_HOSTFN());
+	if (kind === "afterawait") {
+		await null;
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		tryWrite(() => Reflect.set(node, "store", 5));
+	}
+	if (kind === "wait") {
+		globalThis.LW_STARTED();
+		await globalThis.LW_GATE;
+	}
+	if (kind === "event") {
+		try {
+			await globalThis.LW_API.slothlet.event.emit("ping", 1);
+		} catch (error) {
+			globalThis.LW_R.push("emit:" + (error.code ?? error.name));
+		}
+	}
+	if (kind === "hook") {
+		try {
+			await globalThis.LW_API.data.own("top");
+		} catch (error) {
+			globalThis.LW_R.push("hook:" + (error.code ?? error.name));
+		}
+	}
+	if (kind === "pinned") {
+		try {
+			globalThis.LW_PINNED();
+		} catch (error) {
+			globalThis.LW_R.push(error.code ?? error.name);
+		}
+	}
+	if (kind === "filepin") {
+		const write = () => {
+			try {
+				Reflect.set(node, "store", 5);
+				globalThis.LW_R.push("wrote");
+			} catch (error) {
+				globalThis.LW_R.push(error.code ?? error.name);
+			}
+		};
+		try {
+			globalThis.LW_PINNED = globalThis.LW_API.slothlet.pin.caller(write);
+			globalThis.LW_R.push("pin-ok");
+		} catch (error) {
+			globalThis.LW_R.push("pin:" + (error.code ?? error.name));
+		}
+		write();
+	}
+	if (kind === "pin") tryWrite(() => globalThis.LW_API.slothlet.pin(() => Reflect.set(node, "store", 5)));
+	if (kind === "pincaller") tryWrite(() => globalThis.LW_API.slothlet.pin.caller(() => Reflect.set(node, "store", 5)));
+	if (kind === "pinas") tryWrite(() => globalThis.LW_API.slothlet.pin.as("data")(() => Reflect.set(node, "store", 5)));
+	if (kind === "pinbind") tryWrite(() => globalThis.LW_API.slothlet.bind(() => Reflect.set(node, "store", 5)));
+	if (kind === "hostpin") {
+		try {
+			await globalThis.LW_PINNED_RUN();
+		} catch (error) {
+			globalThis.LW_R.push(error.code ?? error.name);
+		}
+	}
+	if (kind === "filefn") {
+		try {
+			await globalThis.LW_PINNED_RUN(() => Reflect.set(node, "store", 5));
+		} catch (error) {
+			globalThis.LW_R.push(error.code ?? error.name);
+		}
+	}
+	if (kind === "filepinas") {
+		try {
+			await globalThis.LW_PINNED_RUN(() => {
+				globalThis.LW_R.push(typeof globalThis.LW_API.slothlet.pin.as("data")(() => 1) === "function" ? "fn" : "no");
+			});
+		} catch (error) {
+			globalThis.LW_R.push(error.code ?? error.name);
+		}
+	}
+	if (kind === "disabledpins") {
+		for (const [name, make] of [
+			["pin", () => globalThis.LW_API.slothlet.pin(() => 1)],
+			["pin.caller", () => globalThis.LW_API.slothlet.pin.caller(() => 1)],
+			["bind", () => globalThis.LW_API.slothlet.bind(() => 1)]
+		]) {
+			try {
+				const made = make();
+				globalThis.LW_R.push(name + ":" + (typeof made === "function" ? "fn" : "no"));
+			} catch (error) {
+				globalThis.LW_R.push(name + ":" + (error.code ?? error.name));
+			}
+		}
+	}
+	if (kind === "hostjob") {
+		// The host started this work before the add and it holds on its gate until the top level opens it, so
+		// the work runs while the top level waits for it — directly, through Promise.all or inside its own
+		// async function.
+		globalThis.LW_HOSTWAIT = async () => {
+			await globalThis.LW_READY;
+		};
+		globalThis.LW_OPEN();
+		if (globalThis.LW_SHAPE === "direct") await globalThis.LW_READY;
+		else if (globalThis.LW_SHAPE === "all") await Promise.all([globalThis.LW_READY]);
+		else await globalThis.LW_HOSTWAIT();
+	}
+	if (kind === "hostcalled") {
+		try {
+			await globalThis.LW_HOSTFN();
+		} catch (error) {
+			globalThis.LW_R.push(error.code ?? error.name);
+		}
+	}
+	if (kind === "pinnedasync") {
+		try {
+			await globalThis.LW_PINNED_RUN();
+		} catch (error) {
+			globalThis.LW_R.push(error.code ?? error.name);
+		}
+	}
+	if (kind === "afterawaitpins") {
+		await null;
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		tryWrite(() => Reflect.set(node, "store", 5));
+		for (const [name, make] of [
+			["pin", () => globalThis.LW_API.slothlet.pin(() => 1)],
+			["pin.caller", () => globalThis.LW_API.slothlet.pin.caller(() => 1)],
+			["pin.as", () => globalThis.LW_API.slothlet.pin.as("data")(() => 1)],
+			["bind", () => globalThis.LW_API.slothlet.bind(() => 1)]
+		]) {
+			try {
+				const made = make();
+				globalThis.LW_R.push(name + ":" + (typeof made === "function" ? "fn" : "no"));
+			} catch (error) {
+				globalThis.LW_R.push(name + ":" + (error.code ?? error.name));
+			}
+		}
+	}
+	if (kind === "ownasyncfn") {
+		const go = async () => {
+			await 0;
+			tryWrite(() => Reflect.set(node, "store", 5));
+			tryMake("pin", () => globalThis.LW_API.slothlet.pin(() => 1));
+			tryMake("bind", () => globalThis.LW_API.slothlet.bind(() => 1));
+		};
+		await go();
+	}
+	if (kind === "helpersync") {
+		fillSync(globalThis.LW_API, "store");
+	}
+	if (kind === "helpercb") {
+		await fillCb(globalThis.LW_API, () => {
+			tryWrite(() => Reflect.set(node, "store", 5));
+			tryMake("pin", () => globalThis.LW_API.slothlet.pin(() => 1));
+			tryMake("bind", () => globalThis.LW_API.slothlet.bind(() => 1));
+		});
+	}
+	if (kind === "helperown") {
+		await fill(globalThis.LW_API, "store");
+	}
+	if (kind === "mounted") {
+		await globalThis.LW_API.tools.fill("store");
+	}
+}
+export const z = 1;
+export const lateRun = () => Reflect.set(node, "store", 5);
+`;
+
 const APP_SOURCE = `
 import slothlet from "@cldmv/slothlet";
 if (globalThis.LW_INNER) {
@@ -252,6 +478,7 @@ beforeAll(() => {
 	mkdirSync(EXTRA, { recursive: true });
 	mkdirSync(BOOT, { recursive: true });
 	mkdirSync(path.join(BOOT_LATER, "sub"), { recursive: true });
+	mkdirSync(path.join(ROOT, "lib"), { recursive: true });
 	mkdirSync(APP, { recursive: true });
 	mkdirSync(INNER, { recursive: true });
 	writeFileSync(path.join(BASE, "store.mjs"), STORE_SOURCE);
@@ -263,7 +490,9 @@ beforeAll(() => {
 	writeFileSync(path.join(SLOW, "thing.mjs"), SLOW_SOURCE);
 	writeFileSync(path.join(EXTRA, "e.mjs"), EXTRA_SOURCE);
 	writeFileSync(path.join(BOOT, "boot.mjs"), WRITE_BODY);
-	writeFileSync(path.join(BOOT_LATER, "sub", "job.mjs"), WRITE_BODY);
+	writeFileSync(path.join(BOOT_LATER, "sub", "job.mjs"), JOB_BODY);
+	writeFileSync(path.join(ROOT, "lib", "fill.mjs"), HELPER_SOURCE);
+	writeFileSync(path.join(BASE, "tools.mjs"), TOOLS_SOURCE);
 	writeFileSync(path.join(APP, "main.mjs"), APP_SOURCE);
 	writeFileSync(path.join(INNER, "in.mjs"), INNER_SOURCE);
 });
@@ -630,7 +859,7 @@ describe.each([
 	});
 
 	// The event and hook routes are live only: on the async runtime the loading top level's own emit is refused
-	// (a module may not call the event API), on next as here, so no write of the handler's is ever reached.
+	// (a module may not call the event API) on a first and a full load, so no write of the handler's is ever reached.
 	it("a host handler pinned with pin.caller writes when the loading top level emits the event", { timeout: 60_000 }, async () => {
 		api = await slothlet({ base: BASE, silent: true, mode, runtime: "live", permissions: { mode: "on", policy: "allow", rules: [] } });
 		expect(await bootPin(api, "pinned", "event")).toEqual(["wrote"]);
@@ -727,8 +956,6 @@ async function bootPin(instance, how, route, offHook = false) {
 	return globalThis.LW_R;
 }
 
-// The event and hook routes are live only: on the async runtime the loading top level's own emit is refused
-// (a module may not call the event API), on next as here, so no write of the handler's is ever reached.
 describe.each(CONFIGS)(
 	"a function the host pinned writes when the loading top level calls it (#1408) > $mode / $runtime",
 	({ mode, runtime }) => {
@@ -814,7 +1041,7 @@ describe.each(CONFIGS)(
 		}
 
 		// The write refusal is the write machinery's, which only permissions "on" runs: with the system off,
-		// disabled or unconfigured the write lands, as it does on next.
+		// disabled or unconfigured the write lands.
 		it("its write through it is refused with permissions on", { timeout: 60_000 }, async () => {
 			api = await slothlet({ base: BASE, silent: true, mode, runtime, permissions: { mode: "on", policy: "allow", rules: [] } });
 			expect(await bootThroughPinned("filefn")).toEqual(["LOOSE_SET_UNATTRIBUTED"]);
@@ -831,7 +1058,7 @@ describe.each(CONFIGS)(
 );
 
 describe.each(CONFIGS)(
-	"pins with permissions disabled at a loading top level answer as next does (#1408) > $mode / $runtime",
+	"pins with permissions disabled at a loading top level are allowed, except on an async first load (#1408) > $mode / $runtime",
 	({ mode, runtime }) => {
 		let api;
 
@@ -905,4 +1132,268 @@ describe.each(CONFIGS)("a pin a file's top level makes is refused (#1408) > $mod
 		api = await slothlet({ base: BASE, silent: true, mode, runtime, permissions: { mode: "on", policy: "allow", rules: [] } });
 		expect(await bootPinCall(kind)).toEqual(["PERMISSION_DENIED"]);
 	});
+});
+
+describe.each(CONFIGS)("async host work around a loading top level (#1408) > $mode / $runtime", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		for (const key of [
+			"LW_API",
+			"LW_NODE",
+			"LW_KIND",
+			"LW_SHAPE",
+			"LW_R",
+			"LW_GATE",
+			"LW_OPEN",
+			"LW_READY",
+			"LW_HOSTJOB",
+			"LW_HOSTFN",
+			"LW_PINNED_RUN"
+		])
+			delete globalThis[key];
+		api = await shutdownTestApi(api);
+	});
+
+	/** The write and the four pins the host's own code makes, each recorded under its name. */
+	function hostWritesAndPins() {
+		try {
+			Reflect.set(globalThis.LW_NODE, "store", 5);
+			globalThis.LW_R.push("wrote");
+		} catch (error) {
+			globalThis.LW_R.push(error.code ?? error.name);
+		}
+		for (const [name, make] of [
+			["pin", () => globalThis.LW_API.slothlet.pin(() => 1)],
+			["pin.caller", () => globalThis.LW_API.slothlet.pin.caller(() => 1)],
+			["pin.as", () => globalThis.LW_API.slothlet.pin.as("data")(() => 1)],
+			["bind", () => globalThis.LW_API.slothlet.bind(() => 1)]
+		]) {
+			try {
+				const made = make();
+				globalThis.LW_R.push(name + ":" + (typeof made === "function" ? "fn" : "no"));
+			} catch (error) {
+				globalThis.LW_R.push(name + ":" + (error.code ?? error.name));
+			}
+		}
+	}
+
+	/**
+	 * Stand the globals up, start the host's async work the way the kind waits for or calls it, and add the boot
+	 * folder whose file's top level drives it.
+	 * @param {string} kind - What the top level waits for or calls (`WRITE_BODY`'s kinds).
+	 * @returns {Promise<string[]>} What the host's code and the top level recorded.
+	 */
+	async function bootHostJob(kind) {
+		await api.data.own("top");
+		globalThis.LW_API = api;
+		globalThis.LW_NODE = api.data.obj;
+		globalThis.LW_KIND = kind;
+		globalThis.LW_R = [];
+		if (kind === "hostjob") {
+			globalThis.LW_GATE = new Promise((resolve) => {
+				globalThis.LW_OPEN = resolve;
+			});
+			globalThis.LW_HOSTJOB = async () => {
+				await globalThis.LW_GATE;
+				hostWritesAndPins();
+			};
+			globalThis.LW_READY = globalThis.LW_HOSTJOB();
+		} else if (kind === "hostcalled") {
+			globalThis.LW_HOSTFN = async () => {
+				await null;
+				hostWritesAndPins();
+			};
+		} else {
+			globalThis.LW_PINNED_RUN = api.slothlet.pin.caller(async () => {
+				await null;
+				hostWritesAndPins();
+			});
+		}
+		await api.slothlet.api.add("boot", BOOT);
+		await api.boot.z;
+		return globalThis.LW_R;
+	}
+
+	/** What the host's own work answers with the refusal machinery asking: it writes and it pins. */
+	const AS_HOST = ["wrote", "pin:fn", "pin.caller:fn", "pin.as:fn", "bind:fn"];
+
+	it.each(PERMS)(
+		"the host's own async work the file waits for directly writes and pins with permissions %s",
+		{ timeout: 60_000 },
+		async (name, permissions) => {
+			api = await slothlet(
+				permissions === undefined ? { base: BASE, silent: true, mode, runtime } : { base: BASE, silent: true, mode, runtime, permissions }
+			);
+			globalThis.LW_SHAPE = "direct";
+			expect(await bootHostJob("hostjob")).toEqual(AS_HOST);
+			expect(await reads(api, "store")).toEqual([5, 5]);
+		}
+	);
+
+	it.each(PERMS)(
+		"the host's own async work the file waits for through Promise.all writes and pins with permissions %s",
+		{ timeout: 60_000 },
+		async (name, permissions) => {
+			api = await slothlet(
+				permissions === undefined ? { base: BASE, silent: true, mode, runtime } : { base: BASE, silent: true, mode, runtime, permissions }
+			);
+			globalThis.LW_SHAPE = "all";
+			expect(await bootHostJob("hostjob")).toEqual(AS_HOST);
+			expect(await reads(api, "store")).toEqual([5, 5]);
+		}
+	);
+
+	it.each(PERMS)(
+		"the host's own async work the file waits for inside its own async function writes and pins with permissions %s",
+		{ timeout: 60_000 },
+		async (name, permissions) => {
+			api = await slothlet(
+				permissions === undefined ? { base: BASE, silent: true, mode, runtime } : { base: BASE, silent: true, mode, runtime, permissions }
+			);
+			globalThis.LW_SHAPE = "ownfn";
+			expect(await bootHostJob("hostjob")).toEqual(AS_HOST);
+			expect(await reads(api, "store")).toEqual([5, 5]);
+		}
+	);
+
+	it.each(PERMS)(
+		"the host's pinned async callback writes and pins after its own await with permissions %s",
+		{ timeout: 60_000 },
+		async (name, permissions) => {
+			api = await slothlet(
+				permissions === undefined ? { base: BASE, silent: true, mode, runtime } : { base: BASE, silent: true, mode, runtime, permissions }
+			);
+			expect(await bootHostJob("pinnedasync")).toEqual(AS_HOST);
+			expect(await reads(api, "store")).toEqual([5, 5]);
+		}
+	);
+
+	it.each(PERMS)(
+		"a host function it calls, not pinned, writes and pins after its first await with permissions %s",
+		{ timeout: 60_000 },
+		async (name, permissions) => {
+			api = await slothlet(
+				permissions === undefined ? { base: BASE, silent: true, mode, runtime } : { base: BASE, silent: true, mode, runtime, permissions }
+			);
+			// On the live runtime the function's own synchronous frame is the nearest one after its await, so it
+			// answers as the host; the async runtime holds the flow the loading top level started, so the write
+			// is unattributed and a pin at the window is refused whatever the mode answers.
+			const answers =
+				runtime === "async"
+					? [
+							name === "on" ? "LOOSE_SET_UNATTRIBUTED" : "wrote",
+							"pin:PERMISSION_DENIED",
+							"pin.caller:PERMISSION_DENIED",
+							"pin.as:PERMISSION_DENIED",
+							"bind:PERMISSION_DENIED"
+						]
+					: AS_HOST;
+			expect(await bootHostJob("hostcalled")).toEqual(answers);
+			expect(await reads(api, "store")).toEqual(runtime === "async" && name === "on" ? [undefined, undefined] : [5, 5]);
+		}
+	);
+
+	it.each(PERMS)(
+		"the file's own code after its own await stays refused with permissions %s",
+		{ timeout: 60_000 },
+		async (name, permissions) => {
+			api = await slothlet(
+				permissions === undefined ? { base: BASE, silent: true, mode, runtime } : { base: BASE, silent: true, mode, runtime, permissions }
+			);
+			// The write machinery runs with permissions "on" only, and on the async runtime's first load a pin
+			// is refused whatever the mode answers (the disabled rows above).
+			const answers =
+				name === "on"
+					? [
+							"LOOSE_SET_UNATTRIBUTED",
+							"pin:PERMISSION_DENIED",
+							"pin.caller:PERMISSION_DENIED",
+							"pin.as:PERMISSION_DENIED",
+							"bind:PERMISSION_DENIED"
+						]
+					: name === "disabled"
+						? runtime === "async"
+							? ["true", "pin:PERMISSION_DENIED", "pin.caller:PERMISSION_DENIED", "pin.as:PERMISSION_DENIED", "bind:PERMISSION_DENIED"]
+							: ["true", "pin:fn", "pin.caller:fn", "pin.as:fn", "bind:fn"]
+						: ["true", "pin:PERMISSION_DENIED", "pin.caller:PERMISSION_DENIED", "pin.as:PERMISSION_DENIED", "bind:PERMISSION_DENIED"];
+			expect(await bootHostJob("afterawaitpins")).toEqual(answers);
+			expect(await reads(api, "store")).toEqual(name === "disabled" || name === "off" || name === "none" ? [5, 5] : [undefined, undefined]);
+		}
+	);
+});
+
+describe.each(CONFIGS)("what a loading top level's own code and its helpers answer (#1408) > $mode / $runtime", ({ mode, runtime }) => {
+	let api;
+
+	afterEach(async () => {
+		for (const key of ["LW_API", "LW_NODE", "LW_ROOT", "LW_KIND", "LW_R"]) delete globalThis[key];
+		api = await shutdownTestApi(api);
+	});
+
+	/**
+	 * Stand the write globals up and add the boot folder whose file's top level runs the kind, under
+	 * permissions on with the rules given.
+	 * @param {string} kind - What the top level runs (`WRITE_BODY`'s kinds).
+	 * @returns {Promise<string[]>} What the top level and the code it ran recorded.
+	 */
+	async function bootKind(kind) {
+		await api.data.own("top");
+		globalThis.LW_API = api;
+		globalThis.LW_NODE = api.data.obj;
+		globalThis.LW_ROOT = api;
+		globalThis.LW_KIND = kind;
+		globalThis.LW_R = [];
+		await api.slothlet.api.add("boot", BOOT);
+		await api.boot.z;
+		return globalThis.LW_R;
+	}
+
+	it("the file's own code in its own async function is refused after its await", { timeout: 60_000 }, async () => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime, permissions: { mode: "on", policy: "allow", rules: [] } });
+		expect(await bootKind("ownasyncfn")).toEqual(["LOOSE_SET_UNATTRIBUTED", "pin:PERMISSION_DENIED", "bind:PERMISSION_DENIED"]);
+		expect(await reads(api, "store")).toEqual([undefined, undefined]);
+	});
+
+	it("an unmounted helper the top level calls without an await is refused", { timeout: 60_000 }, async () => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime, permissions: { mode: "on", policy: "allow", rules: [] } });
+		expect(await bootKind("helpersync")).toEqual(["set:LOOSE_SET_UNATTRIBUTED", "pin:PERMISSION_DENIED", "bind:PERMISSION_DENIED"]);
+		expect(await reads(api, "store")).toEqual([undefined, undefined]);
+	});
+
+	it("an unmounted helper that runs the file's callback after its own await is refused", { timeout: 60_000 }, async () => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime, permissions: { mode: "on", policy: "allow", rules: [] } });
+		expect(await bootKind("helpercb")).toEqual(["LOOSE_SET_UNATTRIBUTED", "pin:PERMISSION_DENIED", "bind:PERMISSION_DENIED"]);
+		expect(await reads(api, "store")).toEqual([undefined, undefined]);
+	});
+
+	it.skipIf(runtime !== "async")("an unmounted helper that writes after its own await is refused", { timeout: 60_000 }, async () => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime, permissions: { mode: "on", policy: "allow", rules: [] } });
+		expect(await bootKind("helperown")).toEqual(["set:LOOSE_SET_UNATTRIBUTED", "pin:PERMISSION_DENIED", "bind:PERMISSION_DENIED"]);
+		expect(await reads(api, "store")).toEqual([undefined, undefined]);
+	});
+
+	it.skipIf(runtime !== "live")("a mounted module's function that writes after its own await lands", { timeout: 60_000 }, async () => {
+		api = await slothlet({ base: BASE, silent: true, mode, runtime, permissions: { mode: "on", policy: "allow", rules: [] } });
+		await api.tools.fill;
+		expect(await bootKind("mounted")).toEqual(["set:true"]);
+		expect(await reads(api, "store")).toEqual([5, 5]);
+	});
+
+	it.skipIf(runtime !== "live")(
+		"a mounted module's function that writes after its own await is refused by a deny on that module",
+		{ timeout: 60_000 },
+		async () => {
+			api = await slothlet({
+				base: BASE,
+				silent: true,
+				mode,
+				runtime,
+				permissions: { mode: "on", policy: "allow", rules: [{ caller: "tools.**", target: "data.**:write", effect: "deny" }] }
+			});
+			await api.tools.fill;
+			expect(await bootKind("mounted")).toEqual(["set:PERMISSION_DENIED"]);
+			expect(await reads(api, "store")).toEqual([undefined, undefined]);
+		}
+	);
 });
