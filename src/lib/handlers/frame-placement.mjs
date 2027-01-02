@@ -6862,7 +6862,11 @@ function runtime_loadOfFrame(loader, frame, mount) {
 	const loads = loader.loadsOfFile(frame.path, mount);
 	for (let index = 0; index < loads.length; index++) {
 		// A CommonJS leaf has no URL of its own: it is evaluated in one go, so its load says when.
-		if (loads[index].evaluating) return loads[index];
+		// An earlier copy of the leaf runs under the same path: its script's seal names the load that compiled it.
+		if (loads[index].evaluating) {
+			const scope = frame.hash && frame.key ? loadedScriptLookup(frame.key, frame.hash).scope : null;
+			if (scope === null || scope.stamp === loads[index].stamp) return loads[index];
+		}
 		const url = loads[index].url;
 		if (url === null) continue;
 		// The path is the load's already: the query tells the copy. vitest's runner names a module by its bare path and the

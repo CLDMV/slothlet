@@ -765,7 +765,7 @@ export class Loader extends ComponentBase {
 				}
 				if (load) load.evaluating = true;
 				try {
-					return this.#loadCJSIsolated(filePath, instanceID, moduleID);
+					return this.#loadCJSIsolated(filePath, instanceID, moduleID, load?.stamp ?? null);
 				} finally {
 					if (load) load.evaluating = false;
 				}
@@ -1072,7 +1072,7 @@ export class Loader extends ComponentBase {
 	 * ns.default; // module.exports
 	 * @private
 	 */
-	#loadCJSIsolated(filePath, scopeKey, moduleID = null) {
+	#loadCJSIsolated(filePath, scopeKey, moduleID = null, stamp = null) {
 		// With `helpers: "module"` the files the leaf requires are its own copies, not the instance's.
 		const perModule = this.slothlet.config?.helpers === "module";
 		const options = {
@@ -1080,7 +1080,9 @@ export class Loader extends ComponentBase {
 			importer: perModule ? filePath : null,
 			mount: perModule ? (moduleID ?? null) : null,
 			// The script the leaf is compiled as names the mount it is loaded for.
-			leafMount: moduleID || null
+			leafMount: moduleID || null,
+			// A reload's load seals the leaf's script for itself, so its frames are told from an earlier copy's.
+			leafStamp: stamp
 		};
 		// The instance's own files load through the handle the instance holds for its ID; a load under another ID (a
 		// caller driving the loader directly) goes through the cache of an ID no instance holds.

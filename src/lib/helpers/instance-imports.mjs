@@ -728,7 +728,7 @@ const SCRIPTS_READER = Objects.freeze({
 		const scoped = MapMethods.get(SCOPED_BY_KEY, key);
 		const at = hash === undefined ? undefined : MapMethods.get(SCOPE_SCRIPTS, hash);
 		// A source a CommonJS scope loaded: which scope it was, when it is a script of this key (see SCOPE_SCRIPTS).
-		const scope = at !== undefined && at.key === key ? { instance: at.instance, mount: at.mount, helper: at.helper, body: at.body } : null;
+		const scope = at !== undefined && at.key === key ? { instance: at.instance, mount: at.mount, stamp: at.stamp, helper: at.helper, body: at.body } : null;
 		const helper =
 			(hash !== undefined && Boolean(helpers == null ? undefined : ArrayMethods.includes(helpers, hash))) || scope?.helper === true;
 		return {
@@ -3861,7 +3861,7 @@ function splitQuery(ref) {
  * @returns {*} The file's `module.exports`.
  * @private
  */
-function scopeRequire(filePath, instanceID, { fresh = false, importer = null, mount = null, leafMount = null } = {}) {
+function scopeRequire(filePath, instanceID, { fresh = false, importer = null, mount = null, leafMount = null, leafStamp = null } = {}) {
 	const requireFn = NODE.module.createRequire(filePath);
 	const resolved = requireFn.resolve(filePath);
 	const cache = requireFn.cache;
@@ -3920,7 +3920,7 @@ function scopeRequire(filePath, instanceID, { fresh = false, importer = null, mo
 		if (!MapMethods.has(LEAVES, instanceID)) MapMethods.set(LEAVES, instanceID, new Set());
 		SetMethods.add(MapMethods.get(LEAVES, instanceID), resolved);
 	}
-	ACTIVE = { instanceID, anchor: resolved, importer, mount, fresh, leafMount };
+	ACTIVE = { instanceID, anchor: resolved, importer, mount, fresh, leafMount, leafStamp };
 	try {
 		return requireFn(resolved);
 	} finally {
@@ -4982,6 +4982,7 @@ function recordLoadedSource(url, result, helper = false, scope = null) {
 			key,
 			instance: scope.instance,
 			mount: scope.mount ?? null,
+			stamp: scope.stamp ?? null,
 			helper,
 			body: version.body
 		});
@@ -5073,7 +5074,7 @@ function sealLoadedSource(url, result, helper = false, scope = null) {
 		// A CommonJS scope's copy of the file: sealed with a value of the scope's own, so the script's hash names the scope.
 		let seals = MapMethods.get(SCOPE_SEALS, scope.instance);
 		if (seals === undefined) MapMethods.set(SCOPE_SEALS, scope.instance, (seals = new Map()));
-		const sealKey = `${key}\u0000${scope.mount ?? ""}\u0000${helper ? "helper" : "leaf"}`;
+		const sealKey = `${key}\u0000${scope.mount ?? ""}\u0000${helper ? "helper" : "leaf"}\u0000${scope.stamp ?? ""}`;
 		value = MapMethods.get(seals, sealKey);
 		if (value === undefined) MapMethods.set(seals, sealKey, (value = HOST.randomUUID()));
 	}
@@ -5360,7 +5361,11 @@ const HOOKS = Objects.freeze({
 		const kind = StringMethods.startsWith(url, "file:") ? scopeLoadKind(url) : null;
 		if (kind !== null && shouldRecordCommonJS(url, result)) {
 			// The script names the scope that loads it: every copy of the file runs under one path, in one source.
-			const scope = { instance: String(ACTIVE.instanceID), mount: kind === "leaf" ? (ACTIVE.leafMount ?? null) : null };
+			const scope = {
+				instance: String(ACTIVE.instanceID),
+				mount: kind === "leaf" ? (ACTIVE.leafMount ?? null) : null,
+				stamp: kind === "leaf" ? (ACTIVE.leafStamp ?? null) : null
+			};
 			return sealLoadedSource(url, result, kind === "helper", scope);
 		}
 		return result;
