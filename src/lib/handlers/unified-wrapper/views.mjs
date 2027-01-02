@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:23-08:00 (1798825343)
+ *	@Last modified time: 2027-01-02T03:18:22-08:00 (1798888702)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -39,7 +39,7 @@ import {
 } from "#helpers/composition";
 import { SlothletError } from "#errors";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
-import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
+import { ceilingWithout, combineCeilings, identityCeilings } from "#handlers/trusted-root";
 import { ownDerive, ownReaction, pinnedThen } from "#helpers/promise-context";
 import {
 	ArrayBuffers,
@@ -3883,8 +3883,9 @@ function namedFunction(fn) {
  * @private
  */
 function capturedView(child, capturedCaller, gated = true, ceiling = null) {
-	// One ceiling per set of calls, without the reader's own: the cache key below.
-	ceiling = Reflect.apply(combineCeilings, undefined, identityCeilings({ currentWrapper: capturedCaller, ceiling }));
+	// One ceiling per set of calls, without the reader's own: the cache key below. The held marks of the hold's
+	// chains travel with them (#2744), so a member only ever stays held where the hold named it.
+	ceiling = ceilingWithout(capturedCaller, [ceiling]);
 	const views = gated === "held" ? heldViews : gated ? capturedViews : guardViews;
 	let byCeiling = WeakMapMethods.get(views, capturedCaller);
 	if (!byCeiling) {

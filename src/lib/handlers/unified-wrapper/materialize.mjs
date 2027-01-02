@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T17:05:10-08:00 (1798851910)
+ *	@Last modified time: 2027-01-02T03:18:21-08:00 (1798888701)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -42,7 +42,7 @@ import {
 } from "#helpers/composition";
 import { ownThen } from "#helpers/promise-context";
 import { dropMember, isFrameworkName, isFrameworkReservedKey, memberKeys } from "#helpers/reserved-keys";
-import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
+import { ceilingWithout } from "#handlers/trusted-root";
 import {
 	ArrayMethods,
 	Arrays,
@@ -371,10 +371,7 @@ function checkedAccessorHalf(wrapper, adopted, kind, prop, taker) {
 	// module's half is collected with the module. A take by the host has no ceiling: one key for all of them (see
 	// HOST_TAKE_KEY).
 	const ceilingKey =
-		taker === null || taker === undefined
-			? HOST_TAKE_KEY
-			: (Reflect.apply(combineCeilings, undefined, identityCeilings({ currentWrapper: taker.wrapper, ceiling: taker.ceiling })) ??
-				taker.wrapper);
+		taker === null || taker === undefined ? HOST_TAKE_KEY : (ceilingWithout(taker.wrapper, [taker.ceiling]) ?? taker.wrapper);
 	let checked = WeakMapMethods.get(byCeiling, ceilingKey);
 	if (checked !== undefined) return checked;
 	// Whether the take the half decides by still stands (#1470): the module that took the description must be there.

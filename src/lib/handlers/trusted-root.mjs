@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:21-08:00 (1798825341)
+ *	@Last modified time: 2027-01-02T03:18:21-08:00 (1798888701)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -57,6 +57,8 @@ import {
 	NumberMethods,
 	Objects,
 	Reflect,
+	Set,
+	SetMethods,
 	String,
 	StringMethods,
 	Symbol,
@@ -465,7 +467,8 @@ let nextCeilingOrder = 0;
  * @type {{next: WeakMap<object, object>, chain: ReadonlyArray<object>|null}}
  * @private
  */
-const CEILING_TRIE = { next: new WeakMap(), chain: null };
+const CEILING_TRIE = { next: new WeakMap(), held: new WeakMap(), chain: null };
+const HELD_MEMBERS = Symbol("slothlet.heldMembers");
 
 /**
  * No ceiling.
@@ -505,34 +508,113 @@ export function ceilingMembers(ceiling) {
  * combineCeilings(leaf, null, record.ceiling); // leaf, or a chain of leaf and record.ceiling's calls
  */
 export function combineCeilings(...parts) {
+	return buildCeiling(parts, null, false);
+}
+
+/**
+ * One ceiling holding every call of the ceilings given but one: the ceiling an identity runs under, without the
+ * identity's own call (#597). Where a ceiling was taken apart into its members and rebuilt, the hold's mark on
+ * its members was lost (see {@link heldCeiling}); going through the builder keeps it.
+ *
+ * @param {object|null|undefined} wrapper - The call to leave out.
+ * @param {Array<(object|ReadonlyArray<object>|null|undefined)>} parts - Calls and ceilings.
+ * @returns {object|ReadonlyArray<object>|null} The combined ceiling.
+ * @internal
+ *
+ * @example
+ * ceilingWithout(reader, [readerCeiling, live?.currentWrapper]); // every call but the reader's own
+ */
+export function ceilingWithout(wrapper, parts) {
+	return buildCeiling(parts, wrapper, false);
+}
+
+/**
+ * A ceiling marking every call given as one the live runtime's hold added (#2744): work no call waits for is held
+ * to every loaded node of the instance, and the hold's nodes are asked as modules their rules name — but only the
+ * ones the hold itself added. A member that got there as code that ran as well loses the mark: a ceiling member is
+ * marked, never a call that ran. The mark sits on the frozen chain itself.
+ *
+ * @param {ReadonlyArray<object>} wrappers - The calls the hold adds.
+ * @returns {object|ReadonlyArray<object>|null} The marked ceiling.
+ * @internal
+ */
+export function heldCeiling(wrappers) {
+	return buildCeiling(wrappers, null, true);
+}
+
+/**
+ * Whether a ceiling's member is one the hold added: only the hold's own nodes are asked as modules their rules
+ * name, and only they can be told so (#2744).
+ *
+ * @param {object|ReadonlyArray<object>|null} ceiling - The ceiling the member was asked from.
+ * @param {object} member - The call.
+ * @returns {boolean} True when the hold added it.
+ * @internal
+ */
+export function isHeldMember(ceiling, member) {
+	return (
+		WeakSetMethods.has(CEILING_CHAINS, ceiling) &&
+		ceiling[HELD_MEMBERS] !== null &&
+		ceiling[HELD_MEMBERS] !== undefined &&
+		SetMethods.has(ceiling[HELD_MEMBERS], member)
+	);
+}
+
+/**
+ * The one builder every ceiling goes through: deduplicates the members of the parts given, leaves `without` out,
+ * marks the members of a hold's ceiling when `hold` is set, and answers the one call, or a frozen chain cached in
+ * the trie — a held chain and its unmarked twin cache apart.
+ *
+ * @param {Array<(object|ReadonlyArray<object>|null|undefined)>} parts - Calls and ceilings.
+ * @param {object|null} without - The call to leave out, when the caller asked for the ceiling without one of its own.
+ * @param {boolean} hold - Whether the parts are the hold's own nodes (they are marked, and only they are).
+ * @returns {object|ReadonlyArray<object>|null} The combined ceiling.
+ * @private
+ */
+function buildCeiling(parts, without, hold) {
 	let single = null;
 	let members = null;
-	for (let ofIndex = 0, ofList = parts; ofIndex < ofList.length; ofIndex++) {
-		const part = ofList[ofIndex];
-		for (let ofIndex = 0, ofList = ceilingMembers(part); ofIndex < ofList.length; ofIndex++) {
-			const member = ofList[ofIndex];
-			if (member === single || (members == null ? undefined : ArrayMethods.includes(members, member))) continue;
+	let held = null;
+	for (let index = 0; index < parts.length; index++) {
+		const part = parts[index];
+		const partMembers = ceilingMembers(part);
+		for (let memberIndex = 0; memberIndex < partMembers.length; memberIndex++) {
+			const member = partMembers[memberIndex];
+			if (member === without) continue;
+			const isHeld = hold === true || isHeldMember(part, member);
+			if (member === single || (members !== null && ArrayMethods.includes(members, member))) {
+				// A member that got here as code that ran as well is no hold's node: the mark is lost.
+				if (!isHeld && held !== null) SetMethods.delete(held, member);
+				continue;
+			}
+			if (isHeld) SetMethods.add((held ??= new Set()), member);
 			if (single === null && members === null) single = member;
 			else listPush((members ??= [single]), member);
 		}
 	}
-	if (members === null) return single;
-	for (let ofIndex = 0, ofList = members; ofIndex < ofList.length; ofIndex++) {
-		const member = ofList[ofIndex];
+	if (held !== null && SetMethods.size(held) === 0) held = null;
+	if (members === null) {
+		if (held === null) return single;
+		members = [single];
+	}
+	for (let index = 0; index < members.length; index++) {
+		const member = members[index];
 		if (!WeakMapMethods.has(CEILING_ORDER, member)) WeakMapMethods.set(CEILING_ORDER, member, nextCeilingOrder++);
 	}
 	ArrayMethods.sort(members, (a, b) => WeakMapMethods.get(CEILING_ORDER, a) - WeakMapMethods.get(CEILING_ORDER, b));
 	let node = CEILING_TRIE;
-	for (let ofIndex = 0, ofList = members; ofIndex < ofList.length; ofIndex++) {
-		const member = ofList[ofIndex];
-		let child = WeakMapMethods.get(node.next, member);
+	for (let index = 0; index < members.length; index++) {
+		const member = members[index];
+		const next = held !== null && SetMethods.has(held, member) ? node.held : node.next;
+		let child = WeakMapMethods.get(next, member);
 		if (!child) {
-			child = { next: new WeakMap(), chain: null };
-			WeakMapMethods.set(node.next, member, child);
+			child = { next: new WeakMap(), held: new WeakMap(), chain: null };
+			WeakMapMethods.set(next, member, child);
 		}
 		node = child;
 	}
 	if (!node.chain) {
+		Objects.defineProperty(members, HELD_MEMBERS, { __proto__: null, value: held });
 		node.chain = Objects.freeze(members);
 		WeakSetMethods.add(CEILING_CHAINS, node.chain);
 	}
