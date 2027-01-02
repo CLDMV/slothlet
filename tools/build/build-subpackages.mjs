@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:47:55-08:00 (1798825675)
+ *	@Last modified time: 2027-01-01T19:21:22-08:00 (1798860082)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -294,8 +294,10 @@ const RULES = {
 				files: ["languages/", "README.md", "LICENSE"],
 				// The locale data is consumed BY core (via import.meta.resolve), so core is an optional
 				// peer: declared for version-mismatch visibility, optional so installing the pack before
-				// core never hard-errors. Exact pin — built in lockstep. Mirrors the types satellite.
-				peerDependencies: { [core.name]: core.version },
+				// core never hard-errors. A caret range — a project that upgrades core without the pack
+				// keeps installing (#2699: an exact pin makes every later npm install fail with
+				// ERESOLVE). Mirrors the types satellite.
+				peerDependencies: { [core.name]: `^${core.version}` },
 				peerDependenciesMeta: { [core.name]: { optional: true } }
 			};
 		}
@@ -370,8 +372,9 @@ const RULES = {
 				files,
 				// Core is a real (required-in-practice) peer: the carved declarations contain
 				// self-referencing `@cldmv/slothlet/*` specifiers. Optional meta keeps install-order
-				// flexible. Exact pin — built in lockstep.
-				peerDependencies: { [core.name]: core.version },
+				// flexible. A caret range — a project that upgrades core without the satellite keeps
+				// installing (#2699: an exact pin makes every later npm install fail with ERESOLVE).
+				peerDependencies: { [core.name]: `^${core.version}` },
 				peerDependenciesMeta: { [core.name]: { optional: true } }
 			};
 		}
@@ -412,11 +415,11 @@ function buildManifest(folder, core, authored, computed) {
 }
 
 /**
- * Lockstep guard: the satellite is published at core.version and pins core exactly, so core's own
- * optional-peer range on the satellite must (a) exist and (b) share core's major — otherwise a
- * consumer who installs both gets an unsatisfiable peer. Core's range (e.g. `^3.11.0`) is a static
- * literal; this fails the build loudly if a future major bump forgets to widen it, instead of
- * shipping a broken range. Passes pre-bump (3.10.0 vs `^3.11.0` are both major 3) and post-bump.
+ * Lockstep guard: the satellites take a caret range on core (`^core.version`, #2699), so core's own
+ * optional-peer range on a satellite must (a) exist and (b) share core's major — otherwise a consumer
+ * who installs both gets an unsatisfiable peer. Core's range (e.g. `^3.11.0`) is a static literal;
+ * this fails the build loudly if a future major bump forgets to widen it, instead of shipping a
+ * broken range. Passes pre-bump (3.10.0 vs `^3.11.0` are both major 3) and post-bump.
  * @internal
  */
 function assertCorePeerRange(core, satelliteName) {
