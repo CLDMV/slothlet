@@ -92,8 +92,15 @@ import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
 checkFrameworkScript();
-const { fileNodes, frameDefiner, runtime_codeWritersOnStack, runtime_frameModuleTag, runtime_loadingFileRunning, runtime_loadingHelper } =
-	framePlacementInternals("lib/helpers/capability-context");
+const {
+	fileNodes,
+	frameDefiner,
+	runtime_codeWritersOnStack,
+	runtime_frameModuleTag,
+	runtime_loadingFileCalling,
+	runtime_loadingFileRunning,
+	runtime_loadingHelper
+} = framePlacementInternals("lib/helpers/capability-context");
 
 const { setCapabilityCheck, instanceClaimed, moduleCodeName } = instanceImportsInternals("lib/helpers/capability-context");
 
@@ -1264,7 +1271,24 @@ export function internals(consumer) {
 			holdCapabilityCheck,
 			releaseCapabilityCheck
 		};
-	return { UNATTRIBUTED_READER };
+	return { UNATTRIBUTED_READER, loadingTopLevel };
+}
+
+/**
+ * The load of an instance's file whose own code is running now, before its leaves exist (a file's top level as it first
+ * loads, or as a reload reads it again): the code that makes an access then runs as the file's module path, as the
+ * loader reads it ahead of the build (#1716), whatever the flow it runs in names. A package's code or a host file's
+ * between the file's code and the access acts for the file's code; past 1024 frames of it the load's paths are not
+ * known (see `runtime_loadingFileCalling`). Read only while the instance's loader is loading a file.
+ * @param {object} slothlet - The instance.
+ * @returns {{path: string|null, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null.
+ * @internal
+ * @example
+ * loadingTopLevel(slothlet); // { path: "/app/api/sync.mjs", moduleID: null, paths: ["sync"] } while sync.mjs loads
+ */
+function loadingTopLevel(slothlet) {
+	if (slothlet?.processors?.loader?.isLoading?.() !== true) return null;
+	return runtime_loadingFileCalling(slothlet);
 }
 
 /**

@@ -546,6 +546,21 @@ Which path that is follows from how the file becomes part of the api (see [API-R
 
 The `caller` a `PERMISSION_DENIED` error names is that path. The table holds as well when a root file's default function makes `api` itself callable.
 
+**A call the file's top level makes as the file loads** runs as the file's module path too, whatever api it is made through (the host's api kept on a global, say). A leaf it calls runs as that leaf, as any call does.
+
+- **A package's code, a host file's or a helper file's** between the file's top level and the call acts for the file: the file calling a package that calls the api is the file's call, and so is that package's code resumed after an `await` the file is waiting on.
+- **Past 1024 frames of such code** nothing says whose call it is, and the call is refused. The error names no caller (`caller` is `null`).
+- **A call the host makes while the load waits** (the file's top level is suspended on an `await`) is the host's, however deep its code goes.
+- **A node the top level takes off an api root the host froze or sealed** (a read, a description, a spread or listing, or a getter the host defined on the root that answers with a node) is refused with `PERMISSION_DENIED` naming the file's module path, where a deny or conditional rule for the file, or for a leaf its code is running in, reaches the node or anything beneath it, or the `policy` is not `allow`. Otherwise the file gets the node itself. That is decided when the file takes the node: a rule added later does not reach a node the file already holds.
+- **A function the top level keeps** (on a global, say) is the file's code: called later by the host, or by a leaf the host hands it to, its call runs as the file's module path, as [code a module hands out](#code-a-module-hands-out-runs-as-its-definer) does, on both runtimes. After a full reload the instance's files load again, and that function is code of the copy the reload replaced: it keeps the file's standing, as code a replaced copy made does after a `reload()` (only `restart()` takes it away). Called by the file's next load, by the host or by a leaf, it runs as the file's module path. The sources a file was loaded from are kept per file however often the instance reloads, the newest 16 different ones each: a function of a copy whose source is no longer among them (the file changed and was reloaded 16 more times since) is told from the file's code no longer, and its calls are refused (`caller` is `null`). A reload that fails changes none of this. All of it goes when the instance shuts down.
+
+```javascript
+// mnt/q/w.mjs (module path "mnt.q.w"), loaded under { caller: "mnt.q.w", target: "secret.**", effect: "deny" }
+const api = globalThis.app;
+
+await api.secret.get(); // refused: the file's own call
+```
+
 **A helper file's code.** A helper file is a file an api file imports that is no api file itself (`api/sync.mjs` importing `../lib/queue.mjs`). It has no leaf and no path of its own, so its code runs for the api code that uses it:
 
 - **Called by a leaf's code**, it runs as that leaf, as a function written outside every export of the leaf's own file does. Called by the file-level code of an api file, it runs as that file's module.
