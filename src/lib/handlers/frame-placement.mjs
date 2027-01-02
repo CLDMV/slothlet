@@ -6975,6 +6975,31 @@ function runtime_readAtLoadingTopLevel(only = null) {
 }
 
 /**
+ * Whether the loading-window refusal applies to the code acting now: a loading top level itself, or — for an identity
+ * the host pinned, whose callback stays the host's whoever runs it — only while the nearest code on the stack is the
+ * loading file's own, so the file's own write or pin is refused and the host's callback's goes through (docs/
+ * PERMISSIONS.md:232) (#1408).
+ * @param {object} slothlet - The instance the acting code runs against.
+ * @param {object|null} identity - The acting code's identity, as `getCallerIdentity` answers it.
+ * @returns {boolean} True when the refusal applies.
+ * @internal
+ */
+function runtime_actsAsLoadingFile(slothlet, identity) {
+	if (identity?.pinnedToHost) {
+		// Every loader of the instance is asked, as readAtLoadingTopLevel does: a reload started inside the host's
+		// run() loads the file with the run's tree's loader, not the one the instance reads through.
+		const loaders = slothlet._loaders();
+		for (let loaderIndex = 0; loaderIndex < loaders.length; loaderIndex++) {
+			const loader = loaders[loaderIndex];
+			if (loader?.isLoading?.() !== true) continue;
+			if (runtime_loadingFileRunning(slothlet, null, false, loader) !== null) return true;
+		}
+		return false;
+	}
+	return runtime_readAtLoadingTopLevel(slothlet);
+}
+
+/**
  * Whether a file holds a leaf of any running instance.
  * @param {string} path - The file, in comparable form.
  * @returns {boolean} True when it does.
@@ -9033,6 +9058,7 @@ export function internals(consumer) {
 		runtime_loadingFileRunning,
 		runtime_loadingHelper,
 		runtime_readAtLoadingTopLevel,
+		runtime_actsAsLoadingFile,
 		setApiValueCheck,
 		setHandedOutCheck,
 		setHandedArguments,

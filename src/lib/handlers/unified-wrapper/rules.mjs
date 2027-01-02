@@ -100,7 +100,7 @@ let trustedRootOwn,
 	releaseReplacedImplRecords,
 	handedLeafFunctions,
 	frameDefiner,
-	readAtLoadingTopLevel,
+	actsAsLoadingFile,
 	calledByHost,
 	hostCodeStart,
 	hostStartedByNames,
@@ -948,9 +948,10 @@ function assertOwnedWriteAt(wrapper, parts, by = null, on = null, takesOverNode 
 		// No module's call runs: a module's function the host runs writes by its own module's rules (#1979).
 		const writer = hostRunDefiner(slothlet, false, null, { write: true }, identity);
 		if (writer !== null) return slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, on, takesOverNode, operation);
-		// A callback the host pinned stays the host's whoever runs it: the loading-window refusal is not asked of
-		// a pinned identity, only of one the host did not pin (docs/PERMISSIONS.md, "Pinned callers") (#1408).
-		if (!identity?.pinnedToHost && readAtLoadingTopLevel(slothlet))
+		// A callback the host pinned stays the host's whoever runs it (docs/PERMISSIONS.md:232), so the refusal is
+		// asked of it only while the loading file's own code is the nearest on the stack — the file's own write, not
+		// the host's callback's (#1408).
+		if (actsAsLoadingFile(slothlet, identity))
 			throw new wrapper.____SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(ArrayMethods.join(parts, ".")) });
 		return false;
 	}
@@ -3928,7 +3929,7 @@ export function RulesLayer(Base) {
 					checkedStandIn = methods.waiting.checkedStandIn;
 					ACTING_FOR = methods.uw.ACTING_FOR;
 					frameDefiner = methods.uw.frameDefiner;
-					readAtLoadingTopLevel = methods.uw.runtime_readAtLoadingTopLevel;
+					actsAsLoadingFile = methods.uw.runtime_actsAsLoadingFile;
 					calledByHost = methods.uw.calledByHost;
 					hostCodeStart = methods.uw.hostCodeStart;
 					hostStartedByNames = methods.uw.hostStartedByNames;

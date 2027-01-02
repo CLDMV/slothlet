@@ -5698,7 +5698,7 @@ export function TrapsLayer(Base) {
 						// This trap is shared with the framework's own build (modes-processor scaffolds namespace
 						// containers via `api[categoryName] = {}`, each write wrapped in frameworkWrite), so
 						// wrap-on-set applies ONLY to the framework's own writes while it builds: those store the
-						// value raw, exactly as before, so scaffolding is untouched. A write other code makes while a
+						// value raw, so scaffolding is untouched. A write other code makes while a
 						// build is in flight, and the framework's own write outside a build (the carry into a run's
 						// copy, a put-back after a reload), is a user assignment like any other (#1408). A user
 						// assignment is additionally

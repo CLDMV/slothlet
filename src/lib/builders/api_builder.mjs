@@ -112,8 +112,7 @@ const {
 	nodeAtPath
 } = unifiedWrapperInternals("lib/builders/api_builder");
 const { markCallerLocked } = callerPinningInternals("lib/builders/api_builder");
-const { runtime_codeWritersOnStack, runtime_readAtLoadingTopLevel, runtime_resumedCall } =
-	framePlacementInternals("lib/builders/api_builder");
+const { runtime_codeWritersOnStack, runtime_actsAsLoadingFile, runtime_resumedCall } = framePlacementInternals("lib/builders/api_builder");
 const { markSlothletProxy } = frameworkInternalsInternals("lib/builders/api_builder");
 // A run's views of raw objects are slothlet's own, as its views of nodes are: handed on as they are wherever they go.
 setViewMarker(markSlothletProxy);
@@ -126,8 +125,11 @@ const RUN_TARGET = "slothlet.context.run";
 const RUN_SELF_TARGET = "slothlet.context.run.self";
 
 /**
- * Refuse a pin, a `pin.caller`, a `pin.as` or a `bind` the code of a loading top level makes: with no module call
- * of its own the pin is recorded as the host's, and the file's own write lands with the host's standing (#1408).
+ * Refuse a pin, a `pin.caller`, a `pin.as` or a `bind` the code of a loading top level makes: the file's own writes
+ * and pins would land with the host's standing, since its code makes them under no module call of its own (#1408).
+ * A callback the host pinned is exempt — it stays the host's whoever runs it — unless the nearest code on the stack
+ * is the loading file's own, the file making the pin through it (docs/PERMISSIONS.md:232). Permissions "disabled"
+ * asks nothing.
  * @param {object} slothlet - The instance.
  * @param {string} name - The api path the refusal names.
  * @returns {void}
@@ -135,7 +137,8 @@ const RUN_SELF_TARGET = "slothlet.context.run.self";
  * @private
  */
 function refusePinAtLoadingTopLevel(slothlet, name) {
-	if (runtime_readAtLoadingTopLevel(slothlet))
+	if (slothlet.handlers?.permissionManager?.mode?.() === "disabled") return;
+	if (runtime_actsAsLoadingFile(slothlet, slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID)))
 		throw new slothlet.SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf(name) });
 }
 
@@ -2711,8 +2714,8 @@ export class ApiBuilder extends ComponentBase {
 						received: typeof fn
 					});
 				}
-				// A loading top level is the file's code, with no module call of its own: the pin is recorded as the
-				// host's, and the file's own write lands with the host's standing afterwards (#1408).
+				// A loading top level is the file's own code under no module call: `pin` returns fn unpinned there, and
+				// a built-in bound this way keeps the host's standing, which the file's own write lands with (#1408).
 				refusePinAtLoadingTopLevel(slothlet, "slothlet.pin");
 				// Capture the registering module's identity now (null when called outside a module).
 				// Resolved per flow: the whole point of pin is to pin *this* module, so reading
@@ -4865,8 +4868,8 @@ export class ApiBuilder extends ComponentBase {
 					received: typeof fn
 				});
 			}
-			// A loading top level is the file's code, with no module call of its own: the pin is recorded as the
-			// host's, and the file's own write lands with the host's standing afterwards (#1408).
+			// A loading top level is the file's own code under no module call: the pin would carry the host's standing,
+			// which the file's own write through the pinned code lands with (#1408).
 			refusePinAtLoadingTopLevel(slothlet, "slothlet.pin.caller");
 			// The identity metadata.caller() reports right now — null when the current leaf was
 			// called from outside any module, which pins "no module caller" (run as the host). A module
@@ -4933,19 +4936,17 @@ export class ApiBuilder extends ComponentBase {
 		 * register(pinX(handler)); // handler runs as ext.pkg, whoever calls it
 		 */
 		const pinAs = function slothlet_pin_as(path) {
-			if (slothlet.handlers?.permissionManager?.mode?.() !== "disabled") {
-				const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
-				if (identity?.unresolved || identity?.currentWrapper) {
-					const caller = identity?.currentWrapper?.____slothletInternal?.apiPath;
-					throw new slothlet.SlothletError("PERMISSION_DENIED", {
-						caller: caller == null ? null : String(caller),
-						target: ["slothlet", "pin", "as"]
-					});
-				}
-				// A loading top level is the file's code, with no module call of its own: the check above reads it as
-				// the host's, and the pinner would hand the file any node's standing (#1408).
-				refusePinAtLoadingTopLevel(slothlet, "slothlet.pin.as");
+			const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+			if (slothlet.handlers?.permissionManager?.mode?.() !== "disabled" && (identity?.unresolved || identity?.currentWrapper)) {
+				const caller = identity?.currentWrapper?.____slothletInternal?.apiPath;
+				throw new slothlet.SlothletError("PERMISSION_DENIED", {
+					caller: caller == null ? null : String(caller),
+					target: ["slothlet", "pin", "as"]
+				});
 			}
+			// A loading top level is the file's code, with no module call of its own: the pinner would hand the file
+			// any node's standing. The refusal steps aside under "disabled" itself (#1408).
+			refusePinAtLoadingTopLevel(slothlet, "slothlet.pin.as");
 			const segments = typeof path === "string" && path !== "" ? splitText(path, ".") : null;
 			// The node itself, in the tree now: a lazy leaf that has not loaded is not there yet (await it first); its
 			// module's mount, or a folder above it, is.
