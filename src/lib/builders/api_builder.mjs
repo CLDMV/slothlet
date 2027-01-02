@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:18-08:00 (1798825338)
+ *	@Last modified time: 2027-01-02T01:57:33-08:00 (1798883853)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -128,7 +128,8 @@ const RUN_SELF_TARGET = "slothlet.context.run.self";
  * Refuse a pin, a `pin.caller`, a `pin.as` or a `bind` the code of a loading top level makes: the file's own writes
  * and pins would land with the host's standing, since its code makes them under no module call of its own (#1408).
  * A callback the host pinned is exempt — it stays the host's whoever runs it — unless the nearest code on the stack
- * is the loading file's own, the file making the pin through it (docs/PERMISSIONS.md:232). Permissions "disabled"
+ * is the loading file's own, the file making the pin through it (docs/PERMISSIONS.md, "Runtime choice & the
+ * permission boundary"). Permissions "disabled"
  * asks nothing.
  * @param {object} slothlet - The instance.
  * @param {string} name - The api path the refusal names.

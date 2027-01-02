@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:23-08:00 (1798825343)
+ *	@Last modified time: 2027-01-02T01:57:33-08:00 (1798883853)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -5700,10 +5700,9 @@ export function TrapsLayer(Base) {
 						// wrap-on-set applies ONLY to the framework's own writes while it builds: those store the
 						// value raw, so scaffolding is untouched. A write other code makes while a
 						// build is in flight, and the framework's own write outside a build (the carry into a run's
-						// copy, a put-back after a reload), is a user assignment like any other (#1408). A user
-						// assignment is additionally
-						// tagged `userAssigned` so a later selective reload preserves it verbatim instead of merging
-						// the reloaded module's content into it. Skipped either way: primitives; opaque built-ins
+						// copy, a put-back after a reload), is a user assignment like any other (#1408). A user assignment is
+						// additionally tagged `userAssigned` so a later selective reload preserves it verbatim instead of
+						// merging the reloaded module's content into it. Skipped either way: primitives; opaque built-ins
 						// (___createChildWrapper returns null); native proxies and existing wrappers (never iterate
 						// a version dispatcher's traps — mirrors ___adoptImplChildren's proxy skip).
 						const storeRaw = storeRawOnlyWhileBuild(wrapper);

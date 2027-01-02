@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:20-08:00 (1798825340)
+ *	@Last modified time: 2027-01-02T01:57:32-08:00 (1798883852)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -6818,20 +6818,23 @@ function runtime_importedUnder(wrapper, location) {
  *   (`helpers: "module"`) is that file's alone, and a full reload loads every helper again under the instance's new ID:
  *   a file built from another copy, or before the reload, says nothing of this one.
  * @param {object|null} [loader=null] - The loader to ask; null for the one the running code reads through the instance.
+ * @param {boolean} [acting=false] - Count only synchronous frames: an `at async` frame further out names whoever waits
+ *   for the running code, not whoever runs it, so the walk stops at the first one.
  * @returns {{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null.
  * @internal
  */
-function runtime_loadingFileRunning(slothlet, importer = null, evaluatingHelpers = false, loader = null) {
+function runtime_loadingFileRunning(slothlet, importer = null, evaluatingHelpers = false, loader = null, acting = false) {
 	loader ??= slothlet?.processors?.loader;
 	if (typeof loader?.loadingFile !== "function") return null;
 	if (importer !== null) return loader.loadingFile(toComparablePath(importer), runtime_frameModuleTag(importer));
 	const frames = runtime_captureFrames(24);
 	if (evaluatingHelpers) {
-		const answer = runtime_topLevelLoadIn(slothlet, loader, frames);
+		const answer = runtime_topLevelLoadIn(slothlet, loader, frames, acting);
 		if (answer !== undefined || !frames.truncated) return answer ?? null;
-		return runtime_topLevelLoadIn(slothlet, loader, runtime_captureFrames(Infinity)) ?? null;
+		return runtime_topLevelLoadIn(slothlet, loader, runtime_captureFrames(Infinity), acting) ?? null;
 	}
 	for (const frame of framesOf(frames)) {
+		if (acting && frame.async) return null;
 		if ((isFrameworkPath(frame.path) && !frame.evaluated) || StringMethods.startsWith(frame.path, "node:")) continue;
 		if (frame.evaluated || isForeignScript(frame)) return null;
 		const mount = runtime_frameModuleTag(frame.line);
@@ -6850,11 +6853,15 @@ function runtime_loadingFileRunning(slothlet, importer = null, evaluatingHelpers
  * @param {object} slothlet - The instance.
  * @param {object} loader - The loader.
  * @param {Iterable<object>} frames - The frames, innermost first.
+ * @param {boolean} [acting=false] - Count only synchronous frames: an `at async` frame further out names whoever waits
+ *   for the running code, not whoever runs it, so the walk stops at the first one.
  * @returns {object|null|undefined} The load, null when a leaf is reached first, undefined when no frame settles it.
  * @private
  */
-function runtime_topLevelLoadIn(slothlet, loader, frames) {
+function runtime_topLevelLoadIn(slothlet, loader, frames, acting = false) {
 	for (const frame of framesOf(frames)) {
+		// Further out stands who waits for the running code, not who runs it.
+		if (acting && frame.async) return null;
 		if (isFrameworkPath(frame.path) || StringMethods.startsWith(frame.path, "node:")) continue;
 		if (frame.evaluated || isForeignScript(frame)) continue;
 		// The copy the frame runs in, told by its URL: a leaf of another copy or instance of the file is no top level.
@@ -6951,19 +6958,16 @@ function runtime_loadsUnder(loader, frame) {
  * asked: a reload started inside the host's `run()` loads the file with the run's tree's loader, which the file's top
  * level, running in its load's store, does not read through the instance. A file whose top level the load hook saw
  * start and not yet end counts whenever it runs, a helper a leaf first imports during a call included (see
- * {@link runtime_evaluatingTopLevelRunning}). When `only` is given, only that instance's loaders are asked: the asker
- * is checking a write against the instance it is making it on, so a loading file of one instance that starts another
- * instance and writes to it as its host is not refused by the file the first instance is still loading (#2581).
- * @param {object|null} [only=null] - The only instance whose loaders are asked, or `null` to ask every live one.
+ * {@link runtime_evaluatingTopLevelRunning}).
  * @returns {boolean} True when it is.
  * @internal
  */
-function runtime_readAtLoadingTopLevel(only = null) {
+function runtime_readAtLoadingTopLevel() {
 	// No file loads anywhere: nothing's top level runs, so skip the walk over the instances and their loaders.
 	if (loadsInFlight.count === 0) return false;
 	for (let ofIndex = 0, ofList = mapValues(LIVE_INSTANCES); ofIndex < ofList.length; ofIndex++) {
 		const slothlet = WeakRefMethods.deref(ofList[ofIndex]);
-		if (!slothlet || (only !== null && slothlet !== only) || !runtime_instanceRuns(slothlet)) continue;
+		if (!slothlet || !runtime_instanceRuns(slothlet)) continue;
 		const loaders = slothlet._loaders();
 		for (let loaderIndex = 0; loaderIndex < loaders.length; loaderIndex++) {
 			const loader = loaders[loaderIndex];
@@ -6977,26 +6981,26 @@ function runtime_readAtLoadingTopLevel(only = null) {
 /**
  * Whether the loading-window refusal applies to the code acting now: a loading top level itself, or — for an identity
  * the host pinned, whose callback stays the host's whoever runs it — only while the nearest code on the stack is the
- * loading file's own, so the file's own write or pin is refused and the host's callback's goes through (docs/
- * PERMISSIONS.md:232) (#1408).
+ * loading file's own, so the file's own write or pin is refused and the host's callback's goes through ("Runtime
+ * choice & the permission boundary" in docs/PERMISSIONS.md) (#1408). An `at async` frame further out names whoever
+ * waits for the running code, not whoever runs it, so only synchronous frames count.
  * @param {object} slothlet - The instance the acting code runs against.
  * @param {object|null} identity - The acting code's identity, as `getCallerIdentity` answers it.
  * @returns {boolean} True when the refusal applies.
  * @internal
  */
 function runtime_actsAsLoadingFile(slothlet, identity) {
-	if (identity?.pinnedToHost) {
-		// Every loader of the instance is asked, as readAtLoadingTopLevel does: a reload started inside the host's
-		// run() loads the file with the run's tree's loader, not the one the instance reads through.
-		const loaders = slothlet._loaders();
-		for (let loaderIndex = 0; loaderIndex < loaders.length; loaderIndex++) {
-			const loader = loaders[loaderIndex];
-			if (loader?.isLoading?.() !== true) continue;
-			if (runtime_loadingFileRunning(slothlet, null, false, loader) !== null) return true;
-		}
-		return false;
+	// No file loads anywhere: nothing's top level runs, so skip the walk over the instance's loaders.
+	if (loadsInFlight.count === 0) return false;
+	const pinned = identity?.pinnedToHost === true;
+	// Every loader of the instance is asked: a reload started inside the host's run() loads the file with the run's
+	// tree's loader, not the one the instance reads through.
+	const loaders = slothlet._loaders();
+	for (let loaderIndex = 0; loaderIndex < loaders.length; loaderIndex++) {
+		const loader = loaders[loaderIndex];
+		if (loader?.isLoading?.() === true && runtime_loadingFileRunning(slothlet, null, !pinned, loader, true) !== null) return true;
 	}
-	return runtime_readAtLoadingTopLevel(slothlet);
+	return false;
 }
 
 /**

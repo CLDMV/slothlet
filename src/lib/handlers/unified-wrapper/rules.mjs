@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:22-08:00 (1798825342)
+ *	@Last modified time: 2027-01-02T01:57:32-08:00 (1798883852)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -948,7 +948,8 @@ function assertOwnedWriteAt(wrapper, parts, by = null, on = null, takesOverNode 
 		// No module's call runs: a module's function the host runs writes by its own module's rules (#1979).
 		const writer = hostRunDefiner(slothlet, false, null, { write: true }, identity);
 		if (writer !== null) return slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, on, takesOverNode, operation);
-		// A callback the host pinned stays the host's whoever runs it (docs/PERMISSIONS.md:232), so the refusal is
+		// A callback the host pinned stays the host's whoever runs it (docs/PERMISSIONS.md, "Runtime choice & the
+		// permission boundary"), so the refusal is
 		// asked of it only while the loading file's own code is the nearest on the stack — the file's own write, not
 		// the host's callback's (#1408).
 		if (actsAsLoadingFile(slothlet, identity))
