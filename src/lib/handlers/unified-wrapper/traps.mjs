@@ -4908,12 +4908,12 @@ export function TrapsLayer(Base) {
 							// the creation for; the wrap is told so its construction event registers nothing beside it — one
 							// write, one record (#1741). Cleared with the wrap, like placeAs clears its own.
 							const createsMember = ownAccessor === undefined;
-							const priorCreates = wrapper.____slothletInternal.createsMember === true;
-							if (createsMember) wrapper.____slothletInternal.createsMember = true;
+							const priorCreates = wrapper.____slothletInternal.createsMember;
+							if (createsMember) wrapper.____slothletInternal.createsMember = "run";
 							try {
 								return runSink({ op: "set", value: wrapper.___wrapOnSet(prop, value) });
 							} finally {
-								wrapper.____slothletInternal.createsMember = priorCreates || undefined;
+								wrapper.____slothletInternal.createsMember = priorCreates;
 							}
 						}
 						const isObjectOrFunctionValue = value !== null && (typeof value === "object" || typeof value === "function");

@@ -3814,7 +3814,7 @@ export function MaterializeLayer(Base) {
 						// it, so the ownership subscriber registers nothing beside the set path's own created record —
 						// one write, one record (#1741). Set by placeAs around a creating write, and by the run's own
 						// set sink when no own member stands at the key.
-						recordsCreation: this.____slothletInternal.createsMember === true
+						recordsCreation: this.____slothletInternal.createsMember ?? false
 					});
 				} finally {
 					if (trackCycle) {

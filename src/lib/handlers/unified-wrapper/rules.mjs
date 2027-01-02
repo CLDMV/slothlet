@@ -744,8 +744,14 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		}
 		const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
 		const writer = identity && !identity.unresolved ? (identity.currentWrapper ?? null) : null;
-		if (writer === null) return FunctionMethods.apply(trap, undefined, args);
 		const stored = valueOf(args);
+		// What a write over a member a module created leaves there is what a replay places (see ApiManager#recordRewritten).
+		const rewriting = () => {
+			const written = FunctionMethods.apply(trap, undefined, args);
+			if (written && !forRun) apiManager.recordRewritten(parts, stored === NO_STORED_VALUE ? undefined : stored);
+			return written;
+		};
+		if (writer === null) return rewriting();
 		// A definition that names no value and no accessor (`{ enumerable: false }`) holds no member to own. An
 		// accessor defined on the node stores no value, but it is a member the writer creates, so it is the
 		// writer's (#1736).
@@ -753,12 +759,16 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		// The node loads first, as the trap would load it, so what it already holds is known and adopted as its own.
 		if (internal.mode === "lazy" && !internal.state.materialized && !internal.state.inFlight) wrapper.___materialize();
 		const placed = apiManager.writeOwnerOf(parts, writer);
-		if (placed === null) return FunctionMethods.apply(trap, undefined, args);
+		if (placed === null) return rewriting();
 		if (forRun && placed.created) runShared.RUN_WRITE.created = placed.owner;
-		// A write that creates the member records that one creation itself; the wrap-on-set inside the write is told
-		// so its construction event registers nothing beside it — one write, one record (#1741).
-		const written = apiManager.placeAs(wrapper, placed.owner, () => FunctionMethods.apply(trap, undefined, args), placed.created === true);
-		if (written && placed.created && !forRun) apiManager.recordCreated(parts, placed.owner, stored);
+		if (!placed.created) return apiManager.placeAs(wrapper, placed.owner, rewriting);
+		// The node built for the value records the creation as it is made, so whoever hears of the member can ask who
+		// owns it; the record is completed once the write stood, and taken back when it was refused (#1741).
+		const written = apiManager.placeAs(wrapper, placed.owner, () => FunctionMethods.apply(trap, undefined, args), true);
+		if (!forRun) {
+			if (written) apiManager.recordCreated(parts, placed.owner, stored === NO_STORED_VALUE ? undefined : stored);
+			else apiManager.forgetCreated(parts);
+		}
 		return written;
 	};
 }

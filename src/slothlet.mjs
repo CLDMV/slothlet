@@ -126,6 +126,7 @@ import {
 import { closeRunSnapshot, domainOf, runsOpen } from "#helpers/run-snapshot";
 import { treeBorrow } from "#helpers/tree-borrow";
 import { registerInstance } from "#handlers/lifecycle-token";
+import { CREATED_SOURCE } from "#handlers/ownership";
 import { isCallableValue, internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
 import { internals as frameworkInternalsInternals } from "#handlers/framework-internals";
 import { internals as trustedRootInternals } from "#handlers/trusted-root";
@@ -1433,12 +1434,20 @@ class Slothlet {
 				if (typeof implValue === "function" && implValue.____slothletRoutineStack === true) {
 					return;
 				}
-				// A set that creates the member records that one creation itself (the created record the set path makes,
-				// replay included) — the construction event registers nothing beside it: one write, one record (#1741).
-				// A write over what stands (recordsCreation false) registers here as before: the construction entry is
-				// what names the writer over another module's member, and what puts the replaced member back when the
-				// writer is removed. The event itself still fires and still announces the member either way.
-				if (data.recordsCreation !== true) {
+				// A node built for a write that creates the member is the creation's one record from here on, which the set
+				// path completes with what was written (ApiManager#recordCreated), so a subscriber the event reaches can
+				// ask who owns the member (#1741). One a full-isolation run keeps ("run") is the run's to record. A write
+				// over what stands registers as any contribution: that entry names the writer over another module's member,
+				// and puts the replaced member back when the writer is removed.
+				if (data.recordsCreation === true) {
+					ownership.register({
+						moduleID: data.moduleID,
+						apiPath: data.apiPath,
+						value: recordedValue(data, implValue),
+						source: CREATED_SOURCE,
+						collisionMode: "merge"
+					});
+				} else if (data.recordsCreation !== "run") {
 					ownership.register({
 						moduleID: data.moduleID,
 						apiPath: data.apiPath,
@@ -1462,7 +1471,7 @@ class Slothlet {
 				// the creator yet at this moment (#1741).
 				if (
 					data.announced !== true &&
-					(data.recordsCreation === true || ownership.getCurrentOwner(data.apiPath)?.moduleID === data.moduleID)
+					(data.recordsCreation === "run" || ownership.getCurrentOwner(data.apiPath)?.moduleID === data.moduleID)
 				) {
 					// Fire-and-forget: keeps this handler synchronous (see the note above) — emit() isolates
 					// its own handler errors and never rejects, so no unhandled rejection can escape.
@@ -3851,13 +3860,30 @@ class Slothlet {
 		if (this.reference && typeof this.reference === "object") {
 			frameworkWrite(this.boundApi, () => Objects.assign(this.boundApi, this.reference));
 		}
-		for (let ofIndex = 0; ofIndex < history.length; ofIndex++) {
-			const operation = history[ofIndex];
-			if (operation.type === "add" || operation.type === "remove") {
+		// What code wrote into the copied tree at runtime (`self.x = …`, a member the host set) is in the copy too.
+		// A run's first copy carries it as the run read it, as of its start (see Slothlet#startOf); a copy of a tree
+		// another run owns, as of the nested run's start on it (see Slothlet#outerStartOf, #1281). A member a module
+		// created goes back where it was made among the adds and removals; the rest is carried once they are done.
+		const asOf = mark.asOf ?? null;
+		const members = handlers.apiManager.runtimeMembers(
+			asOf?.root ?? view.api,
+			apiWithBuiltins,
+			oldHandlers.ownership,
+			mark.outer?.snap ?? asOf,
+			mark.builtinsOf ?? asOf,
+			mark.outer ?? null
+		);
+		const placed = await this.#replayHistory({
+			history: () => history,
+			from: oldHandlers.ownership,
+			held: members.held,
+			sameNodes: false,
+			replayed: async (operation) => {
+				if (operation.type !== "add" && operation.type !== "remove") return;
 				countTreeCopy(this, 1);
 				await this.#replayOperation(operation);
 			}
-		}
+		});
 		// _initializeComponents() above always registers apiManager, whose state always exists; the false arm is unreachable.
 		/* v8 ignore else */
 		if (handlers.apiManager?.state) {
@@ -3867,18 +3893,7 @@ class Slothlet {
 			const addHistory = oldHandlers.apiManager?.state?.addHistory;
 			handlers.apiManager.state.addHistory = addHistory ? copyList(addHistory) : [];
 		}
-		// What code wrote into the copied tree at runtime (`self.x = …`, a member the host set) is in the copy too.
-		// A run's first copy carries it as the run read it, as of its start (see Slothlet#startOf); a copy of a tree
-		// another run owns, as of the nested run's start on it (see Slothlet#outerStartOf, #1281).
-		const asOf = mark.asOf ?? null;
-		await handlers.apiManager?.carryRuntimeMembers?.(
-			asOf?.root ?? view.api,
-			apiWithBuiltins,
-			oldHandlers.ownership,
-			mark.outer?.snap ?? asOf,
-			mark.builtinsOf ?? asOf,
-			mark.outer ?? null
-		);
+		await members.carry(placed);
 		// Which version is the default and each version's metadata are the copied set's too.
 		handlers.versionManager?.carryState?.(oldHandlers.versionManager);
 		// _initializeComponents() above always registers routineManager; the false arm is unreachable.
@@ -4244,27 +4259,38 @@ class Slothlet {
 	}
 
 	/**
-	 * The api paths of the members a reload keeps (see {@link Slothlet#runtimeWritesOf}).
-	 * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - The writes.
-	 * @returns {string[]} Their paths.
+	 * Take the creations a module was mounted over since out of what a reload keeps, and keep what was changed in them.
+	 * @param {{nodes: Map<string, object>, root: Array<Array<*>>}} writes - What the reload keeps.
+	 * @param {Map<string, {own: boolean, covered: boolean}>} placed - The creations the replay placed.
+	 * @param {object} ownership - The replaced tree's ownership records.
+	 * @param {object|Function} root - The replaced tree's root.
+	 * @returns {void}
 	 * @private
 	 */
-	#runtimeWritePaths(writes) {
-		const paths = [];
-		for (let index = 0; index < writes.root.length; index++) {
-			// A member deleted at runtime has no owner to keep.
-			if (typeof writes.root[index][0] === "string" && writes.root[index][1] !== null) listPush(paths, writes.root[index][0]);
+	#leaveToReplay(writes, placed, ownership, root) {
+		for (let index = 0, list = mapEntriesToArray(placed); index < list.length; index++) {
+			const apiPath = list[index][0];
+			const creation = list[index][1];
+			if (!creation.own || !creation.covered) continue;
+			const parts = splitText(apiPath, ".");
+			const key = parts[parts.length - 1];
+			const node = resolveWrapper(this.handlers.apiManager.heldMember(root, parts)?.value);
+			const entry = ArrayMethods.find(ownership.getStoredHistory(apiPath), (record) => record.moduleID === creation.moduleID);
+			// What was written over the mount since is the member now, and is kept as any write is.
+			if (node === null || (resolveWrapper(entry?.value) !== node && node.____slothletInternal.moduleID !== creation.moduleID)) continue;
+			const below = node.___runtimeWrites();
+			if (parts.length === 1) {
+				writes.root = filterList(writes.root, (write) => write[0] !== key || write[1] === null);
+				if (below !== null) MapMethods.set(writes.nodes, key, below);
+				continue;
+			}
+			let tree = MapMethods.get(writes.nodes, parts[0]);
+			for (let at = 1; at < parts.length - 1 && tree !== undefined; at++) tree = MapMethods.get(tree.children, parts[at]);
+			if (tree === undefined) continue;
+			MapMethods.delete(tree.own, key);
+			if (tree.changed && MapMethods.get(tree.changed, key) !== null) MapMethods.delete(tree.changed, key);
+			if (below !== null) MapMethods.set(tree.children, key, below);
 		}
-		const walk = (tree, path) => {
-			for (let index = 0, list = mapEntriesToArray(tree.own); index < list.length; index++)
-				if (typeof list[index][0] === "string") listPush(paths, `${path}.${list[index][0]}`);
-			for (let index = 0, list = tree.changed ? mapEntriesToArray(tree.changed) : []; index < list.length; index++)
-				if (typeof list[index][0] === "string" && list[index][1] !== null) listPush(paths, `${path}.${list[index][0]}`);
-			for (let index = 0, list = mapEntriesToArray(tree.children); index < list.length; index++)
-				if (typeof list[index][0] === "string") walk(list[index][1], `${path}.${list[index][0]}`);
-		};
-		for (let index = 0, list = mapEntriesToArray(writes.nodes); index < list.length; index++) walk(list[index][1], list[index][0]);
-		return paths;
 	}
 
 	/**
@@ -4379,24 +4405,21 @@ class Slothlet {
 		//    recorded, read until nothing new is left, so an add(), remove() or rule change a call made while this reload
 		//    ran (which reached that api manager) comes along. Without one, the build carried the history's permission
 		//    operations already, and its add() / remove() operations replay here.
-		let operationHistory;
-		if (carried === null) {
-			operationHistory = [];
+		//    A member a module created at runtime goes back at its place among them, as the add of it would (#1736).
+		const operationHistory = carried === null ? [] : carried.history;
+		const placed = await this.#replayHistory({
 			// oldApiState is always the old api manager's state, whose history is always an array; `?? []` is never taken.
 			/* v8 ignore next */
-			const recorded = () => oldApiState?.operationHistory ?? [];
-			while (operationHistory.length < recorded().length) {
-				const operation = recorded()[operationHistory.length];
-				listPush(operationHistory, operation);
+			history: carried === null ? () => oldApiState?.operationHistory ?? [] : () => operationHistory,
+			from: oldHandlers.ownership,
+			held: (parts) => this.handlers.apiManager.heldMember(replacedApi, parts),
+			sameNodes: true,
+			replayed: async (operation) => {
+				if (carried === null) listPush(operationHistory, operation);
+				else if (operation.type !== "add" && operation.type !== "remove") return;
 				await this.#replayOperation(operation);
 			}
-		} else {
-			operationHistory = carried.history;
-			for (let ofIndex = 0, ofList = operationHistory; ofIndex < ofList.length; ofIndex++) {
-				const operation = ofList[ofIndex];
-				if (operation.type === "add" || operation.type === "remove") await this.#replayOperation(operation);
-			}
-		}
+		});
 
 		// The fresh api manager load() built starts with no history, and the replay above records nothing
 		// into it, so the saved history is carried over as it was: without it the next reload would have
@@ -4444,17 +4467,10 @@ class Slothlet {
 			if (now === undefined || seen === undefined || !Objects.is(now.value, seen.value) || now.get !== seen.get || now.set !== seen.set)
 				MapMethods.delete(runtimeWrites.nodes, key);
 		}
-		// A member a module created at runtime whose parent the reloaded tree lacks (the module that held the parent is
-		// gone) builds the parent, as an add builds one, so the write that keeps the member lands on it (#1736).
-		// The record of what modules created decides what comes back; the kept-write list is built from it, and a
-		// creation the kept writes no longer carry (the next reload) is put back from the record, off the old tree.
-		const keptWritePaths = this.#runtimeWritePaths(runtimeWrites);
-		const recordPaths = oldHandlers.ownership?.createdPaths?.() ?? [];
-		const putPaths = setToArray(setFrom(concatLists(keptWritePaths, recordPaths)));
-		this.handlers.apiManager?.buildCreatedParents?.(oldHandlers.ownership, this.api, putPaths);
+		// A creation another module was mounted over is on the new tree already, with that mount over it: only what was
+		// changed in it is kept, not the node, which holds the replaced tree's mount.
+		this.#leaveToReplay(runtimeWrites, placed, oldHandlers.ownership, replacedApi);
 		this.#keepRuntimeWrites(this.api, runtimeWrites);
-		this.handlers.apiManager?.putCreatedBack?.(oldHandlers.ownership, replacedApi, this.api, putPaths, keptWritePaths);
-		this.handlers.apiManager?.keepCreatedOwners?.(oldHandlers.ownership, putPaths);
 
 		// 8. Hook registrations (hook.on()) carry into the new HookManager, read last so hooks registered while the
 		//    reload ran come along.
@@ -4583,6 +4599,50 @@ class Slothlet {
 		}
 		pruneDeadLeafRefs(this);
 		pruneDeadFunctionNodes(this);
+	}
+
+	/**
+	 * Replay a history onto the tree being built, for a full reload and for the tree a run gets: each operation in the
+	 * order recorded, and each member a module created at runtime where it was made among them
+	 * (see `ApiManager#placeCreation`). Both lists are read until nothing new is left.
+	 * @param {object} replay - The replay.
+	 * @param {function(): object[]} replay.history - The operations.
+	 * @param {object} replay.from - The ownership records of the tree the creations come from.
+	 * @param {function(string[]): (PropertyDescriptor|null)} replay.held - The member that tree holds at a path.
+	 * @param {boolean} replay.sameNodes - Whether that tree's nodes are moved over.
+	 * @param {function(object): Promise<void>} replay.replayed - Replays one operation.
+	 * @returns {Promise<Map<string, object>>} The creations placed, by api path.
+	 * @private
+	 */
+	async #replayHistory({ history, from, held, sameNodes, replayed }) {
+		const placed = new Map();
+		const taken = new Set();
+		let listed = -1;
+		let waiting = [];
+		const placeUpTo = async (order) => {
+			for (;;) {
+				if (from.lastCreation() !== listed) {
+					listed = from.lastCreation();
+					waiting = filterList(from.creations(), (creation) => !SetMethods.has(taken, creation.entry));
+				}
+				if (waiting.length === 0 || !(waiting[0].entry.order < order)) return;
+				const creation = waiting[0];
+				waiting = copyList(waiting, 1);
+				SetMethods.add(taken, creation.entry);
+				await this.handlers.apiManager.placeCreation(this.api, creation, { held, from, sameNodes, history: history(), placed });
+			}
+		};
+		let at = 0;
+		do {
+			while (at < history().length) {
+				const operation = history()[at];
+				at += 1;
+				if (operation.type === "add" || operation.type === "remove") await placeUpTo(operation.order);
+				await replayed(operation);
+			}
+			await placeUpTo(Infinity);
+		} while (at < history().length);
+		return placed;
 	}
 
 	/**

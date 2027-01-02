@@ -1282,6 +1282,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	}
 	// 8. The created-member record and the reload record.
 	if (placed?.created) apiManager.recordCreated([prop], placed.owner, value);
+	else if (writerRead && ownedWrite === null) apiManager.recordRewritten([prop], value);
 	// A write that left no member the api holds (a `__proto__` set, answered by the inherited setter) notes no record:
 	// there is no member for a reload to keep or a later write to replace (#1717).
 	if (held !== undefined) noteRootWrite(slothlet, api, prop, true);

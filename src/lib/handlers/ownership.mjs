@@ -94,6 +94,20 @@ const REGISTRATION_SOURCE_CONFIRM = "subtree-confirm";
 export const CREATED_SOURCE = "created";
 
 /**
+ * The last place given out in the order what stands on an api was put there: an add, a removal and a creation each take
+ * the next one ({@link OwnershipManager#nextPlacement}), so a replay puts a creation back between the same operations.
+ * One count for the process: a reload's new registry and a run's copy keep the places of the one they come from.
+ * @type {number}
+ */
+let placements = 0;
+
+/**
+ * The place the newest creation took, for a replay to tell whether one was made since it listed them.
+ * @type {number}
+ */
+let newestCreation = 0;
+
+/**
  * `register()`'s `source` value for the one call site that genuinely evaluates a fresh,
  * per-call-aware collision decision (`ModesProcessor`, `src/lib/builders/modes-processor.mjs`) —
  * the only source a DUPLICATE registration's `isMergeLoss` correction may trust (#372).
@@ -751,11 +765,10 @@ export class OwnershipManager extends ComponentBase {
 	 *   has no module origin (#484).
 	 * @param {Object<string, string[]>|null} [options.memberExportPaths=null] - Per-key exportPaths for a
 	 *   value composed from several exports (#484).
-	 * @param {boolean|string[]} [options.beneath=false] - Put the entry beneath what the stack already holds instead
-	 *   of on top of it: a creation put back under the contributions made over it (#1741). A list of
-	 *   `"moduleID/source"` marks names the entries the replaced tree's record showed BELOW the creation — the entry
-	 *   then goes directly above the topmost of them the stack holds now, beneath everything above them; `true` (or
-	 *   an empty list) puts it at the bottom of the stack, which is where it belongs when nothing stood below it.
+	 * @param {PropertyDescriptor|null} [options.given=null] - For a creation: the member as it was written, which a
+	 *   replay places again where another module was mounted over it since, as a replayed add places its inline value.
+	 * @param {number|null} [options.order=null] - For a creation: its place among the operations (see
+	 *   {@link OwnershipManager#nextPlacement}); the next one when it is new, the one it has when it is put back.
 	 * @returns {Object|null} Registration entry or null if skipped
 	 * @public
 	 */
@@ -768,7 +781,8 @@ export class OwnershipManager extends ComponentBase {
 		filePath = null,
 		exportPath = null,
 		memberExportPaths = null,
-		beneath = false
+		given = null,
+		order = null
 	}) {
 		// Validate inputs
 		if (!moduleID || typeof moduleID !== "string") {
@@ -833,6 +847,10 @@ export class OwnershipManager extends ComponentBase {
 			// still one the module created (replacing transfers nothing), so a delete, a reload and the tree a run
 			// gets answer it as such (#1736).
 			if (existingEntry.source !== CREATED_SOURCE || source !== "initial") existingEntry.source = source;
+			if (source === CREATED_SOURCE) {
+				if (given !== null) existingEntry.given = given;
+				existingEntry.order = order ?? existingEntry.order ?? (newestCreation = this.nextPlacement());
+			}
 			existingEntry.timestamp = this.clock.now();
 			// Do not downgrade a known value to `undefined`: the same path is registered more than
 			// once for a leaf (a namespace/marker registration omits the value while the leaf's own
@@ -971,7 +989,9 @@ export class OwnershipManager extends ComponentBase {
 			Boolean(currentOwner) &&
 			currentOwner.moduleID !== moduleID &&
 			collisionMode === "merge" &&
-			((isLeafValue(value) && isLeafValue(currentOwner.value)) ||
+			// An accessor a module created stands as it is: nothing merges into it.
+			((currentOwner.source === CREATED_SOURCE && currentOwner.given && !("value" in currentOwner.given)) ||
+				(isLeafValue(value) && isLeafValue(currentOwner.value)) ||
 				(isLeafValue(currentOwner.value) && typeof value === "object" && value !== null) ||
 				(isLeafValue(value) && typeof value !== "function" && typeof currentOwner.value === "object" && currentOwner.value !== null));
 
@@ -992,29 +1012,11 @@ export class OwnershipManager extends ComponentBase {
 			entry.frontsUserProxy = value !== null && typeof value === "object" && frontsUserProxy(value);
 		}
 
-		// A creation put back under contributions made over it since stays under them (#1741): the member stands where
-		// the later contributions put it, and the creator's entry belongs beneath them, not on top of any one of them —
-		// with two adds over the creation the twin's order is creator, first add, second add, and a put-back that went
-		// under only the top one would answer creator above the first add's. Where the replaced tree's record shows
-		// entries BELOW the creation — an older member of the path that re-lands with its module's reload — the entry
-		// goes directly above the topmost of those the stack holds now, read from the marks the caller passes, not
-		// assumed; with none below it, the bottom of the stack: everything the fresh registry holds at the path was
-		// placed after the creation. One place decides the position; #2196's placement rank replaces this splice when
-		// it lands (slothlet.mjs putCreatedBack and keepCreatedOwners are its callers).
-		if (beneath) {
-			entry.isMergeLoss = false;
-			let at = 0;
-			if (Arrays.isArray(beneath) && beneath.length > 0) {
-				const below = setFrom(beneath);
-				for (let index = stack.length - 1; index >= 0; index -= 1) {
-					if (SetMethods.has(below, `${stack[index].moduleID}/${stack[index].source}`)) {
-						at = index + 1;
-						break;
-					}
-				}
-			}
-			listSplice(stack, at, 0, entry);
-		} else listPush(stack, entry);
+		if (source === CREATED_SOURCE) {
+			entry.given = given;
+			entry.order = order ?? (newestCreation = this.nextPlacement());
+		}
+		listPush(stack, entry);
 		return entry;
 	}
 
@@ -1433,6 +1435,10 @@ export class OwnershipManager extends ComponentBase {
 		const owner = this.getCurrentOwner(apiPath);
 		if (!owner) return undefined;
 
+		// What a module created contributes what was written: its node is the one a later replace works on in place, so it
+		// may hold another module's content by now.
+		if (owner.source === CREATED_SOURCE && owner.given && "value" in owner.given) return owner.given.value;
+
 		const value = owner.value;
 
 		// If value is a wrapper proxy, unwrap it to get the raw implementation.
@@ -1477,25 +1483,61 @@ export class OwnershipManager extends ComponentBase {
 	 * @returns {Array<Object>} Ownership history stack.
 	 * @public
 	 */
-	/**
-	 * The api paths whose stored history holds a creation record (see `CREATED_SOURCE`): the members a module created
-	 * at runtime that are still recorded, whoever their parent belongs to. The reload's put-back is built from this
-	 * record, not from the kept-write list, so a creation comes back by its own record whatever carried it last.
-	 * @returns {string[]} The recorded creations' paths.
-	 * @public
-	 */
-	createdPaths() {
-		const made = [];
-		for (const entry of mapEntries(this.pathToModule)) {
-			const history = entry[1];
-			if (ArrayMethods.some(history, (record) => record.source === CREATED_SOURCE && typeof record.moduleID === "string"))
-				listPush(made, entry[0]);
-		}
-		return made;
-	}
-
 	getStoredHistory(apiPath) {
 		return MapMethods.get(this.pathToModule, apiPath) || [];
+	}
+
+	/**
+	 * The next place in the order what stands on an api was put there (see `placements`).
+	 * @returns {number} The place.
+	 * @public
+	 */
+	nextPlacement() {
+		placements += 1;
+		return placements;
+	}
+
+	/**
+	 * The place the newest creation took (see `newestCreation`).
+	 * @returns {number} The place.
+	 * @public
+	 */
+	lastCreation() {
+		return newestCreation;
+	}
+
+	/**
+	 * The members modules created at runtime that the registry records, in the order they were made.
+	 * @returns {Array<{apiPath: string, entry: Object}>} Each creation's path and its ownership entry.
+	 * @public
+	 */
+	creations() {
+		const made = [];
+		for (const ofEntry of mapEntries(this.pathToModule)) {
+			const history = ofEntry[1];
+			for (let at = 0; at < history.length; at++)
+				if (history[at].source === CREATED_SOURCE) listPush(made, { apiPath: ofEntry[0], entry: history[at] });
+		}
+		return ArrayMethods.sort(made, (a, b) => a.entry.order - b.entry.order);
+	}
+
+	/**
+	 * Note the value written over a member its creator still holds, so a replay places the current one.
+	 * @param {string} apiPath - The member's api path.
+	 * @param {PropertyDescriptor|null} given - The member as it was written; null when it is another node, or a proxy.
+	 * @returns {void}
+	 * @public
+	 */
+	rewriteCreation(apiPath, given) {
+		const entry = this.#storedOwner(apiPath);
+		if (entry?.source !== CREATED_SOURCE) return;
+		entry.given = given;
+		if (
+			given !== null &&
+			"value" in given &&
+			(given.value === null || (typeof given.value !== "object" && typeof given.value !== "function"))
+		)
+			entry.value = given.value;
 	}
 
 	/**
