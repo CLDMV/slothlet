@@ -22,7 +22,10 @@
  * The wrong answers stay after the add has finished: a write the host makes in the window is not held to the
  * rules a guest module reads under, a `defineProperty` of an object is not taken as a node, and a `delete` the
  * host makes in the window does not take the module's functions off the tree. A fourth row guards the
- * read-only case: an assignment over a read-only member throws in the window as it does outside it.
+ * read-only case: an assignment over a read-only member throws in the window as it does outside it. Three rows
+ * after it carry the other half: the framework's own writes outside a build — the carry into a run's copy and the
+ * put-back after a run — make a node the rules are checked on, so a denied module stays denied and a full run's
+ * changes stay in the run.
  *
  * Fixture (written at run time): `store.mjs` is the module the rules deny a guest; `guest.mjs` reads through
  * `self`; `slow/thing.mjs` is the added module and waits on a gate while it loads (a top-level await), so the
@@ -39,10 +42,15 @@ import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 const ROOT = path.join(process.cwd(), "tmp", "build-window-writes");
 const BASE = path.join(ROOT, "api");
 const SLOW = path.join(ROOT, "slow");
+const EXTRA = path.join(ROOT, "extra");
 const GATE = "__slothletBuildWindowWritesGate";
 
 const STORE_SOURCE = `
 export const held = 1;
+`;
+
+const DATA_SOURCE = `
+export const k = 1;
 `;
 
 const GUEST_SOURCE = `
@@ -50,6 +58,22 @@ import { self } from "@cldmv/slothlet/runtime";
 export async function read(name) {
 	return self.store[name]?.secret;
 }
+`;
+
+const MOD_SOURCE = `
+import { self } from "@cldmv/slothlet/runtime";
+export async function runset(value) {
+	self.data.k = value;
+	return self.data.k;
+}
+export async function bumpStoreSecret(value) {
+	self.store.w.secret = value;
+	return self.store.w.secret;
+}
+`;
+
+const EXTRA_SOURCE = `
+export const e = 1;
 `;
 
 const SLOW_SOURCE = `
@@ -81,11 +105,15 @@ beforeAll(() => {
 	mkdirSync(BASE, { recursive: true });
 	mkdirSync(path.join(BASE, "d1", "d2"), { recursive: true });
 	mkdirSync(SLOW, { recursive: true });
+	mkdirSync(EXTRA, { recursive: true });
 	writeFileSync(path.join(BASE, "store.mjs"), STORE_SOURCE);
+	writeFileSync(path.join(BASE, "data.mjs"), DATA_SOURCE);
 	writeFileSync(path.join(BASE, "guest.mjs"), GUEST_SOURCE);
+	writeFileSync(path.join(BASE, "mod.mjs"), MOD_SOURCE);
 	writeFileSync(path.join(BASE, "d1", "d2", "leaf.mjs"), LEAF_SOURCE);
 	writeFileSync(path.join(BASE, "vault.mjs"), VAULT_SOURCE);
 	writeFileSync(path.join(SLOW, "thing.mjs"), SLOW_SOURCE);
+	writeFileSync(path.join(EXTRA, "e.mjs"), EXTRA_SOURCE);
 });
 
 afterAll(() => {
@@ -231,5 +259,58 @@ describe.each(CONFIGS)("a write while an add is in flight is checked (#1408) > $
 		}
 		expect(denied?.code).toBe("PERMISSION_DENIED");
 		expect(api.d1).toBeUndefined();
+	});
+
+	it("a denied module reads the value a run's own copy carries, not the raw one", { timeout: 60_000 }, async () => {
+		api = await slothlet({
+			base: BASE,
+			silent: true,
+			mode,
+			runtime,
+			permissions: { mode: "on", policy: "allow", rules: [{ caller: "guest.**", target: "store.**", effect: "deny" }] }
+		});
+		await api.store.held;
+		api.store.w = { secret: 1 };
+		await expect(
+			api.slothlet.context.run({}, async () => {
+				await api.slothlet.api.add("extra", EXTRA);
+				return api.guest.read("w");
+			})
+		).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+	});
+
+	it("a module's write to the carried value in a full run stays in the run", { timeout: 60_000 }, async () => {
+		api = await slothlet({
+			base: BASE,
+			silent: true,
+			mode,
+			runtime,
+			permissions: { mode: "on", policy: "allow", rules: [{ caller: "guest.**", target: "store.**", effect: "deny" }] }
+		});
+		await api.store.held;
+		api.store.w = { secret: 1 };
+		await expect(
+			api.slothlet.context.run({}, async () => {
+				await api.slothlet.api.add("extra", EXTRA);
+				return api.mod.bumpStoreSecret(99);
+			})
+		).resolves.toBe(99);
+		expect(api.store.w.secret).toBe(1);
+	});
+
+	it("a denied module reads the value put back after a run and a reload", { timeout: 60_000 }, async () => {
+		api = await slothlet({
+			base: BASE,
+			silent: true,
+			mode,
+			runtime,
+			permissions: { mode: "on", policy: "allow", rules: [{ caller: "guest.**", target: "store.**", effect: "deny" }] }
+		});
+		await api.store.held;
+		await api.data.k;
+		api.store.w = { secret: 1 };
+		await api.slothlet.context.run({}, async () => api.mod.runset(4));
+		await api.slothlet.api.reload("store");
+		await expect(api.guest.read("w")).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
 	});
 });
