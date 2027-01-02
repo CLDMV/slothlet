@@ -85,7 +85,7 @@ const { engineOf } = builtinsJoinInternals("lib/handlers/unified-wrapper/rules")
 
 // This file's share of #handlers/unified-wrapper/brand-record's internal bindings (taken once, as it loads).
 const { enrollFront, objectRoute, standsForData } = brandRecordInternals("lib/handlers/unified-wrapper/rules");
-const { UNATTRIBUTED_READER } = capabilityContextInternals("lib/handlers/unified-wrapper/rules");
+const { UNATTRIBUTED_READER, loadingTopLevel } = capabilityContextInternals("lib/handlers/unified-wrapper/rules");
 
 /**
  * Bindings of the other parts of the wrapper this file uses, taken from the wrapper's method table when the chain is
@@ -834,7 +834,7 @@ function enforceUnloadedCall(wrapper, targetPath, args) {
 	const permissionManager = wrapper.____slothlet.handlers?.permissionManager;
 	if (!permissionManager?.isEnabled() || permissionManager.isPrivateTarget?.(targetPath)) return;
 	if (wrapper.____slothletInternal.pendingChanges?.length) return;
-	const decision = resolveEnforcedCaller(wrapper);
+	const decision = loadingCaller(wrapper.____slothlet, resolveEnforcedCaller(wrapper));
 	if (decision.verdict === "allow") return;
 	if (decision.verdict === "deny")
 		throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf(targetPath) });
@@ -1367,12 +1367,13 @@ function readGateDecision(
 		if (isFrameworkMarkerKey(leafKey)) return { allowed: true, caller: null };
 	}
 	// The live caller of an access that resolved it already is taken as resolved; an explicit caller is never replaced.
-	const decision = resolveEnforcedCaller(
+	let decision = resolveEnforcedCaller(
 		wrapper,
 		callerOverride,
 		kept,
 		callerOverride === undefined ? (pinned ?? accessEntry(access, wrapper)) : null
 	);
+	if (callerOverride === undefined && !pinned && !moduleOnly) decision = loadingCaller(wrapper.____slothlet, decision);
 	if (decision.verdict === "allow") {
 		// A read that decides only what a module reads leaves the host's answer as it is.
 		if (moduleOnly) return { allowed: true, caller: null };
@@ -2439,13 +2440,14 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
 	// allowed via the trusted-root marker (see resolveEnforcedCaller). A call no rule can refuse any module does not ask
 	// by its frames who made a call no flow names a caller for: whoever it was, it is allowed.
 	const told = callerCouldBeRefused(wrapper, permissionManager, targetPath, callArgs, thisArg, kept, preResolved);
-	const decision = resolveEnforcedCaller(wrapper, undefined, kept, preResolved, told);
+	let decision = resolveEnforcedCaller(wrapper, undefined, kept, preResolved, told);
 	// The caller identity this gate resolved, for the call to enter with: re-reading it would walk the stack
 	// again, and after a deferred gate the stack no longer holds the caller at all.
 	if (resolved && decision.identity) {
 		resolved.store = decision.ctx ?? null;
 		resolved.identity = decision.identity;
 	}
+	decision = loadingCaller(wrapper.____slothlet, decision, preResolved, kept);
 	if (decision.verdict === "allow") {
 		// Host-initiated, normally exempt — but a module-private target still routes through
 		// enforcement so the `permissions.private.host` policy applies and is audited (#260).
@@ -2507,6 +2509,80 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
 			: enforceCallAs(wrapper, permissionManager, ceiling, targetPath, runtimeContext, callMeta, promote);
 	}
 	return gate;
+}
+
+/**
+ * The first caller {@link loadingCallers} named for a load -> all it named: what a view made for a file's top level reads for.
+ * @type {WeakMap<object, object[]>}
+ * @private
+ */
+const LOADING_READERS = new WeakMap();
+
+/**
+ * The paths the file whose top level is running now can run as, each in the form a caller has, or null outside a load.
+ * @param {object} slothlet - The instance.
+ * @returns {object[]|null} The callers.
+ * @private
+ */
+function loadingCallers(slothlet) {
+	const load = loadingTopLevel(slothlet);
+	if (!load?.paths?.length) return null;
+	const callers = mapList(load.paths, (apiPath) => ({ ____slothletInternal: { apiPath, filePath: load.path, moduleID: load.moduleID } }));
+	WeakMapMethods.set(LOADING_READERS, callers[0], callers);
+	return callers;
+}
+
+/**
+ * The caller of an access a file's top level makes as the file loads (#1716): the file, under every path its top level can
+ * run as, each of which has to be allowed, whatever the flow names (no one, or the host). Any other access keeps the
+ * caller it was resolved to.
+ * @param {object} slothlet - The instance.
+ * @param {object} decision - The caller as {@link resolveEnforcedCaller} resolved it.
+ * @param {object|null} [preResolved=null] - The identity a view handed on, when it read one.
+ * @param {{wrapper: object, reader: object}|null} [kept=null] - The access a node a module kept is making.
+ * @returns {object} The decision to enforce.
+ * @private
+ */
+function loadingCaller(slothlet, decision, preResolved = null, kept = null) {
+	// An access through a view the top level took comes with the identity the view read, which names no one in a load: the
+	// view says which file it was made for.
+	const callers =
+		preResolved === null
+			? loadingCallers(slothlet)
+			: kept !== null && decision.verdict === "deny" && decision.identity?.unresolved && decision.ctx?.moduleLoad
+				? (WeakMapMethods.get(LOADING_READERS, kept.reader) ?? null)
+				: null;
+	if (callers === null) return decision;
+	return {
+		verdict: "enforce",
+		callerWrapper: callers[0],
+		ceilings: filterList(callers, (caller) => caller !== callers[0]),
+		ctx: decision.ctx ?? {}
+	};
+}
+
+/**
+ * A node a file's top level takes, as the file loads, off an api root that holds the member fixed (a root the host froze
+ * or sealed): refused when a rule could refuse the file anything at the node or beneath it (#1716). The root answers such
+ * a member with the value itself, so nothing else stands between the node and a call made through it later.
+ * @param {object} wrapper - The root's gate.
+ * @param {*} value - The value read.
+ * @returns {void}
+ * @throws {SlothletError} PERMISSION_DENIED naming the path refused.
+ * @private
+ */
+function enforceLoadClosedRead(wrapper, value) {
+	const slothlet = wrapper.____slothlet;
+	const permissionManager = slothlet.handlers?.permissionManager;
+	if (!permissionManager?.isEnabled?.()) return;
+	const node = resolveWrapper(value);
+	if (!node || node.____slothlet !== slothlet || node.___holdsValue()) return;
+	// No leaf's call takes a node off a closed root past this check, so the file's functions count on a reload as well.
+	const paths = loadingTopLevel(slothlet, true)?.paths ?? [];
+	const nodePath = String(node.____slothletInternal.apiPath ?? "");
+	for (let i = 0; i < paths.length; i++)
+		if (permissionManager.readMayRefuseBeneath(paths[i], nodePath))
+			throw new node.____SlothletError("PERMISSION_DENIED", { caller: paths[i], target: segmentsOf(nodePath) });
 }
 
 /**
@@ -2703,6 +2779,9 @@ function bindCapturedIdentity(wrapper, prop, value, access = null) {
 		return value;
 
 	const capturedIdentity = accessIdentity(access, wrapper.____slothlet.contextManager);
+	const loading = loadingCallers(wrapper.____slothlet);
+	// What a file's top level takes as it loads is the file's, as what a leaf takes is the leaf's (#1716).
+	if (loading !== null) return capturedView(value, loading[0], true, loading.length > 1 ? loading : null);
 	const capturedCaller = capturedIdentity?.currentWrapper;
 	if (!capturedCaller) return value;
 	// A reader that is code supplied to another call keeps that call as its ceiling, so the reference cannot
@@ -3323,6 +3402,7 @@ export function RulesLayer(Base) {
 					fixedDescriptor,
 					arrayKeyHolder,
 					enforcePermission,
+					enforceLoadClosedRead,
 					registerLeafFunction,
 					bindCapturedIdentity,
 					canDefine,

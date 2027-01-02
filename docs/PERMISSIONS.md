@@ -546,6 +546,18 @@ Which path that is follows from how the file becomes part of the api (see [API-R
 
 The `caller` a `PERMISSION_DENIED` error names is that path. The table holds as well when a root file's default function makes `api` itself callable.
 
+**A call or a data read the file's top level makes itself as the file loads** runs as the file's module path too, whatever api it is made through (the host's api kept on a global, say). So does one made by a function of the file the top level is in the middle of calling, on the file's first load. A leaf it calls runs as that leaf, as any call does.
+
+- **A node the top level takes off an api root the host froze or sealed** (a read, a description, a spread or listing, or a getter the host defined on the root that answers with a node) is refused with `PERMISSION_DENIED` naming the file's module path, where a deny or conditional rule for the file reaches the node or anything beneath it, or the `policy` is not `allow`. Otherwise the file gets the node itself. That is decided when the file takes the node: a rule added later does not reach a node the file already holds.
+- **Not covered ([#2581](https://github.com/CLDMV/slothlet/issues/2581)):** a call the top level does not make itself. That is a function it hands to another module (`relay.call(api.secret.get)`), work it starts and that resumes later, a call made by a package, a host file or a helper file it uses, one made by a function of the file on a reload or in a CommonJS file, and on the async runtime a call into a lazy folder that has not loaded yet, which is refused.
+
+```javascript
+// mnt/q/w.mjs (module path "mnt.q.w"), loaded under { caller: "mnt.q.w", target: "secret.**", effect: "deny" }
+const api = globalThis.app;
+
+await api.secret.get(); // refused: the file's own call
+```
+
 **A helper file's code.** A helper file is a file an api file imports that is no api file itself (`api/sync.mjs` importing `../lib/queue.mjs`). It has no leaf and no path of its own, so its code runs for the api code that uses it:
 
 - **Called by a leaf's code**, it runs as that leaf, as a function written outside every export of the leaf's own file does. Called by the file-level code of an api file, it runs as that file's module.
