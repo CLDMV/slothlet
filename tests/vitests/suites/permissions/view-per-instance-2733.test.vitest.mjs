@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-02T02:14:10-08:00 (1798884850)
+ *	@Last modified time: 2027-01-02T04:33:24-08:00 (1798893204)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -35,6 +35,7 @@ import { shutdownTestApi } from "../../setup/test-teardown.mjs";
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../../api_tests/api_test_2733_view_per_instance");
 const PROBE = path.join(DIR, "collected.mjs");
+const EACH_BOOT = path.join(DIR, "collected-each-boot.mjs");
 const DENIED = "PERMISSION_DENIED";
 
 /**
@@ -324,8 +325,9 @@ describe.each(CONFIGS)(
 				};
 				// Taken from a call, the class is answered for every loaded path that exports it: in eager mode `w` too, which no rule lets `b` write.
 				for (const q of ["self cls clsZZ", "self cls clsTag"]) expect(alone.second[q], `the deny answers alone: ${q}`).toBe(DENIED);
+				// Taken from a call the refusal is the loose set's in eager mode (every loaded path answers it) and the deny rule's in lazy.
 				for (const q of ["take cls clsZZ", "take cls clsTag"])
-					expect([DENIED, "LOOSE_SET_NOT_OWNED"], `refused alone: ${q}`).toContain(alone.second[q]);
+					expect(alone.second[q], `refused alone: ${q}`).toBe(mode === "eager" ? "LOOSE_SET_NOT_OWNED" : DENIED);
 				globalThis.__s = fresh();
 				const one = await boot(RULES[first], { mode, runtime });
 				const two = await boot(RULES[second], { mode, runtime });
@@ -454,4 +456,22 @@ describe("#2733: an instance whose Buffer method was read in a module's call is 
 		expect(out.answered, "the read answers before the shutdown").toBe("abc");
 		expect(out.collected, "the instance is collected").toBe(true);
 	}, 120_000);
+});
+
+describe("#2733: ended instances do not pile up on an object that outlives them", () => {
+	it.each(["eager", "lazy"])(
+		"%s, async: ten instances, each ended after the host read the object's constructor",
+		(mode) => {
+			const run = spawnSync(process.execPath, ["--expose-gc", "--conditions=slothlet-dev", EACH_BOOT, mode, "async"], {
+				encoding: "utf8",
+				timeout: 90_000
+			});
+			expect(run.status, run.stderr).toBe(0);
+			const out = JSON.parse(run.stdout.trim());
+			expect(out.answered, "the read answers").toBe("function");
+			// The first instance to read the class may stay for as long as the class does; no later one may.
+			expect(out.held, "ended instances still held").toBeLessThanOrEqual(1);
+		},
+		120_000
+	);
 });

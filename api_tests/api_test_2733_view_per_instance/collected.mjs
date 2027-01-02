@@ -7,15 +7,15 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-02T00:36:09-08:00 (1798878969)
+ *	@Last modified time: 2027-01-02T04:33:25-08:00 (1798893205)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
 /**
- * @fileoverview Load an instance, read a `Buffer` method in a module's call (the read that leaves a view kept for the
- * whole process on next, #2733), shut the instance down, drop it and collect garbage: prints whether the instance was
+ * @fileoverview Load an instance, read a `Buffer` method in a module's call (the read a view is kept
+ * for, #2733), shut the instance down, drop it and collect garbage: prints whether the instance was
  * collected, and what the read answered. Run with `--expose-gc`. The arguments are the mode and the runtime. Prints
  * one JSON line.
  * @module api_test_2733_view_per_instance.collected
