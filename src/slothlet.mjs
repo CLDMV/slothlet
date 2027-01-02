@@ -1083,8 +1083,8 @@ class Slothlet {
 		// module subscribed still hears about its own removal (#625).
 		this._retiredIncarnations = new Map();
 		// The paths removals took from the tree, each with the removals' places in the order of all of them (see
-		// ApiManager#tookPath). Kept across a reload; a restart starts over. It answers only whether a path was taken off,
-		// never who owns a path or who comes next.
+		// ApiManager#tookPath). Kept across a reload; a restart starts over. It answers only whether a removal took a
+		// module's member off, never who owns a path or who comes next.
 		this._removals = new Map();
 		this._removalSeq = 0;
 		// In-flight restart() promise — concurrent calls share it.
@@ -3797,9 +3797,9 @@ class Slothlet {
 
 	/**
 	 * A copy of a set's record of removed paths, up to `horizon`, for a tree a run changes on its own.
-	 * @param {Map<string, number[]>} removals - The record.
+	 * @param {Map<string, Array<{seq: number}>>} removals - The record.
 	 * @param {number} horizon - The last removal taken.
-	 * @returns {Map<string, number[]>} The copy.
+	 * @returns {Map<string, Array<{seq: number}>>} The copy.
 	 * @private
 	 */
 	#copyRemovals(removals, horizon) {
@@ -3808,7 +3808,7 @@ class Slothlet {
 			MapMethods.set(
 				copy,
 				entry[0],
-				filterList(entry[1], (seq) => seq <= horizon)
+				filterList(entry[1], (take) => take.seq <= horizon)
 			);
 		return copy;
 	}

@@ -22,7 +22,6 @@ import { segmentsOf } from "#helpers/segments";
 import { util } from "#helpers/platform";
 import { ComponentBase } from "#factories/component-base";
 import { copySourceOf, isCompositionLayer, layerUnderlying } from "#helpers/composition";
-import { MODULE_ID_SEPARATOR } from "#handlers/metadata";
 import { internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
 import {
 	ArrayMethods,
@@ -46,7 +45,6 @@ import {
 	SetMethods,
 	setToArray,
 	setValues,
-	splitText,
 	StringMethods,
 	WeakMap,
 	WeakMapMethods,
@@ -1865,61 +1863,38 @@ export class OwnershipManager extends ComponentBase {
 	}
 
 	/**
-	 * Note on their own entries which modules' members stay when what stands at an api path is taken off (#1528): the ones
-	 * beneath another module's, at the path and under it, and those of a folder above it that a cross-module `replace`
+	 * Which modules' members stand beneath what stands at an api path (#1528), and so stay when that is taken off: the
+	 * ones under another module's, at the path and below it, and those of a folder above it that a cross-module `replace`
 	 * took off whole.
-	 * @param {string} apiPath - The path taken.
-	 * @param {number} seq - The removal's number.
-	 * @returns {void}
+	 * @param {string} apiPath - The path.
+	 * @returns {Array<{path: string, moduleID: string, whole: boolean}>} Each member's path and module, and whether
+	 *   everything below that path stands beneath as well.
 	 * @public
 	 *
 	 * @description
 	 * Beneath stand an entry a `replace` took off the api, one that lost a merge, and a leaf value under another module's
 	 * leaf value. Two namespaces at one path are both live. What a `replace` took off, it took with everything below, also
-	 * members that have not loaded and have no entry; the others say nothing of what is below them. The number goes with
-	 * the entry: a module that is removed has none.
+	 * members that have not loaded and have no entry; the others say nothing of what is below them.
 	 *
 	 * @example
-	 * ownership.noteStayed("m.sub", 4);
+	 * ownership.standingBeneath("m.sub"); // [{ path: "m.sub", moduleID: "mid", whole: true }]
 	 */
-	noteStayed(apiPath, seq) {
-		const note = (entry) => MapMethods.set((entry.stayed ??= new Map()), seq, entry.shadowedBy !== undefined);
-		for (const ofEntry of mapEntries(this.snapshotStacks(apiPath))) {
-			const current = this.getCurrentOwner(ofEntry[0]);
-			for (let index = 0, stack = ofEntry[1]; index < stack.length; index++) {
-				const { entry } = stack[index];
-				if (entry === current) continue;
-				if (entry.shadowedBy || entry.isMergeLoss || (isLeafValue(entry.value) && isLeafValue(current?.value))) note(entry);
+	standingBeneath(apiPath) {
+		const beneath = [];
+		for (const ofEntry of mapEntries(this.pathToModule)) {
+			const path = ofEntry[0],
+				stack = ofEntry[1];
+			const above = StringMethods.startsWith(apiPath, `${path}.`);
+			if (!above && path !== apiPath && !StringMethods.startsWith(path, `${apiPath}.`)) continue;
+			const current = above || stack.length === 1 ? undefined : this.#currentEntry(stack);
+			for (let index = 0; index < stack.length; index++) {
+				const entry = stack[index];
+				const whole = entry.shadowedBy !== undefined;
+				const under = !above && entry !== current && (entry.isMergeLoss || (isLeafValue(entry.value) && isLeafValue(current?.value)));
+				if (whole || under) listPush(beneath, { path, moduleID: entry.moduleID, whole });
 			}
 		}
-		const parts = splitText(apiPath, ".");
-		for (let length = 1; length < parts.length; length++) {
-			const above = this.getPathHistory(ArrayMethods.join(copyList(parts, 0, length), "."));
-			for (let index = 0; index < above.length; index++) if (above[index].shadowedBy) note(above[index]);
-		}
-	}
-
-	/**
-	 * Whether a module's member stayed when a removal took what stood over it (see {@link OwnershipManager#noteStayed}).
-	 * @param {string} apiPath - The member's path.
-	 * @param {string} moduleID - The module, or the ID its node carries.
-	 * @param {number} seq - The removal's number.
-	 * @returns {boolean} Whether it did.
-	 * @public
-	 *
-	 * @example
-	 * ownership.stayedThrough("m.sub.a", "mid", 4); // true
-	 */
-	stayedThrough(apiPath, moduleID, seq) {
-		const id = splitText(`${moduleID}`, MODULE_ID_SEPARATOR)[0];
-		const parts = splitText(apiPath, ".");
-		for (let length = parts.length; length > 0; length--) {
-			const stack = this.getPathHistory(ArrayMethods.join(copyList(parts, 0, length), "."));
-			const stayed = ArrayMethods.find(stack, (entry) => entry.moduleID === id)?.stayed;
-			const whole = stayed === undefined ? undefined : MapMethods.get(stayed, seq);
-			if (whole === true || (whole === false && length === parts.length)) return true;
-		}
-		return false;
+		return beneath;
 	}
 
 	/**
