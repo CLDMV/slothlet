@@ -148,10 +148,20 @@ const {
 	onlyHostCode,
 	ownReceiver,
 	resolveSupplier,
+	pendingLoadAtStack,
 	runningOutsideFlow,
 	sampleStoreScripts,
 	scopeEnteredByCode
 } = framePlacementInternals("lib/handlers/context-async");
+
+/**
+ * PROTOTYPE (#2043 load pin): the store of a file's load, on the load itself (see
+ * {@link AsyncContextManager#runModuleLoad}), so a job the file's evaluation makes in another load's flow is made in it
+ * instead (see {@link AsyncContextManager#loadPin}).
+ * @type {symbol}
+ * @private
+ */
+const LOAD_STORE = Symbol("slothlet.loadStore");
 
 /**
  * Marks the stand-in store {@link AsyncContextManager} hands code that entered a flow by itself when no single leaf
@@ -1618,6 +1628,12 @@ export class AsyncContextManager {
 		// Work the host's code handed Node where it was not the flow's: no store, as it was told then.
 		if (store[HOST_OUTSIDE] === true) return undefined;
 		if (this.store.entered() === store) return store;
+		// PROTOTYPE (#2043 load pin): the job of a resource a file's evaluation made in another load's flow runs in the
+		// file's own load, the store the resource was made in (see #jobMade).
+		if (this.#pinnedJobs !== 0 && executionAsyncResource !== null) {
+			const pinned = this.#pinnedOf(executionAsyncResource(), store);
+			if (pinned !== undefined) return pinned;
+		}
 		// The host's code acting in a module's flow, in a resource's scope: told again against that flow.
 		const hostOf = store[HOST_VIEW];
 		if (hostOf !== undefined) return this.#inHostView(store, hostOf);
@@ -2134,17 +2150,24 @@ export class AsyncContextManager {
 			const flow = isFlow(store);
 			if (!flow && !store.moduleLoad) return;
 			if (!MapMethods.has(this.instances, storeInstanceID(store))) return;
+			// PROTOTYPE (#2043 load pin): made by a file's evaluation running in another load's flow (a file that waited on
+			// a top-level-await module that load started), or inside a job such a pin made: made in the file's own load.
+			const pinned = this.#pinnedJobs !== 0 ? this.#pinnedOf(executionAsyncResource(), store) : undefined;
+			// A file evaluated inside such a job (a load nested in a load) is that file's own load in turn.
+			const base = pinned ?? store;
+			const made = this.loadPin(base) ?? base;
+			if (made !== base) this.#pinnedJobs++;
 			// Recorded for the resource's own callback: the store it is made in, or a scope anyone can enter.
-			if (type === "PROMISE") new PromiseFlow(resource, store);
+			if (type === "PROMISE") new PromiseFlow(resource, made);
 			else {
 				const scope = !WeakSetMethods.has(MICROTASKS, resource) && AsyncResource !== null && inheritsFrom(resource, AsyncResource);
-				WeakMapMethods.set(MADE_IN, resource, scope ? this.#scopeRecord(store) : store);
+				WeakMapMethods.set(MADE_IN, resource, scope ? this.#scopeRecord(made) : made);
 				if (MapMethods.has(JOB_SLOTS, type) && (type !== "Microtask" || WeakSetMethods.has(MICROTASKS, resource))) {
 					const slot = MapMethods.get(JOB_SLOTS, type);
 					WeakMapMethods.set(JOB_CALLBACK, resource, { slot, fn: slot === null ? null : resource[slot], entries: 0 });
 				}
 			}
-			if (!flow || this.store.entered() === store) return;
+			if (made !== store || !flow || this.store.entered() === store) return;
 			// The code running now runs in the store its callback was made in: the flow's own continuation (an await, a
 			// timer, a reaction). Anything else (a scope entered, a snapshot, a timer given another's context) is told.
 			const current = executionAsyncResource();
@@ -3046,6 +3069,9 @@ export class AsyncContextManager {
 				if (manager.store === null) return undefined;
 				const store = manager.store.getStore();
 				if (store === undefined) return undefined;
+				// PROTOTYPE (#2043 load pin): registered by a file's evaluation running in another load's flow.
+				const pin = manager.loadPin(store);
+				if (pin !== undefined) return pin;
 				// A load's own store, while its file loads (#1175): what the file's top level registers is the load's,
 				// the load that is evaluating the file, whoever else's load is pending with it. isFlow answers false
 				// here (the file's node does not exist yet), and the registration is the load's all the same.
@@ -3653,13 +3679,84 @@ export class AsyncContextManager {
 		// so the first piece of it is counted (the run-watcher keeps it on while the record holds work, and the
 		// record's own end stops it again) (#1041).
 		this.#countRunWork(true);
+		// PROTOTYPE (#2043 load pin): pending until the load settles, with its store.
+		Objects.defineProperty(loading, LOAD_STORE, { __proto__: null, value: store, configurable: true });
+		SetMethods.add(this.#loads, loading);
+		const done = () => SetMethods.delete(this.#loads, loading);
 		const outside = this.als.getStore();
-		const result = this.als.run(store, fn);
+		let result;
+		try {
+			result = this.als.run(store, fn);
+		} catch (error) {
+			done();
+			throw error;
+		}
+		if (result !== null && typeof result === "object" && typeof result.then === "function") nativeThen(result, done, done);
+		else done();
 		// A lazy load runs detached, with no store ({@link runDetached}). Where `AsyncLocalStorage` rests on async hooks
 		// (`AsyncContextFrame` off), `exit()` switches the storage off and a `run()` inside it switches it back on, so what follows
 		// the load would see the store of the call that triggered it. The flow is left as it was found: detached.
 		if (outside === undefined && this.als.getStore() !== undefined) this.als.disable();
 		return result;
+	}
+
+	/**
+	 * PROTOTYPE (#2043 load pin): the loads of module files in progress, as the live manager keeps them.
+	 * @type {Set<object>}
+	 * @private
+	 */
+	#loads = new Set();
+
+	/**
+	 * PROTOTYPE (#2043 load pin): how many jobs were made in a load other than the flow they were made in. While none
+	 * were, nothing reads for them.
+	 * @type {number}
+	 * @private
+	 */
+	#pinnedJobs = 0;
+
+	/**
+	 * PROTOTYPE (#2043 load pin): the load a resource was made in (see {@link AsyncContextManager#loadPin}), when the
+	 * flow Node runs it in is another load's.
+	 * @param {*} resource - The running async resource.
+	 * @param {object} store - The store Node answers.
+	 * @returns {object|undefined} The pinned load's store.
+	 * @private
+	 */
+	#pinnedOf(resource, store) {
+		if (resource === null || (typeof resource !== "object" && typeof resource !== "function")) return undefined;
+		let made = PromiseFlow.of(resource) ?? WeakMapMethods.get(MADE_IN, resource);
+		if (made !== undefined && made !== null && made[SCOPE] !== undefined) made = made[SCOPE];
+		if (made === undefined || made === null || made === store || made.moduleLoad === undefined) return undefined;
+		return made[GENERATION_RECORD] !== store?.[GENERATION_RECORD] ? made : undefined;
+	}
+
+	/**
+	 * PROTOTYPE (#2043 load pin): the store of the pending load whose evaluation is running in another load's flow now:
+	 * a file that waited on a module with a top-level `await` another file's load started is evaluated in that load's
+	 * flow, and what it makes there is its own load's. Read from the stack only while a load of the instance other than
+	 * the flow's own is pending, with permissions on and `caller.provenance` off.
+	 * @param {object} store - The store Node answers.
+	 * @returns {object|undefined} The pending load's store, or undefined.
+	 * @internal
+	 */
+	loadPin(store) {
+		if (SetMethods.size(this.#loads) === 0 || store === undefined || store === null) return undefined;
+		const generation = store[GENERATION_RECORD];
+		if (generation === undefined) return undefined;
+		const slothlet = store.moduleLoad?.slothlet ?? store.slothlet;
+		let other = false;
+		for (const loading of setValues(this.#loads))
+			if (loading[GENERATION_RECORD] !== generation && loading.slothlet === slothlet) {
+				other = true;
+				break;
+			}
+		if (!other) return undefined;
+		if (slothlet?.handlers?.permissionManager?.isEnabled?.() !== true || slothlet.config?.permissions?.caller?.provenance !== false)
+			return undefined;
+		const loading = this.#telling ? null : pendingLoadAtStack(this.#loads);
+		const pinned = loading?.[LOAD_STORE];
+		return pinned !== undefined && pinned[GENERATION_RECORD] !== generation ? pinned : undefined;
 	}
 
 	/**

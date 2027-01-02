@@ -2911,10 +2911,8 @@ function supplierChainCeiling(record) {
  */
 function resolveSupplier(record, capture = null) {
 	// Code a file started while it loaded: its module is the caller, and the code doing the access is told by its frames.
-	// The file a load's top-level code belongs to is the same with `caller.provenance` off: the placement reads the
-	// load's own frames, not the caller read provenance guards, so only the permission system's being on gates it (#2043).
 	if (record?.topLevel)
-		return WeakSetMethods.has(trustedRootOwn.genuineWrappers, record.wrapper) && runtime_checksPermissions(record.wrapper?.____slothlet)
+		return WeakSetMethods.has(trustedRootOwn.genuineWrappers, record.wrapper) && runtime_guardsForeignCode(record)
 			? runtime_topLevelRunning(record)
 			: null;
 	// Code a module handed out, run through the stand-in recording its definer: the stack names the definer wherever it
@@ -5395,6 +5393,44 @@ function loadOnStack(loads) {
 		}
 		const reached = filterList(sameInstance, (loading) => SetMethods.has(seen, toComparablePath(loading.filePath)));
 		return reached.length === 1 ? reached[0] : false;
+	}
+	return null;
+}
+
+/**
+ * PROTOTYPE (#2043 load pin): the pending load whose evaluation is making something now, for the async runtime's job
+ * hook: the innermost frame at a pending load's own file, walking out past slothlet's, Node's and any other file's
+ * frames (code the file's top level called), and stopping at a call slothlet entered (that call's own work) or at an
+ * awaiting frame. Unlike {@link loadOnStack}, a frame inside a function counts: an async function
+ * the file's top level started is still the file's evaluation until its first `await`. Only the file's own frames name
+ * a load; a helper's code alone names none. Null when no pending load's file is on the stack.
+ * @param {Iterable<{slothlet: object, filePath: string, moduleID: string|null, reload: string|null}>} loads - The loads pending.
+ * @returns {object|null} The load, or null.
+ * @internal
+ */
+function pendingLoadAtStack(loads) {
+	for (const frame of framesOf(runtime_captureFrames(32))) {
+		if (isFrameworkPath(frame.path)) {
+			if (frame.enter) return null;
+			continue;
+		}
+		// Node's own frames (the timer or promise being made, the job runner below a job) act for the code around them.
+		if (StringMethods.startsWith(frame.path, "node:") || frame.evaluated) continue;
+		if (frame.async) return null;
+		const tag = runtime_frameInstanceTag(frame.line);
+		const mount = runtime_frameModuleTag(frame.line);
+		const atPath = [];
+		for (const loading of setValues(loads)) {
+			if (tag && loading.slothlet?.instanceID !== tag) continue;
+			if (!runtime_loadIsAtPath(loading, frame.path)) continue;
+			if (!mount || !loading.moduleID || loading.moduleID === mount) listPush(atPath, loading);
+		}
+		if (atPath.length === 1) return atPath[0];
+		if (atPath.length > 1) {
+			const stamp = runtime_frameReloadStamp(frame.line);
+			const own = filterList(atPath, (loading) => (stamp === null ? loading.reload == null : loading.reload === stamp));
+			return own.length ? own[0] : atPath[0];
+		}
 	}
 	return null;
 }
@@ -8359,6 +8395,7 @@ export function internals(consumer) {
 		isLeafFileFunction,
 		leafOfCopy,
 		loadOnStack,
+		pendingLoadAtStack,
 		hostCodeRunning,
 		hostCodeStart,
 		hostStartedByNames,
