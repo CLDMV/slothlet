@@ -3271,17 +3271,11 @@ export function TrapsLayer(Base) {
 							// which the walk leaves to the gated read it makes as its module, and the view decides each key by path.
 							if (extract) return WALK_CODE;
 							// The read below asks the Proxy for the member, and its get trap is the module's code (#1523):
-							// a member the state answers absent is answered from the record here, with none of the module's
-							// traps run to relearn it and none of its values handed out: the member reads as `undefined`,
-							// as it does on a plain object, and its path is not decided at all — the rules never decide a
-							// read of nothing (#1523). A member the state answers held reads through the membrane's settled
-							// copy, with none of the Proxy's traps run, and is gated after as it was. When the state does
-							// not answer the member held, it may be one the module added to its own target since the state
-							// was made, so a reader the rules refuse for the member is held before the ask, and the refusal
-							// runs none of them (see refuseClosedProxyMember).
-							const settledProxyMemberState = settledProxyMember(wrapperInternal.impl, prop);
-							if (settledProxyMemberState === false) return undefined;
-							if (settledProxyMemberState !== true) refuseClosedProxyMember(wrapper, prop, kept);
+							// a reader the rules close for the member's path is held before the ask, and the refusal runs
+							// none of them (see refuseClosedProxyMember). A member the module adds to its own target after
+							// the state was made reads for a reader the rules leave the path open to: the state can be
+							// older than the target, so the ask goes to the Proxy and the member is gated after as it was.
+							refuseClosedProxyMember(wrapper, prop, kept);
 							// A module's own Proxy answers as that module, whoever reads it (#597). What it hands out is not a node of its
 							// own, so the module's code among it — a method of a class instance behind a composition layer — is checked
 							// as a call of the node before it is handed out (#632).

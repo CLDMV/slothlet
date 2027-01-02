@@ -1684,20 +1684,21 @@ function refuseClosedProxyMember(wrapper, prop, kept) {
 			throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: nodeDecision.caller, target: segmentsOf(nodePath) });
 	}
 	const memberPath = memberPathOf(wrapper, prop);
-	// A member the module's own Proxy holds of its own is decided by its member read: a reader whose traps the
-	// rules close for the member is refused here, before the Proxy is asked anything (#1523). The membrane's
-	// settled state answers whether the Proxy holds the member, with none of its traps run.
-	if (settledProxyMember(impl, prop) === true) {
+	// A member ask is decided by the kinds the rules leave at its path, before anything is asked of the Proxy
+	// (#1523): the machinery runs the Proxy's traps to answer it, and a path the rules leave neither read nor
+	// call at refuses here, with none of the module's traps run. A path the rules leave a kind at — only a call,
+	// say, with the read denied — reads as the member reads on the plain object: the state's word answers a
+	// member the Proxy does not hold, and one it holds is consulted and gated after as it was. `then` is not
+	// asked here: an await of the node settles with it when the Proxy holds no `then` of its own (DECISION 2).
+	if (prop !== "then") {
 		const open = moduleProxyTrapsOpen(wrapper, memberPath, kept);
 		if (!open.allowed) throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: open.caller, target: segmentsOf(memberPath) });
-		return;
 	}
 	// A module's own Proxy over a function is the node's callable itself (#632): the conversion reads the
 	// language makes of it — `String`'s `Symbol.toPrimitive` and `toString`, `valueOf`, `JSON.stringify`'s
 	// `toJSON` — hand out the node's code or answer nothing, and reading one is held to the call of the node
 	// (see enforceCodeMember). The reader is held here, before the Proxy is asked for the member: the conversion
-	// of a node the reader may not call runs nothing of the module's, and refuses as it did (#1540). `then` is
-	// not held here: an await of the node settles with it when the Proxy holds no `then` of its own (DECISION 2).
+	// of a node the reader may not call runs nothing of the module's, and refuses as it did (#1540).
 	if (typeof impl === "function" && (prop === "toString" || prop === "valueOf" || prop === "toJSON" || prop === Symbol.toPrimitive)) {
 		const decision = readGateDecision(wrapper, nodePath, undefined, kept, null, null, "call", true, "none");
 		if (!decision.allowed)
