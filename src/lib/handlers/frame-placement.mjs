@@ -5051,6 +5051,23 @@ function runtime_narrowToLeaf(leaves, frame, outer = [], report = null) {
 	)?.____slothletInternal.filePath;
 	const source = filePath ? runtime_sourceOf(filePath, frame) : null;
 	if (!source) return leaves;
+	const best = runtime_leafAround(leaves, source, frame, outer, report);
+	if (best) return [best];
+	return runtime_fileModuleOf(leaves);
+}
+
+/**
+ * The nearest leaf whose function's range holds a frame of its file, or a frame of the same file that called it (see
+ * {@link runtime_narrowToLeaf}).
+ * @param {Array<object>} leaves - The leaves of the frame's file.
+ * @param {{text: string, starts: number[]}} source - The file's source.
+ * @param {object} frame - The frame.
+ * @param {Iterable<object>} outer - The frames further out, innermost first.
+ * @param {{passed: number}|null} [report=null] - As {@link runtime_narrowToLeaf} is told.
+ * @returns {object|null} The leaf, or null when no frame of the file is inside any leaf's range.
+ * @private
+ */
+function runtime_leafAround(leaves, source, frame, outer, report = null) {
 	let best = runtime_leafHolding(leaves, source, frame);
 	if (!best) {
 		let visited = 0;
@@ -5072,8 +5089,7 @@ function runtime_narrowToLeaf(leaves, frame, outer = [], report = null) {
 		// narrows to the file's module as this one does.
 		if (report !== null) report.passed = visited;
 	}
-	if (best) return [best];
-	return runtime_fileModuleOf(leaves);
+	return best;
 }
 
 /**
@@ -6812,6 +6828,279 @@ function runtime_loadingFileRunning(slothlet, importer = null) {
 }
 
 /**
+ * The load of an instance's file a frame's code is the top level of (see {@link runtime_loadingFileRunning}), or null.
+ * Another instance's copy of a file is never this instance's load, whatever module id it carries.
+ * @param {object} slothlet - The instance.
+ * @param {object} loader - The instance's loader.
+ * @param {{path: string, line: string, hash?: string|null, key?: string|null}} frame - The frame.
+ * @param {boolean} [helperTopLevelOnly=false] - Count a helper file's frame only while it runs the helper's own top
+ *   level (see {@link runtime_frameIsFileLevel}), not a function of the helper's.
+ * @returns {{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null.
+ * @private
+ */
+function runtime_frameLoad(slothlet, loader, frame, helperTopLevelOnly = false) {
+	const tag = runtime_frameInstanceTag(frame.line);
+	// Another instance's copy of the file, which may carry the same module id: never this instance's load.
+	if (tag !== null && tag !== slothlet.instanceID) return null;
+	const load = loader.loadingFile(frame.path, runtime_frameModuleTag(frame.line), frame.line);
+	if (load !== null || tag === null) return load;
+	// A helper's function, run by whoever called it, is not its file evaluating (see runtime_frameIsFileLevel).
+	if (helperTopLevelOnly && runtime_frameIsFileLevel(frame) === false) return null;
+	return runtime_loadingHelper(slothlet, frame.path);
+}
+
+/**
+ * Whether a frame runs its file's own top-level code rather than a function of the file's: V8 names no function for
+ * a module's top level, and puts its enclosing position at the start of the file, on its first line (column 1, or no
+ * column where a module runner compiled the file inside a function of its own). Null when the frame carries no
+ * enclosing position (a stack read as text), and it cannot be told.
+ * @param {{head: string, enclosingLine?: number|null, enclosingColumn?: number|null}} frame - The frame.
+ * @returns {boolean|null} Whether it does, or null.
+ * @private
+ */
+function runtime_frameIsFileLevel(frame) {
+	if (!frame.enclosingLine) return null;
+	if (RegExpMethods.exec(/^at (?:async )?$/, frame.head) === null) return false;
+	return frame.enclosingLine === 1 && (!frame.enclosingColumn || frame.enclosingColumn === 1);
+}
+
+/**
+ * What {@link runtime_loadingFileCalling} answers when the frames of packages and host files go on past the frames it
+ * reads: a load whose paths are not known, which every access is refused for.
+ * @type {Readonly<{path: null, moduleID: null, paths: null}>}
+ * @private
+ */
+const UNKNOWN_LOAD = Objects.freeze({ path: null, moduleID: null, paths: null });
+
+/**
+ * The load of an instance's file whose own top-level code makes the access running now (#1716): as
+ * {@link runtime_loadingFileRunning} reads it, except that a package's code, a host file's or a helper file's between
+ * that code and the access acts for the code that called it, as it does for code a file starts while it loads (see
+ * {@link runtime_topLevelRunning}): the file's own code calling a package is the file's, and so is a package's code
+ * resumed past an `await` the file's code is waiting on. The walk passes such frames, up to 1024 frames read; past them
+ * nothing says whose access it is, and a load whose paths are not known is answered for code running in a load's own
+ * flow. Code of a leaf's file, or another
+ * instance's file, stops the walk, and so does a call slothlet entered (a leaf the host added, whose function may be a
+ * package's): that code is not the file's top level. So does a leaf's own function, called as it is while a node stands
+ * for the leaf (an earlier copy's, kept across a reload): it is a call of that leaf. A copy of a file loading now that this instance loaded before a
+ * full reload (an earlier id of the instance's) is the file's code too: its load is answered, as a reload keeps the
+ * instance and the replaced copy's code its definer's standing. A helper file's function is code acting for its caller;
+ * only its own top level, as it first evaluates, runs as the files importing it. The load is marked `fileLevel` when the frame
+ * found runs the file's own top-level code, which no call it was handed to is running.
+ * @param {object} slothlet - The instance.
+ * @returns {{path: string|null, moduleID: string|null, paths: ReadonlyArray<string>|null, fileLevel?: true}|null} The
+ *   load, or null.
+ * @internal
+ */
+function runtime_loadingFileCalling(slothlet) {
+	const loader = slothlet?.processors?.loader;
+	if (typeof loader?.loadingFile !== "function") return null;
+	const decide = (frames) => {
+		// The file whose replaced copy (an earlier id of the instance's) the walk passed.
+		let replaced = null;
+		// The leaf whose own function runs the access, when one that stands does: a call of that leaf however it was reached.
+		let leaf = null;
+		let index = -1;
+		for (const frame of framesOf(frames)) {
+			index++;
+			if (isFrameworkPath(frame.path)) {
+				// A call slothlet entered is running: the code above it is that call's, not the file's top level.
+				if (frame.enter) return null;
+				continue;
+			}
+			if (StringMethods.startsWith(frame.path, "node:")) continue;
+			if (frame.evaluated || isForeignScript(frame)) return null;
+			const tag = runtime_frameInstanceTag(frame.line);
+			if (tag !== null && tag !== slothlet.instanceID) {
+				// Code of a copy a full reload replaced is the file's own only where the file's next load calls it.
+				if (!runtime_sameRun(tag, slothlet.instanceID) || (replaced !== null && replaced !== frame.path)) return null;
+				replaced = frame.path;
+				leaf ??= runtime_standingLeafAt(slothlet, frame, frames, index);
+				continue;
+			}
+			const load = runtime_frameLoad(slothlet, loader, frame, true);
+			if (load === null) {
+				if (!runtime_frameActsForCaller(slothlet, frame)) return null;
+				continue;
+			}
+			if (replaced !== null && load.path !== replaced) return null;
+			const fileLevel = runtime_frameIsFileLevel(frame) === true;
+			if (!fileLevel) leaf ??= runtime_standingLeafAt(slothlet, frame, frames, index);
+			if (leaf !== null && !ArrayMethods.includes(load.paths ?? [], String(leaf.____slothletInternal.apiPath ?? ""))) return null;
+			// The file's own top level made the access: no call it was handed to is running it.
+			return fileLevel ? { ...load, entry: load, fileLevel: true } : load;
+		}
+		return frames.truncated ? undefined : null;
+	};
+	const near = decide(runtime_captureFrames(48));
+	if (near !== undefined) return near;
+	const far = decide(runtime_captureFrames(FAR_FRAMES));
+	if (far !== undefined) return far;
+	// Past the window only whose recursion it is is read: a load's is refused (docs/PERMISSIONS.md, 1024 frames), the host's is no load's.
+	return decide(runtime_captureFrames(ALL_FRAMES)) ? UNKNOWN_LOAD : null;
+}
+
+/**
+ * The callers standing for the files an instance is loading, by load and by path (see {@link runtime_loadCallers}).
+ * @type {WeakMap<object, Map<string, object>>}
+ * @private
+ */
+const LOAD_CALLERS = new WeakMap();
+
+/**
+ * Who a loading file's top level runs as, one caller for each path it can run as: a caller with the path, the file and the
+ * module of the load, before any node stands for the file, and the file's node from then on. It is one of slothlet's
+ * callers, so a check takes it as it takes a node; what it owns while the file loads is the file's own path (see
+ * `ApiManager#ownedRoot`).
+ * @param {object} slothlet - The instance.
+ * @param {{path: string|null, moduleID: string|null, paths: ReadonlyArray<string>|null, entry?: object, importedBy?: Array<object>}} load - The load.
+ * @returns {Array<object>} The callers, empty when the load's paths are not known.
+ * @private
+ */
+function runtime_loadCallers(slothlet, load) {
+	const found = [];
+	if (load.importedBy !== undefined) {
+		for (let i = 0; i < load.importedBy.length; i++) {
+			const by = load.importedBy[i];
+			const callers = WeakSetMethods.has(trustedRootOwn.genuineWrappers, by) ? [by] : runtime_loadCallers(slothlet, by);
+			for (let c = 0; c < callers.length; c++) if (!ArrayMethods.includes(found, callers[c])) listPush(found, callers[c]);
+		}
+		return found;
+	}
+	const entry = load.entry ?? load;
+	const paths = entry.paths ?? [];
+	let callers = WeakMapMethods.get(LOAD_CALLERS, entry);
+	if (callers === undefined) WeakMapMethods.set(LOAD_CALLERS, entry, (callers = new Map()));
+	for (let i = 0; i < paths.length; i++) {
+		let caller = MapMethods.get(callers, paths[i]);
+		if (caller === undefined) MapMethods.set(callers, paths[i], (caller = runtime_loadCaller(slothlet, entry, paths[i])));
+		listPush(found, caller);
+	}
+	return found;
+}
+
+/**
+ * One caller of a load (see {@link runtime_loadCallers}).
+ * @param {object} slothlet - The instance.
+ * @param {{path: string, moduleID: string|null}} entry - The load.
+ * @param {string} apiPath - The path.
+ * @returns {object} The caller.
+ * @private
+ */
+function runtime_loadCaller(slothlet, entry, apiPath) {
+	const own = Objects.freeze({
+		__proto__: null,
+		apiPath,
+		filePath: entry.path,
+		moduleID: entry.moduleID,
+		loading: () => slothlet.processors?.loader?.runsLoad?.(entry) === true
+	});
+	let node = null;
+	const standing = () => {
+		if (node !== null || own.loading()) return node;
+		const at = moduleNodeResolver(slothlet, apiPath);
+		if (
+			at &&
+			WeakSetMethods.has(trustedRootOwn.genuineWrappers, at) &&
+			!runtime_isGone(at) &&
+			(at.____slothletInternal.moduleID ?? null) === entry.moduleID
+		)
+			node = at;
+		return node;
+	};
+	const caller = Objects.freeze({
+		__proto__: null,
+		____slothlet: slothlet,
+		get ____slothletInternal() {
+			return standing()?.____slothletInternal ?? own;
+		},
+		// What a handler the file registered while it loaded is handed, as its node hands it from then on.
+		___ownArguments: (list) => standing()?.___ownArguments(list) ?? list,
+		___ownInstances: (list) => standing()?.___ownInstances(list) ?? list
+	});
+	WeakSetMethods.add(trustedRootOwn.genuineWrappers, caller);
+	return caller;
+}
+
+/**
+ * Who is running on an instance, when it is a file's own top-level code as the file loads (#2581): the load's callers, with
+ * the calls the code runs inside as its ceiling, or no caller, unresolved, for a load whose paths are not known. Undefined
+ * when no loading file's top level is running, which the instance's loader answers alone while it loads nothing.
+ * @param {object|null|undefined} slothlet - The instance.
+ * @param {function(): (object|undefined)} told - Who the flow names, asked only for a load's code.
+ * @returns {object|undefined} The identity, marked with its `load`.
+ * @internal
+ */
+function runtime_loadingIdentity(slothlet, told) {
+	if (slothlet?.processors?.loader?.isLoading?.() !== true) return undefined;
+	const load = runtime_loadingFileCalling(slothlet);
+	if (load === null) return undefined;
+	const callers = runtime_loadCallers(slothlet, load);
+	if (!callers.length) return { currentWrapper: null, callerWrapper: null, unresolved: true, load };
+	const flow = told();
+	const others = copyList(callers, 1);
+	// The file's own top-level code runs inside no call it was handed to, whatever caller the flow names for it. A node
+	// built from the loading file itself (a reload's earlier node) stands for the file, and is left out.
+	if (load.fileLevel !== true) {
+		const inside = flow?.currentWrapper
+			? concatLists([flow.currentWrapper], ceilingMembers(flow.ceiling ?? null))
+			: flow?.unaccounted && flow.inCallOf
+				? [flow.inCallOf]
+				: [];
+		for (let i = 0; i < inside.length; i++) {
+			const node = inside[i];
+			if (!node || !WeakSetMethods.has(trustedRootOwn.genuineWrappers, node)) continue;
+			const { filePath, apiPath } = node.____slothletInternal;
+			const nodePath = String(apiPath ?? "");
+			if (load.path !== null && filePath != null && toComparablePath(filePath) === load.path) continue;
+			if (ArrayMethods.some(load.paths, (path) => nodePath === path || StringMethods.startsWith(nodePath, `${path}.`))) continue;
+			listPush(others, node);
+		}
+	}
+	return {
+		currentWrapper: callers[0],
+		callerWrapper: flow?.callerWrapper ?? null,
+		ceiling: others.length ? Reflect.apply(combineCeilings, undefined, others) : undefined,
+		callerCeiling: flow?.callerCeiling,
+		made: false,
+		load
+	};
+}
+
+/**
+ * The leaf whose own function a frame of a loading file runs, while a node stands for it (one a reload has not replaced
+ * yet): placed as {@link runtime_definerAt} places code run while no call runs, by the source range that holds the frame
+ * or a frame of the file that called it. Null for the file's code outside every leaf's function.
+ * @param {object} slothlet - The instance.
+ * @param {object} frame - The frame.
+ * @param {Iterable<object>} frames - The capture the frame is of.
+ * @param {number} index - The frame's index in it.
+ * @returns {object|null} The leaf.
+ * @private
+ */
+function runtime_standingLeafAt(slothlet, frame, frames, index) {
+	const leaves = runtime_leavesAtFrame(frame, slothlet.instanceID);
+	if (leaves === null) return null;
+	const source = runtime_sourceOf(frame.path, frame);
+	return source === null ? null : runtime_leafAround(leaves, source, frame, runtime_framesAfter(frames, index));
+}
+
+/**
+ * Whether a frame's code acts for the code that called it (see {@link runtime_loadingFileCalling}): a helper file of the
+ * instance's (one an api file imports, whose code runs for whoever called it), or a package's or a host file's (no
+ * instance tags its file, and no running instance built a leaf from it).
+ * @param {object} slothlet - The instance.
+ * @param {{path: string, line: string}} frame - The frame.
+ * @returns {boolean} True when it does.
+ * @private
+ */
+function runtime_frameActsForCaller(slothlet, frame) {
+	if (runtime_leavesAt(slothlet, frame).length) return false;
+	if (runtime_helperOwner(frame, slothlet)) return true;
+	return runtime_frameInstanceTag(frame.line) === null && !runtime_isInstanceFile(frame.path);
+}
+
+/**
  * A helper file of an instance's being evaluated for the first time, during the load of a file that imports it: the
  * paths of every api file importing it, directly or through other helpers, as the import record has them (#742). An
  * importing file still loading answers its load's paths (see `Loader#loadingFile`), one already built its module path.
@@ -6828,6 +7117,8 @@ function runtime_loadingHelper(slothlet, helperPath) {
 	const seen = setFrom([helperPath]);
 	const queue = [helperPath];
 	let anyLoading = false;
+	// Who the helper's top level runs as: each importing file's load, or its module's node once built.
+	const importedBy = [];
 	while (queue.length) {
 		const importers = MapMethods.get(graph, ArrayMethods.pop(queue));
 		if (!(importers == null ? undefined : SetMethods.size(importers))) return null;
@@ -6838,6 +7129,7 @@ function runtime_loadingHelper(slothlet, helperPath) {
 			if (load) {
 				if (!load.paths?.length) return null;
 				anyLoading = true;
+				listPush(importedBy, load);
 				for (let index = 0; index < load.paths.length; index++) SetMethods.add(paths, load.paths[index]);
 				continue;
 			}
@@ -6846,6 +7138,7 @@ function runtime_loadingHelper(slothlet, helperPath) {
 				const module = runtime_fileModuleOf(leaves);
 				if (module.length !== 1) return null;
 				SetMethods.add(paths, String(module[0].____slothletInternal.apiPath ?? ""));
+				listPush(importedBy, module[0]);
 				continue;
 			}
 			// Another helper: the files importing it stand for it in turn.
@@ -6854,7 +7147,9 @@ function runtime_loadingHelper(slothlet, helperPath) {
 		}
 	}
 	// A helper evaluating for the first time is evaluated inside a load of a file importing it.
-	return anyLoading && SetMethods.size(paths) ? { path: helperPath, moduleID: null, paths: Objects.freeze(setToArray(paths)) } : null;
+	return anyLoading && SetMethods.size(paths)
+		? { path: helperPath, moduleID: null, paths: Objects.freeze(setToArray(paths)), importedBy }
+		: null;
 }
 
 /**
@@ -8738,6 +9033,7 @@ export function internals(consumer) {
 		runtime_frameModuleTag,
 		runtime_orphanDefiner,
 		runtime_loadingFileRunning,
+		runtime_loadingIdentity,
 		runtime_loadingHelper,
 		setApiValueCheck,
 		setHandedOutCheck,
@@ -8852,6 +9148,8 @@ const guarded_dropLeafFileReferences = guardInternal(dropLeafFileReferences, "dr
 const guarded_releaseLeafFileRefs = guardInternal(releaseLeafFileRefs, "releaseLeafFileRefs", import.meta.url);
 /** @type {typeof runtime_loadingFileRunning} */
 const guarded_runtime_loadingFileRunning = guardInternal(runtime_loadingFileRunning, "runtime_loadingFileRunning", import.meta.url);
+/** @type {typeof runtime_loadingFileCalling} */
+const guarded_runtime_loadingFileCalling = guardInternal(runtime_loadingFileCalling, "runtime_loadingFileCalling", import.meta.url);
 /** @type {typeof runtime_acceptedRegistryPath} */
 const guarded_runtime_acceptedRegistryPath = guardInternal(runtime_acceptedRegistryPath, "runtime_acceptedRegistryPath", import.meta.url);
 /** @type {typeof runtime_codeWritersOnStack} */
@@ -8894,5 +9192,6 @@ export {
 	guarded_releaseLeafFileRefs as releaseLeafFileRefs,
 	guarded_runtime_acceptedRegistryPath as runtime_acceptedRegistryPath,
 	guarded_runtime_codeWritersOnStack as runtime_codeWritersOnStack,
-	guarded_runtime_loadingFileRunning as runtime_loadingFileRunning
+	guarded_runtime_loadingFileRunning as runtime_loadingFileRunning,
+	guarded_runtime_loadingFileCalling as runtime_loadingFileCalling
 };

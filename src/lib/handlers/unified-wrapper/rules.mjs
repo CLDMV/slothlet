@@ -76,6 +76,7 @@ import { anyRunOpen, isRawRunView } from "#helpers/run-snapshot";
 import { inheritsBuiltin } from "#helpers/builtin-forms";
 import { internals as capabilityContextInternals } from "#helpers/capability-context";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
+import { toComparablePath } from "#handlers/frame-placement";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
 checkFrameworkScript();
@@ -2491,6 +2492,34 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
 }
 
 /**
+ * A node a file's own top-level code reads or describes, as the file loads, off an api root that holds the member fixed
+ * (a root the host froze or sealed): refused when a rule could refuse the file, or a call its code runs under, anything
+ * at the node or beneath it (#1716). The root answers such a member with the value itself, so nothing else stands between
+ * the node the file takes and a call made through it later.
+ * @param {object} wrapper - The root's gate.
+ * @param {*} value - The value read.
+ * @returns {void}
+ * @throws {SlothletError} PERMISSION_DENIED naming the first caller a rule could refuse something at the node or beneath.
+ * @private
+ */
+function enforceLoadClosedRead(wrapper, value) {
+	const slothlet = wrapper.____slothlet;
+	const permissionManager = slothlet.handlers?.permissionManager;
+	if (!permissionManager?.isEnabled?.()) return;
+	const node = resolveWrapper(value);
+	if (!node || node.____slothlet !== slothlet || node.___holdsValue()) return;
+	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+	if (!identity?.load || !identity.currentWrapper) return;
+	const nodePath = String(node.____slothletInternal.apiPath ?? "");
+	const callers = mapList(concatLists([identity.currentWrapper], identityCeilings(identity)), (call) =>
+		String(call.____slothletInternal?.apiPath ?? "")
+	);
+	for (let i = 0; i < callers.length; i++)
+		if (permissionManager.readMayRefuseBeneath(callers[i], nodePath))
+			throw new node.____SlothletError("PERMISSION_DENIED", { caller: callers[i], target: segmentsOf(nodePath) });
+}
+
+/**
  * Enforce one caller's access to a call or construct — the rule check behind {@link enforcePermission}.
  *
  * @param {object} wrapper - The target UnifiedWrapper being called or constructed.
@@ -2686,6 +2715,9 @@ function bindCapturedIdentity(wrapper, prop, value, access = null) {
 	const capturedIdentity = accessIdentity(access, wrapper.____slothlet.contextManager);
 	const capturedCaller = capturedIdentity?.currentWrapper;
 	if (!capturedCaller) return value;
+	// A file's top level, as the file loads, takes a function as a leaf does. An object it takes stays the node itself: a
+	// method called through a view of it could not reach a private field.
+	if (capturedIdentity.load && typeof value !== "function") return value;
 	// A reader that is code supplied to another call keeps that call as its ceiling, so the reference cannot
 	// carry the supplier past what the call it read inside may do (#597).
 	return capturedView(value, capturedCaller, true, capturedIdentity.ceiling ?? null);
@@ -3304,6 +3336,7 @@ export function RulesLayer(Base) {
 					fixedDescriptor,
 					arrayKeyHolder,
 					enforcePermission,
+					enforceLoadClosedRead,
 					registerLeafFunction,
 					bindCapturedIdentity,
 					canDefine,

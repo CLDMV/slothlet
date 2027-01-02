@@ -124,6 +124,7 @@ const {
 	ownReceiver,
 	runningOutsideFlow,
 	runtime_captureFrames,
+	runtime_loadingIdentity,
 	runtime_orphanDefiner,
 	runtime_frameInstanceTag,
 	runtime_captureBudget,
@@ -1737,7 +1738,8 @@ export class LiveContextManager {
 		const store = this.tryGetContext(instanceID);
 		/* v8 ignore if -- callers reach this only with an active instance. */
 		if (!store) return undefined;
-		return this.#identityFor(store);
+		// A file's own top level, as the file loads, before anything a flow names (#2581).
+		return runtime_loadingIdentity(store.slothlet, () => this.#identityFor(store)) ?? this.#identityFor(store);
 	}
 
 	/**

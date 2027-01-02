@@ -2692,6 +2692,10 @@ export class ApiManager extends ComponentBase {
 	 */
 	#ownedRoot(callerWrapper) {
 		const callerModuleID = callerWrapper?.____slothletInternal?.moduleID ?? null;
+		// A file's top level, as the file loads: its module may not be registered yet, or is registered for the copy a reload
+		// replaces. It owns the file's own path, and everything where its module is the base one (#2581).
+		if (callerModuleID && callerWrapper.____slothletInternal.loading?.() === true)
+			return callerModuleID === this.slothlet.baseModuleID ? "." : callerWrapper.____slothletInternal.apiPath;
 		if (callerModuleID && this.slothlet.handlers?.ownership?.getModuleEndpoint) {
 			const endpoint = this.slothlet.handlers.ownership.getModuleEndpoint(callerModuleID);
 			if (endpoint != null) {

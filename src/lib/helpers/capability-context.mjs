@@ -1178,7 +1178,9 @@ function assertCapability(slothlet, name, route, moduleFile = null, filename = n
 	const contextManager = slothlet.contextManager;
 	let caller = null;
 	const identity = contextManager?.getCallerIdentity?.(slothlet.instanceID);
-	if (identity?.currentWrapper) caller = identity.currentWrapper;
+	// A loading file's own code is decided below, by every path it runs as.
+	if (identity?.load) caller = UNATTRIBUTED_READER;
+	else if (identity?.currentWrapper) caller = identity.currentWrapper;
 	// Calls the live runtime cannot tell apart are in flight: code that is no file of the instance's (the host's, a
 	// package's, Node's own) is still not a module's; anything else could be any of them, and is refused.
 	else if (identity?.unresolved && !identity.unaccounted) {
