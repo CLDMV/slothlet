@@ -3130,7 +3130,7 @@ export function TrapsLayer(Base) {
 				 * Integrates hook execution (before/after/always/error) synchronously.
 				 * Follows V2 pattern: hooks execute synchronously, async handling via Promise.then().
 				 */
-				const applyTrap = (target, thisArg, args, ___gatePassed = false, ___gateEntry = null) => {
+				const applyTrap = (target, thisArg, args, ___gatePassed = false, ___gateEntry = null, ___asHanded = null) => {
 					// A deferred call's settlement, handed its chain end's own trap through the invocation (see
 					// `___takeResultSink`): taken once, at entry, before hooks and before the leaf runs, so a nested call of
 					// the same node made from either cannot take it; the first apply trap the invocation reaches clears the
@@ -3158,8 +3158,9 @@ export function TrapsLayer(Base) {
 					}
 					// What another module or the host passes in reaches this one through the class prototype guard, so what this
 					// module stores into it reaches the caller the same way. Done first, on the arguments as the caller holds them.
+					// The arguments as the caller handed them, carried across a deferred gate.
+					const asHanded = ___asHanded ?? args;
 					if (!___gatePassed) {
-						const asHanded = args;
 						args = crossArguments(wrapper, args);
 						// A function or Proxy this module handed out comes back to it as itself (#597), and so does an instance of its
 						// own class the async runtime wrapped (#328).
@@ -3206,10 +3207,14 @@ export function TrapsLayer(Base) {
 					if (!___gatePassed) {
 						const ___principalGate = enforcePermission(wrapper, args, true, kept, ___entry, ___handed, thisArg);
 						if (___principalGate) {
-							return wrapper.___runAfterPrincipalGate(___principalGate, () => applyTrap(target, thisArg, args, true, ___entry));
+							return wrapper.___runAfterPrincipalGate(___principalGate, () => applyTrap(target, thisArg, args, true, ___entry, asHanded));
 						}
 					}
 					const ___entryIdentity = ___entry?.identity ? ___entry : null;
+
+					// The call is allowed: what the caller hands it the runs hold as itself, so a module that keeps or returns
+					// an object the caller handed in reads it back as itself, and writes through it are the caller's (#1368).
+					if (anyRunOpen()) noteRunHandIn(wrapper.____slothlet, asHanded);
 
 					// Get hook manager if available
 					const hookManager = wrapper.____slothlet.handlers?.hookManager;
@@ -5824,10 +5829,6 @@ export function TrapsLayer(Base) {
 					const dot = typeof path === "string" ? StringMethods.lastIndexOf(path, ".") : -1;
 					if (dot < 0 || (typeof path === "string" ? StringMethods.slice(path, dot + 1) : listCopy(path, dot + 1)) !== "toJSON") {
 						if (!anyRunOpen()) return applyTrap(target, thisArg, args);
-						// What the caller hands the call it holds as itself, as a call through a run's view holds its
-						// arguments: a module that keeps or returns an object the caller handed in reads it back as itself,
-						// and a write made through it is the caller's own (#1368).
-						noteRunHandIn(wrapper.____slothlet, args);
 						// While a run is open, the file's exports are saved before its code runs outside every run, and what the
 						// call hands back as itself is saved before the caller has it (see helpers/run-snapshot).
 						wrapper.___checkpointFile();

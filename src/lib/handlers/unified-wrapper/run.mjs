@@ -1721,8 +1721,7 @@ function noteHandedBuiltin(slothlet, value) {
 function noteRunHandIn(slothlet, args) {
 	const record = runningRecord(slothlet);
 	if (record === null) return;
-	// noteHandedIn itself skips a closed or missing snapshot, so the walk needs no guard of its own.
-	for (let snap = record.snap; snap !== null; snap = snap.parent) noteHandedIn(snap, args);
+	noteHandedIn(record.snap, args);
 }
 
 /**

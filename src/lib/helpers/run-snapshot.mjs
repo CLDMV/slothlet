@@ -1437,6 +1437,8 @@ export function isRawRunView(value) {
  * @internal
  */
 export function rawContent(snap, raw) {
+	// An object the run handed a call is read as it is, also through a view the run held before.
+	if (handedInBy(snap, raw)) return raw;
 	const own = WeakMapMethods.get(snap.copies, raw);
 	if (own !== undefined) return own;
 	return contentIn(snap.parent, snap.instance, originOf(snap, raw), snap.start, snap.base);
@@ -1506,8 +1508,15 @@ export function ownCopy(snap, raw) {
 	// A copy of this run's own is its own copy already: a getter whose answer is such a copy hands it as itself, not as a
 	// second copy of it (#1143).
 	if (WeakMapMethods.has(snap.origins, raw)) return raw;
+	// A handed object is changed as itself (see noteHandedIn), saved first for the other runs open.
+	if (handedInBy(snap, raw)) {
+		beforeChange(snap.instance, raw, shallowCopy);
+		return raw;
+	}
 	let copy = WeakMapMethods.get(snap.copies, raw);
 	if (copy === undefined) {
+		// Kept as it is now where no version answers for the run yet, so what the run changes can be told later.
+		beforeChange(snap.instance, raw, shallowCopy);
 		copy = shallowCopy(rawContent(snap, raw));
 		WeakMapMethods.set(snap.created, copy, snap.clock);
 		WeakMapMethods.set(snap.origins, copy, raw);
@@ -1519,17 +1528,107 @@ export function ownCopy(snap, raw) {
 
 /**
  * Note the objects the run's code hands a call as themselves (its arguments): what the call keeps or returns of them is
- * handed back to the run as itself (see {@link handOutRaw}), as plain JavaScript hands back what it was given.
+ * handed back to the run as itself (see {@link handOutRaw}), as plain JavaScript hands back what it was given. A handed
+ * object is one shared object for every run open at the call. What those runs had changed on copies of their own, of it
+ * or of what it holds, is put on the object first (an inner run's change after an outer's), and the copies go.
  * @param {RunSnapshot|null} snap - The run.
  * @param {ArrayLike<*>|null|undefined} args - The arguments as the run's code handed them.
  * @returns {void}
  * @internal
  */
 export function noteHandedIn(snap, args) {
-	if (snap === null || snap === undefined || snap.closed || args === null || args === undefined) return;
+	if (args === null || args === undefined) return;
+	// Innermost first; a run has something to bring over only if it made a copy.
+	const runs = [];
+	let copied = false;
+	for (let run = snap; run !== null; run = run.parent) {
+		if (run.closed) continue;
+		listPush(runs, run);
+		if (run.copyList.length !== 0) copied = true;
+	}
+	if (runs.length === 0) return;
 	for (let index = 0; index < args.length; index++) {
 		const value = args[index];
-		if (value !== null && typeof value === "object" && !isProxy(value)) WeakMapMethods.set(snap.handedIn, value, true);
+		if (value === null || typeof value !== "object" || isProxy(value) || handedInBy(snap, value)) continue;
+		const work = [value];
+		const seen = new Set();
+		while (work.length !== 0) {
+			const raw = work[work.length - 1];
+			work.length--;
+			if (SetMethods.has(seen, raw) || isProxy(raw)) continue;
+			SetMethods.add(seen, raw);
+			if (copied) bringOver(runs, raw);
+			for (let at = 0; at < runs.length; at++) WeakMapMethods.set(runs[at].handedIn, raw, true);
+			if (!copied || isSharedLive(raw)) continue;
+			const kind = builtinKind(raw);
+			if (kind === "map") for (const entry of mapEntries(raw)) pushObject(work, entry[1]);
+			else if (kind === "set") for (const member of setValues(raw)) pushObject(work, member);
+			else if (kind === null) {
+				for (let at = 0, keys = Reflect.ownKeys(raw); at < keys.length; at++)
+					pushObject(work, Reflect.getOwnPropertyDescriptor(raw, keys[at])?.value);
+			}
+		}
+	}
+}
+
+/**
+ * Put on `raw` what runs changed on their own copies of it: what each copy holds that differs from what the run read
+ * when it started. Read by descriptors, so no getter runs.
+ * @param {RunSnapshot[]} runs - The runs, innermost first.
+ * @param {object} raw - The object.
+ * @returns {void}
+ * @private
+ */
+function bringOver(runs, raw) {
+	const changes = [];
+	const own = (value) => builtinOrigin(value) ?? rawBehind(value);
+	// Every run's changes are read before any is applied: an inner run's are told from what the outer run's copy held.
+	// Outermost first, so an inner run's change is the later one.
+	for (let at = runs.length - 1; at >= 0; at--) {
+		const run = runs[at];
+		const copy = WeakMapMethods.get(run.copies, raw) ?? WeakMapMethods.get(run.builtins, raw);
+		if (copy === undefined) continue;
+		const was = contentIn(run.parent, run.instance, raw, run.start, run.base);
+		const kind = builtinKind(copy);
+		if (kind === "map") {
+			for (const entry of mapEntries(copy)) {
+				const key = entry[0];
+				const value = own(entry[1]);
+				if (!MapMethods.has(was, key) || !Objects.is(value, MapMethods.get(was, key)))
+					listPush(changes, () => MapMethods.set(raw, key, value));
+			}
+			for (const entry of mapEntries(was)) if (!MapMethods.has(copy, entry[0])) listPush(changes, () => MapMethods.delete(raw, entry[0]));
+		} else if (kind === "set") {
+			const members = new Set();
+			for (const held of setValues(copy)) {
+				const member = own(held);
+				SetMethods.add(members, member);
+				if (!SetMethods.has(was, member)) listPush(changes, () => SetMethods.add(raw, member));
+			}
+			for (const member of setValues(was)) if (!SetMethods.has(members, member)) listPush(changes, () => SetMethods.delete(raw, member));
+		} else if (kind === "date") {
+			const time = FunctionMethods.call(PrototypeFunctions.Date.getTime, copy);
+			if (!Objects.is(time, FunctionMethods.call(PrototypeFunctions.Date.getTime, was)))
+				listPush(changes, () => FunctionMethods.call(PrototypeFunctions.Date.setTime, raw, time));
+		}
+		for (let index = 0, keys = Reflect.ownKeys(copy); index < keys.length; index++) {
+			const key = keys[index];
+			const mine = Reflect.getOwnPropertyDescriptor(copy, key);
+			if ("value" in mine) mine.value = own(mine.value);
+			const before = Reflect.getOwnPropertyDescriptor(was, key);
+			if (before === undefined || !sameMember(mine, before)) listPush(changes, () => Reflect.defineProperty(raw, key, mine));
+		}
+		for (let index = 0, keys = Reflect.ownKeys(was); index < keys.length; index++) {
+			const key = keys[index];
+			if (Reflect.getOwnPropertyDescriptor(copy, key) === undefined) listPush(changes, () => Reflect.deleteProperty(raw, key));
+		}
+	}
+	// Saved first, so a run that is not open here still reads the object as it did.
+	if (changes.length !== 0) beforeChange(runs[0].instance, raw, shallowCopy);
+	for (let index = 0; index < changes.length; index++) changes[index]();
+	for (let at = 0; at < runs.length; at++) {
+		WeakMapMethods.delete(runs[at].copies, raw);
+		WeakMapMethods.delete(runs[at].builtins, raw);
 	}
 }
 
