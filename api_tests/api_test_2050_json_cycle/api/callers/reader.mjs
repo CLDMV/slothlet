@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T06:00:23-08:00 (1797948023)
+ *	@Last modified time: 2026-12-25T17:37:36-08:00 (1798249056)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -87,6 +87,19 @@ export const toJSONDirect = async (shape) => {
 export const spread = async (shape) => {
 	try {
 		return JSON.stringify({ ...(await node(shape)) }, freshBreaker());
+	} catch (error) {
+		return `threw ${error?.name}`;
+	}
+};
+
+/**
+ * What the private-field member of the shape's `toJSON()` result answers.
+ * @param {string} shape - The gated export's name.
+ * @returns {Promise<string>} What it gave, or the name of the error it threw.
+ */
+export const method = async (shape) => {
+	try {
+		return (await node(shape)).toJSON().box.read();
 	} catch (error) {
 		return `threw ${error?.name}`;
 	}

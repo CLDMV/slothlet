@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-22T06:14:20-08:00 (1797948860)
+ *	@Last modified time: 2026-12-25T17:37:36-08:00 (1798249056)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -16,7 +16,7 @@
 /**
  * @fileoverview `JSON.stringify` of a folder-loaded export that holds a cycle throws the `TypeError` plain JS throws,
  * not a stack overflow (#2050), and what a gated caller's serialization redacts stays redacted through the cycle
- * (#2068).
+ * (#2050).
  *
  * @description
  * Fixture `api_test_2050_json_cycle` (`api/syn.mjs`, `api/cross/`) exports every cycle shape — an object that refers
@@ -76,6 +76,36 @@ for (const mode of ["eager", "lazy"])
 	for (const runtime of ["async", "live"])
 		for (const permissions of ["off", "precise", "fast"])
 			GATED_CONFIGS.push({ name: `${mode} / ${runtime} / permissions ${permissions}`, mode, runtime, permissions });
+
+/** Gated reads beside the cycle rows: the shape and the way the denied caller reads it. */
+const HELD_ROWS = [
+	["tj", "plain"],
+	["gsh", "plain"],
+	["withFn", "plain"],
+	["kept", "method"]
+];
+
+/**
+ * What the plain twin of a held row gives, with what the reader's rules deny taken out.
+ * @param {string} shape - The gated export's name.
+ * @param {boolean} denied - Whether the reader's rules apply.
+ * @returns {string} The expected answer.
+ */
+function heldTwinOf(shape, denied) {
+	const held = { open: "ok", hidden: "H" };
+	const pair = { a: held, b: denied ? { open: "ok" } : held };
+	const withFn = denied ? { open: "ok", list: [1] } : { open: "ok", secret: "S3CR3T", list: [1] };
+	return { tj: JSON.stringify(pair), gsh: JSON.stringify({ g: pair }), withFn: JSON.stringify(withFn), kept: "kept" }[shape];
+}
+
+/** The plain twin of the two-object default export (#1995). */
+function pairdefTwin() {
+	const first = { name: "first" };
+	const second = { name: "second" };
+	first.other = second;
+	second.other = first;
+	return { first, second };
+}
 
 /**
  * The plain twin of the fixture's exports: the same shapes with nothing of slothlet behind them.
@@ -261,6 +291,7 @@ function runRows() {
 				out[\`\${mode}|\${runtime}|\${permissions}|\${shape}|clone\`] = cloneOf(node, twin);
 				out[\`\${mode}|\${runtime}|\${permissions}|\${shape}|replacer\`] = replacerOf(node);
 			}
+			out[\`\${mode}|\${runtime}|\${permissions}|pairdef|json\`] = jsonOf(await api.pairdef);
 			await api.slothlet.shutdown();
 		}
 		process.stdout.write("RESULT " + JSON.stringify(out) + "\\n");
@@ -289,6 +320,7 @@ function runGatedRows() {
 		const keep = setInterval(() => {}, 1000);
 		const SHAPES = ${JSON.stringify(GATED_SHAPES)};
 		const KINDS = ${JSON.stringify(GATED_KINDS)};
+		const HELD_ROWS = ${JSON.stringify(HELD_ROWS)};
 		const CONFIGS = ${JSON.stringify(GATED_CONFIGS.map(({ mode, runtime, permissions }) => ({ mode, runtime, permissions })))};
 		const out = {};
 		for (const { mode, runtime, permissions } of CONFIGS) {
@@ -299,7 +331,11 @@ function runGatedRows() {
 					: {
 							permissions: {
 								policy: "allow",
-								rules: [{ caller: "callers.**", target: "gated.**.secret", effect: "deny" }],
+								rules: ["gated.**.secret", "gated.tj.b.hidden", "gated.gsh.g.b.hidden"].map((target) => ({
+									caller: "callers.**",
+									target,
+									effect: "deny"
+								})),
 								...(permissions === "fast" ? { caller: { attribution: "fast" } } : {})
 							}
 						})
@@ -308,6 +344,9 @@ function runGatedRows() {
 				for (const kind of KINDS) {
 					out[\`\${mode}|\${runtime}|\${permissions}|\${shape}|\${kind}\`] = await api.callers.reader[kind](shape);
 				}
+			}
+			for (const [shape, kind] of HELD_ROWS) {
+				out[\`\${mode}|\${runtime}|\${permissions}|\${shape}|\${kind}\`] = await api.callers.reader[kind](shape);
 			}
 			await api.slothlet.shutdown();
 		}
@@ -351,7 +390,7 @@ describe("JSON of a folder-loaded export that holds a cycle (#2050)", () => {
 	});
 });
 
-describe("JSON of a read-gated cyclic export keeps its denied member out of the cycle (#2068)", () => {
+describe("JSON of a read-gated cyclic export keeps its denied member out of the cycle (#2050)", () => {
 	/** @type {Record<string, string>|null} */
 	let rows = null;
 	const answers = () => (rows ??= runGatedRows());
@@ -375,6 +414,28 @@ describe("JSON of a read-gated cyclic export keeps its denied member out of the 
 			// it, and the permission-less config reads it.
 			if (denied) expect(answers()[key("spread")]).not.toContain("S3CR3T");
 			else expect(answers()[key("spread")]).toContain("S3CR3T");
+		});
+	});
+});
+
+describe("A default export of two objects that refer to each other (#1995)", () => {
+	/** @type {Record<string, string>|null} */
+	let rows = null;
+	const answers = () => (rows ??= runRows());
+
+	it.each(CONFIGS)("$name throws the twin's TypeError", ({ mode, runtime, permissions }) => {
+		expect(answers()[`${mode}|${runtime}|${permissions}|pairdef|json`]).toBe(jsonOf(pairdefTwin()));
+	});
+});
+
+describe("A gated serialization redacts by path and keeps what it denies nothing under (#2050)", () => {
+	/** @type {Record<string, string>|null} */
+	let rows = null;
+	const answers = () => (rows ??= runGatedRows());
+
+	describe.each(GATED_CONFIGS)("$name", ({ mode, runtime, permissions }) => {
+		it.each(HELD_ROWS)("reads %s as the twin the reader's rules leave", (shape, kind) => {
+			expect(answers()[`${mode}|${runtime}|${permissions}|${shape}|${kind}`]).toBe(heldTwinOf(shape, permissions !== "off"));
 		});
 	});
 });
