@@ -111,6 +111,7 @@ const trustedRootOwn = trustedRootInternals("lib/handlers/context-live");
 const { buildCapturedFlowStore, INSTANCE_FLOW, REOPENED_FLOW } = trustedRootOwn;
 const { runtime_unwrapClassInstance, runtime_wrapClassInstance } = classInstanceWrapperInternals("lib/handlers/context-live");
 const {
+	actingCall,
 	attributeResult,
 	enterCall,
 	createFramePlacer,
@@ -4185,6 +4186,12 @@ export class LiveContextManager {
 		loading = null,
 		resultSink = null
 	) {
+		// Who the call runs as, with the ceiling that goes with it (see actingCall in frame-placement).
+		const acting = currentWrapper && !asHost ? actingCall(this, instanceID, currentWrapper, ceiling, resolved) : null;
+		if (acting !== null) {
+			currentWrapper = acting.wrapper;
+			ceiling = acting.ceiling;
+		}
 		// A host that wrote back a scheduler it read before the patch (vitest's `process.nextTick`) took the patch out.
 		reinstateSchedulerPatching();
 		// CHILD INSTANCE APPROACH: Check if current is this instance OR a child of this instance

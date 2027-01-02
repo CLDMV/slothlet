@@ -634,10 +634,12 @@ function inheritedMemberNode(wrapper, prop, value) {
  * @param {boolean} [held=false] - Whether a view asks for the member as it is held (see
  *   {@link UnifiedWrapper#___describeAsHeld}): nothing is checked, as the eager node's member is described to it, since
  *   the read the view makes next is gated, and the call of what it hands out when the call is made.
+ * @param {boolean} [described=false] - Whether the member is described, not read: the file is not saved for the runs open
+ *   then, since the read or the call of what the description holds saves it when it is made.
  * @returns {*} The value to hand out.
  * @private
  */
-function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkCode = false, gate = true, held = false) {
+function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkCode = false, gate = true, held = false, described = false) {
 	if (value === undefined) return undefined;
 	const impl = wrapper.____slothletInternal.impl;
 	// The read is gated before anything is handed out, as the ordinary path gates a member's read before it
@@ -660,7 +662,7 @@ function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkC
 	const accessor = wrapper.___implAccessor(prop);
 	if (accessor !== null && accessor.descriptor !== undefined && typeof accessor.descriptor.get === "function") {
 		if (!held) enforceCodeMember(wrapper, original ?? value, kept);
-		wrapper.___checkpointCodeHandout(value);
+		if (!described) wrapper.___checkpointCodeHandout(value);
 		if (held) return value;
 		const answered = answerNode(wrapper, prop, value);
 		return answered ?? value;
@@ -737,7 +739,7 @@ function layerMemberOut(wrapper, prop, value, kept = null, access = null, checkC
 	// it, so a description and a read of one member do not disagree. A view asking for the member as it is
 	// held is handed it unchecked: the read the view makes next is gated, and the call of the node when it runs.
 	if (!held) enforceCodeMember(wrapper, original ?? value, kept);
-	wrapper.___checkpointCodeHandout(value);
+	if (!described) wrapper.___checkpointCodeHandout(value);
 	return value;
 }
 
@@ -774,7 +776,7 @@ function describedMemberNode(wrapper, prop, implDescriptor, kept, access, readNo
 	if (isCompositionLayer(impl)) {
 		// Only a member the value under the layer holds as its own data, which the eager node holds as its own member.
 		if (isModuleProxy(impl) || !("value" in (Objects.getOwnPropertyDescriptor(layerUnderlying(impl), prop) ?? {}))) return undefined;
-		const handed = layerMemberOut(wrapper, prop, value, kept, access, false, false, true);
+		const handed = layerMemberOut(wrapper, prop, value, kept, access, false, false, true, true);
 		return resolveWrapper(handed) === null ? undefined : handed;
 	}
 	// A module's own Proxy, and a member a function holds that is no child of its node, are handed out as themselves.
@@ -2910,14 +2912,9 @@ export function TrapsLayer(Base) {
 						// The snapshot for the given readers (`undefined` for whoever is reading now), read through `node`: a
 						// module's kept node serializes for that module and for the module serializing it.
 						const serialize = (readers, node, kept = null) => {
-							// A read through a Proxy a node holds runs the module's traps, so it is checked as a call of that
-							// node (PERMISSIONS.md 359): this walk reads the node's members through it, so it asks the call
-							// check a read of one member asks (see `___runAccessor`), and the refusal is that check's own —
-							// a reader the rules leave no call of the node to is refused before any member is read, and the
-							// walk is not quietly emptied. That the impl answers with the module's code is the read route's
-							// own question too (see `___implAccessor`); a plain object's walk runs no handler of the
-							// module's, and is not checked.
-							if (isModuleProxy(wrapperInternal.impl) || isModuleStandIn(wrapperInternal.impl)) enforcePermission(wrapper, [], false, kept);
+							// A reader the rules leave no call of a node to, whose members the module's own code answers, is refused
+							// before any member is read, and the walk is not quietly emptied (see ___assertProxyCall).
+							wrapper.___assertProxyCall({ kept });
 							// A getter is read through its node as whoever serializes now; one that reader may not run is left out,
 							// as a member the reader may not read is.
 							const readMember = (holder, key) => {
@@ -4749,7 +4746,7 @@ export function TrapsLayer(Base) {
 						// unchecked, as the eager node's adopted member is: the read that follows is gated, and the
 						// call of the node when it runs.
 						if (implDescriptor != null && "value" in implDescriptor) {
-							const handed = layerMemberOut(wrapper, prop, implDescriptor.value, kept, access, !asHeld, false, asHeld);
+							const handed = layerMemberOut(wrapper, prop, implDescriptor.value, kept, access, !asHeld, false, asHeld, true);
 							if (handed !== implDescriptor.value) {
 								return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: handed });
 							}

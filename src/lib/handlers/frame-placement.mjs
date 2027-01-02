@@ -29,6 +29,7 @@ import { segmentsOf } from "#helpers/segments";
 import { checkFrameworkScript, frameworkHashList, frameworkSourceTransformed } from "#helpers/framework-hashes";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { fromQueryTag } from "#helpers/query-tag";
+import { isCompositionLayer, layerUnderlying } from "#helpers/composition";
 import { DEFAULT_SEARCH_DEPTH, DEFAULT_SEARCH_PROPERTIES } from "#helpers/defaults";
 import { AsyncResource, isNode, util } from "#helpers/platform";
 import {
@@ -3685,11 +3686,11 @@ function runtime_siblingAuthor(record, frame, outer) {
 	const source = runtime_sourceOf(leaf.____slothletInternal.filePath, frame);
 	if (!source) return null;
 	// The nearest frame of the file inside an export names the code's leaf; the leaf's own module node holds none.
-	let holder = runtime_leafHolding(leaves, source, frame);
+	let holder = runtime_leafHolding(leaves, source, frame, leaf);
 	for (let ofIndex = 0, ofList = holder ? [] : outer; ofIndex < ofList.length; ofIndex++) {
 		const further = ofList[ofIndex];
 		if (!runtime_sameFileFrame(further, frame)) break;
-		if ((holder = runtime_leafHolding(leaves, source, further))) break;
+		if ((holder = runtime_leafHolding(leaves, source, further, leaf))) break;
 	}
 	if (!holder || holder === leaf) return null;
 	// A leaf nested in the entered one (a member of a callable node) is the entered leaf's own code.
@@ -4986,14 +4987,45 @@ function runtime_moduleRootPath(leaves) {
 }
 
 /**
- * The leaf whose source range holds a frame of its file: the innermost such range. Null when no leaf's does.
+ * Whether a leaf is the class of an instance another leaf is a member of, at any depth: the instance's `constructor`, a
+ * node once it is read. The class's text holds the code of every member the instance's constructor makes, so it does not
+ * say which of them a frame in it runs.
+ * @param {object} leaf - The leaf that may be the class.
+ * @param {object} member - The other leaf.
+ * @returns {boolean} True when it is.
+ * @private
+ */
+function runtime_isClassOf(leaf, member) {
+	const { exportPath, impl } = leaf.____slothletInternal;
+	if (typeof impl !== "function" || !Arrays.isArray(exportPath) || exportPath[exportPath.length - 1] !== "constructor") return false;
+	const prototype = Reflect.getOwnPropertyDescriptor(impl, "prototype")?.value;
+	if (prototype === null || typeof prototype !== "object") return false;
+	const segments = splitText(String(member.____slothletInternal.apiPath ?? ""), ".");
+	for (let length = segments.length - 1; length > 0; length--) {
+		const held = moduleNodeResolver(member.____slothlet, ArrayMethods.join(copyList(segments, 0, length), "."))?.____slothletInternal?.impl;
+		// No trap of a module's Proxy runs here: only slothlet's own layer is read through.
+		const value = isCompositionLayer(held) ? layerUnderlying(held) : held;
+		if (value === null || typeof value !== "object" || util.types.isProxy(value)) continue;
+		for (let at = Objects.getPrototypeOf(value); at !== null && !util.types.isProxy(at); at = Objects.getPrototypeOf(at)) {
+			if (at === prototype) return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * The leaf whose source range holds a frame of its file: the innermost such range, as the node its code acts as (see
+ * actingNodeOf in trusted-root). Null when no leaf's does. While a leaf's call runs, that leaf is the answer where the
+ * source alone cannot tell it from another: a function two instances of one class hold, and code in the text of the class
+ * of its instance (see {@link runtime_isClassOf}) that is in no member's range.
  * @param {Array<object>} leaves - The leaves of the frame's file.
  * @param {{text: string, starts: number[]}} source - The file's source.
  * @param {{lineNumber?: number|null, columnNumber?: number|null}} frame - The frame.
+ * @param {object|null} [entered=null] - The leaf whose call runs, when there is one.
  * @returns {object|null} The leaf.
  * @private
  */
-function runtime_leafHolding(leaves, source, frame) {
+function runtime_leafHolding(leaves, source, frame, entered = null) {
 	if (!frame?.lineNumber || !frame.columnNumber) return null;
 	const offset = (source.starts[frame.lineNumber - 1] ?? Infinity) + frame.columnNumber - 1;
 	let best = null;
@@ -5001,12 +5033,17 @@ function runtime_leafHolding(leaves, source, frame) {
 	for (let ofIndex = 0, ofList = leaves; ofIndex < ofList.length; ofIndex++) {
 		const leaf = ofList[ofIndex];
 		const range = runtime_leafRange(leaf, source);
-		if (range && range[0] <= offset && offset < range[1] && range[1] - range[0] < bestLength) {
+		if (!range || offset < range[0] || range[1] <= offset) continue;
+		const length = range[1] - range[0];
+		if (length < bestLength || (length === bestLength && leaf === entered)) {
 			best = leaf;
-			bestLength = range[1] - range[0];
+			bestLength = length;
 		}
 	}
-	return best;
+	if (best === null) return null;
+	if (entered !== null && best !== entered && runtime_isClassOf(best, entered)) best = entered;
+	// The code in the range is named as the node it acts as, as a call of that leaf is.
+	return trustedRootOwn.actingNodeOf(best);
 }
 
 /**
@@ -5650,12 +5687,18 @@ function runtime_checksPermissions(slothlet) {
  * @param {object|null} [origin=null] - For a stand-in, the call it was handed to alone, when slothlet has seen it handed
  *   nowhere else (see {@link ownReceiver}): run by that call's own code, it is code the call obtained itself, not code a
  *   call above handed in, so the calls that handed code down are not its ceiling.
+ * @param {object} [identity] - The caller, where it was resolved for this call already; read now otherwise.
  * @returns {object|ReadonlyArray<object>|null} The ceiling.
  * @throws {SlothletError} PERMISSION_DENIED when who is running the code cannot be told while the permission system is on.
  * @internal
  */
-function outerCallerCeiling(contextManager, instanceID, slothlet = null, origin = null) {
-	const identity = contextManager?.getCallerIdentity?.(instanceID);
+function outerCallerCeiling(
+	contextManager,
+	instanceID,
+	slothlet = null,
+	origin = null,
+	identity = contextManager?.getCallerIdentity?.(instanceID)
+) {
 	if (!identity?.currentWrapper) {
 		// Who runs it cannot be told (several calls are waiting and the stack names more than one, or none): it is no
 		// one's, and not the host's either, so the code is not run under its definer's rights alone.
@@ -5684,6 +5727,36 @@ function outerCallerCeiling(contextManager, instanceID, slothlet = null, origin 
 	// not (ID-D6).
 	const own = origin !== null && identity.record === origin && ownReceiver(origin, identity) === origin;
 	return combineCeilings(identity.currentWrapper, identity.ceiling ?? null, own ? null : supplierChainCeiling(identity.record));
+}
+
+/**
+ * Who a call of a node runs as and under which ceiling, decided together: the one place a call's name is decided. A node
+ * whose code acts as another node (see actingNodeOf in trusted-root) runs as that node, and whoever calls it has to be
+ * allowed what it does as well, as for any code a module hands out (see {@link outerCallerCeiling}). What a getter
+ * answered runs so for the host alone: a module's call of it runs at its own path.
+ * @param {object} contextManager - The instance's context manager.
+ * @param {string} instanceID - The instance.
+ * @param {object} wrapper - The node called.
+ * @param {object|ReadonlyArray<object>|null} ceiling - The ceiling the call was made under already.
+ * @param {{identity?: object, told?: boolean}|null} resolved - The caller identity the permission gate resolved for this
+ *   call, if it did, and whether it told a caller no flow names by its frames: one naming no module then is the host.
+ * @returns {{wrapper: object, ceiling: object|ReadonlyArray<object>|null}|null} Who the call runs as, or null when it runs
+ *   as the node called, under the ceiling given.
+ * @throws {SlothletError} PERMISSION_DENIED when who is making the call cannot be told.
+ * @internal
+ */
+function actingCall(contextManager, instanceID, wrapper, ceiling, resolved) {
+	const acting = trustedRootOwn.actingNodeOf(wrapper);
+	if (acting === wrapper) return null;
+	const answered = trustedRootOwn.actingHow(wrapper) === "answer";
+	const slothlet = wrapper.____slothlet;
+	const identity = resolved?.identity ?? contextManager.getCallerIdentity(instanceID);
+	if (!runtime_checksPermissions(slothlet)) return answered && identity?.currentWrapper ? null : { wrapper: acting, ceiling };
+	// The host's own call has no ceiling: the gate told it by its frames, or nothing but the host's code is on the stack.
+	const host = !identity?.currentWrapper && !identity?.unresolved && (resolved?.told === true || onlyHostCode(actingCall));
+	const caller = host ? null : outerCallerCeiling(contextManager, instanceID, slothlet, null, identity);
+	if (answered && caller !== null) return null;
+	return { wrapper: acting, ceiling: combineCeilings(ceiling, caller) };
 }
 
 /**
@@ -8498,6 +8571,7 @@ export function internals(consumer) {
 		onlyHostCode,
 		readNearStack,
 		outerCallerCeiling,
+		actingCall,
 		ownReceiver,
 		recordInstanceBoundApi,
 		recordInstanceOwner,

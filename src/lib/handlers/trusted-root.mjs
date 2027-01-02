@@ -120,6 +120,64 @@ const INSTANCE_FLOW = Symbol("slothlet.instanceFlow");
 const genuineWrappers = new WeakSet();
 
 /**
+ * The node whose api path a node's code acts as, for each node that acts as another: a member the value under a
+ * composition layer holds or inherits (a method of a class instance a folder's file exports, and what lies beneath such
+ * a member) is a node of its own, whose reads and calls its own path's rules decide, while its code is the code of the
+ * node standing for the instance, and is named by that node as a caller. `how` says whose rules a call of it is held to
+ * beside that node's own (see `actingCall` in frame-placement): `"held"`, the module's that calls it; `"answer"`, for what
+ * a getter answered and what lies below it, those of its own path when a module calls it.
+ * @type {WeakMap<object, {node: object, how: "held"|"answer"}>}
+ * @private
+ */
+const ACTING_NODES = new WeakMap();
+
+/**
+ * Note that a node's code acts as another node, or as itself (see {@link ACTING_NODES}).
+ * @param {object} wrapper - The node.
+ * @param {object} holder - The node standing for the value it is a member of.
+ * @param {"held"|"answer"|null} how - How the member is held (see {@link ACTING_NODES}); one below a node acting as
+ *   another is held as that one. Null when the node acts as itself.
+ * @returns {boolean} Whether that changed what the node was noted as.
+ * @internal
+ */
+function recordActingNode(wrapper, holder, how) {
+	if (how === null) return WeakMapMethods.delete(ACTING_NODES, wrapper);
+	const above = WeakMapMethods.get(ACTING_NODES, holder);
+	const known = WeakMapMethods.get(ACTING_NODES, wrapper);
+	const node = above?.node ?? holder;
+	const held = above?.how ?? how;
+	if (known?.node === node && known.how === held) return false;
+	WeakMapMethods.set(ACTING_NODES, wrapper, { node, how: held });
+	return true;
+}
+
+/**
+ * The node whose api path the code of a node acts as: who the node's code is as a caller, for the rules,
+ * `metadata.caller()` and a refusal's text. Code placed on a node by its stack frames is named through it, and a call is
+ * entered through `actingCall` in frame-placement, which asks it.
+ * @param {object} wrapper - The node whose code runs.
+ * @returns {object} The node it acts as: itself, for any node but those {@link ACTING_NODES} lists.
+ * @internal
+ *
+ * @example
+ * // api/store/store.mjs: export default new Store()
+ * actingNodeOf(resolveWrapper(api.store.save)) === resolveWrapper(api.store); // true
+ */
+function actingNodeOf(wrapper) {
+	return WeakMapMethods.get(ACTING_NODES, wrapper)?.node ?? wrapper;
+}
+
+/**
+ * How a node that acts as another is held (see {@link ACTING_NODES}).
+ * @param {object} wrapper - The node.
+ * @returns {"held"|"answer"|undefined} How; undefined for a node that acts as itself.
+ * @internal
+ */
+function actingHow(wrapper) {
+	return WeakMapMethods.get(ACTING_NODES, wrapper)?.how;
+}
+
+/**
  * Each leaf function slothlet wraps, to the wrapper it is the function of (#597): a leaf's function handed to another
  * call as a value — imported raw from its file rather than read from `self` — is recognised as that api node. Read it
  * through {@link implWrapperOf}: a wrapper that belongs to an instance is held here weakly (a reference in
@@ -920,6 +978,9 @@ export function internals(consumer) {
 		get implWrappers() {
 			return implWrappers;
 		},
+		actingNodeOf,
+		actingHow,
+		recordActingNode,
 		implWrapperOf,
 		hasImplWrapper,
 		recordImplWrapper,

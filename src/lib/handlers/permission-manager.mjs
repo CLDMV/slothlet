@@ -2200,8 +2200,8 @@ export class PermissionManager extends ComponentBase {
 	 *   nearest path above it that has an owner; `targetFilePath` is then that node's source file.
 	 * @param {"call"|"read"} [options.operation="call"] - The operation gated: a call (or construct), or a read. Each
 	 *   is decided by the rules whose level covers it; a write is held to the read.
-	 * @param {function(string): boolean} [options.dataMember] - Given for a read of data: whether a path above the
-	 *   target is an object member of a module's data. A deny rule naming such a member's path exactly then covers the
+	 * @param {function(string, string): boolean} [options.dataMember] - Given for a read of data: whether a path above the
+	 *   target (the second argument) is an object member of a module's data. A deny rule naming such a member's path exactly then covers the
 	 *   target too, as a rule on `path.**` would, so what the member holds is denied with it unless a more specific rule
 	 *   allows it.
 	 * @returns {boolean} True if access is allowed.
@@ -4097,7 +4097,7 @@ export class PermissionManager extends ComponentBase {
 	 * @param {boolean} [moduleCaller=false] - The caller is a module with no known source file (#508), so a
 	 *   module-private target is denied instead of judged by the host policy. Decided before the cache,
 	 *   so it never affects caching either.
-	 * @param {function(string): boolean|null} [dataMember=null] - For a read of data, whether a path above the target is
+	 * @param {function(string, string): boolean|null} [dataMember=null] - For a read of data, whether a path above the target is
 	 *   an object member of a module's data (see {@link enforceAccess}).
 	 * @param {boolean} [newMember=false] - The target is a member the caller's module is about to create (see
 	 *   {@link enforceAccess}).
@@ -4152,7 +4152,7 @@ export class PermissionManager extends ComponentBase {
 		let inherited = NO_PREFIXES;
 		if (dataMember !== null) {
 			const prefixes = this.#exactDenyPrefixesOf(targetPath);
-			if (prefixes.length !== 0) inherited = filterList(prefixes, (prefix) => dataMember(prefix));
+			if (prefixes.length !== 0) inherited = filterList(prefixes, (prefix) => dataMember(prefix, targetPath));
 		}
 
 		// Check resolved cache. A call and a read of one path are decided by different rules (their levels), so a read's

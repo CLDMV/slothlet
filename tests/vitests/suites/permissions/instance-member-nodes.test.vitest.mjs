@@ -98,6 +98,18 @@ const CONTROLS = [
 ];
 
 /**
+ * The api path a layout's method is named by when it calls another leaf.
+ * @param {Array<string>} node - The layout's node.
+ * @returns {string} The method's own path for a plain object's method and for an instance alone in its file; the path of
+ *   the file's default for an instance exported beside a built-in; the instance's node otherwise.
+ */
+function callerName(node) {
+	const path = node.join(".");
+	if (["alone", "plain", "ownproto"].includes(node[0])) return `${path}.hop`;
+	return path === "mapdef.map.inst" ? "mapdef.map" : path;
+}
+
+/**
  * The rule shapes the rows run, on the node's own path. `locked` is the deny policy with no rule at all.
  * @param {Array<string>} node - The layout's node.
  * @returns {object} The shapes, named, each with the policy and its rules.
@@ -546,14 +558,21 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 			expect(seen).toEqual(expect.arrayContaining([`${path}.m`, `${path}.fn`, `${path}.hoc.fn`]));
 		});
 
-		it.each(nodes.filter((layout) => layout.node[0] !== "proxied"))(
-			"a member calling another leaf names its own full path, $name",
-			async (layout) => {
-				const api = await boot(config);
-				const node = await nodeAt(api, layout.node);
-				expect(await node.hop()).toEqual(`${layout.node.join(".")}.hop`);
-			}
-		);
+		// The instance's methods are attributed to the module that created the instance (docs/PERMISSIONS.md,
+		// "Class-instance methods are enforced as their creating module"), so a method calling another leaf is named by the node the exported instance stands at, whether or not
+		// permissions are on. A plain object's methods, and an instance alone in its file, are leaves with a path of their own.
+		it.each(
+			nodes
+				.filter((layout) => layout.node[0] !== "proxied")
+				.flatMap((layout) => [
+					{ ...layout, permissions: "off", options: {} },
+					{ ...layout, permissions: "on", options: { rules: [] } }
+				])
+		)("a member calling another leaf is named as $name names it, permissions $permissions", async (layout) => {
+			const api = await boot(config, layout.options);
+			const node = await nodeAt(api, layout.node);
+			expect(await node.hop()).toEqual(callerName(layout.node));
+		});
 	});
 
 	describe("with no rules at all", () => {
@@ -670,14 +689,12 @@ describe.each(CONFIGS)("members of a class instance a folder is built from ($mod
 		});
 
 		it("a call deny on the node keeps its members out of the JSON walk from a run", async () => {
-			// A module's code inside a run reads the node through its run view. A node loaded before the run is
-			// answered by the node's own serializer, and that is checked as a call of the node (PERMISSIONS.md
-			// 359): the walk refuses, as it does outside a run. A node the run loads itself — in lazy, this walk
-			// is the node's first read — is answered by the run's snapshot serializer, and a member this reader
-			// may not read is left out of what it answers. Nothing of the node reaches the reader either way.
+			// A module's code inside a run reads the node through its run view, whose walk is checked as a call of the
+			// node (PERMISSIONS.md 359) inside a run as outside one (PERMISSIONS.md 320): it refuses, and a node this
+			// walk loads itself (lazy) answers as one loaded before.
 			const api = await boot(config, shapes(["proxied"])["folder alone"]);
 			const got = await api.slothlet.context.run({}, () => api.user.jsonAt(["proxied"]));
-			expect(got).toBe(config.mode === "lazy" ? "{}" : "SlothletError");
+			expect(got).toBe("SlothletError");
 			await api.slothlet.shutdown();
 		});
 	});

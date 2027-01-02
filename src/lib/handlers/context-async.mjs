@@ -142,6 +142,7 @@ function currentJobResource() {
 }
 const { buildCapturedFlowStore } = trustedRootOwn;
 const {
+	actingCall,
 	attributeResult,
 	enterCall,
 	handedCallArguments,
@@ -3214,6 +3215,12 @@ export class AsyncContextManager {
 		load = null,
 		loading = null
 	) {
+		// Who the call runs as, with the ceiling that goes with it (see actingCall in frame-placement).
+		const acting = currentWrapper && !asHost ? actingCall(this, instanceID, currentWrapper, ceiling, resolved) : null;
+		if (acting !== null) {
+			currentWrapper = acting.wrapper;
+			ceiling = acting.ceiling;
+		}
 		// Check if we're already in an active ALS context
 		const activeStore = this.activeStore();
 		let baseStore;

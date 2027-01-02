@@ -29,7 +29,7 @@ import { ____noteJsonWalkRead } from "#helpers/json-walk-reads";
 import { handOn, markPromiseView, ownReaction, ownThen } from "#helpers/promise-context";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
-import { isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
+import { isCompositionLayer, layerHeldKeys, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
 import { isFrameworkMemberName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { absorbsFrameworkName, internals as frameworkInternalsInternals, isFrameworkInternal } from "#handlers/framework-internals";
 import { failureRecord, rememberFailure, rememberedFailure, unwrapThrown } from "#handlers/hook-manager";
@@ -76,6 +76,7 @@ import {
 	ObjectProtoSetter,
 	setToArray,
 	mapKeys,
+	mapKeysToArray,
 	setValues,
 	mapValues,
 	mapEntriesToArray,
@@ -104,6 +105,9 @@ import {
 	builtinCopy,
 	currentBuiltinCopy,
 	nodeMembersOntoCopy,
+	NOT_HOLDABLE,
+	COPY_NODE_MEMBERS,
+	copyMemberRefused,
 	isRawRunView,
 	handOutRaw,
 	handOutSettled,
@@ -188,6 +192,8 @@ let trustedRootOwn,
 	holdsOwnMember,
 	hasInternalSlots,
 	enforceRead,
+	readsNothingBeneath,
+	membersRunProxyCode,
 	registerRunView,
 	isLazyStandIn,
 	isModuleProxy,
@@ -3562,9 +3568,6 @@ function inRunTree(wrapper) {
  * @private
  */
 const RUN_TREE_ARRAYS = new WeakSet();
-// The runs' own copies of built-ins that already hold the members of the node fronting the built-in (see handOut): a
-// member the run deleted from the copy stays deleted on the next read.
-const SURFACED_BUILTIN_COPIES = new WeakSet();
 
 /**
  * Before a node of a run's tree changes the array it fronts, give it a copy of its own: the array is the module's,
@@ -5263,6 +5266,77 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			if (original === undefined) return undefined;
 			return runViewFunction(original);
 		};
+		/**
+		 * Place the members the node fronting a built-in holds beside it on the run's copy of the built-in, as far as the code
+		 * reading now may read them. Each is placed once: one the run deleted from the copy stays deleted.
+		 * @param {string|symbol} prop - The member of this view that holds the node.
+		 * @param {object} value - The node.
+		 * @param {object} copy - The run's copy of the built-in.
+		 * @returns {boolean} Whether the code reading now is to hold a view of the copy: one of them is refused it, or is an
+		 *   object or function, which each reader reads through a view of its own.
+		 */
+		const surfaceOntoCopy = (prop, value, copy) => {
+			const wrapper = resolveWrapper(value);
+			const impl = wrapper.____slothletInternal.impl;
+			const names = filterList(
+				isCompositionLayer(impl) ? concatLists(Reflect.ownKeys(wrapper), layerHeldKeys(impl)) : Reflect.ownKeys(wrapper),
+				(name) => !isFrameworkReservedKey(name)
+			);
+			if (names.length === 0) return false;
+			const at = concatLists(parts, [prop]);
+			const local = WeakSetMethods.has(run.local, value);
+			const node = unwrapSelfView(value);
+			let beside = WeakMapMethods.get(COPY_NODE_MEMBERS, copy);
+			if (beside === undefined) {
+				// Read through the view of whoever reads then, never the first reader's: each reader has a view of its own.
+				beside = {
+					__proto__: null,
+					names: new Set(),
+					placed: new Map(),
+					read: (name) => Reflect.get(viewAt(at, selfView(node), local), name),
+					listed: (name, member) =>
+						member === null ||
+						typeof member !== "object" ||
+						typeof name !== "string" ||
+						!readsNothingBeneath(wrapper, `${wrapper.____slothletInternal.apiPath}.${name}`, undefined, null, null, member)
+				};
+				WeakMapMethods.set(COPY_NODE_MEMBERS, copy, beside);
+			}
+			const { placed } = beside;
+			const child = viewAt(at, value, local, host);
+			for (let index = 0; index < names.length; index++) SetMethods.add(beside.names, names[index]);
+			nodeMembersOntoCopy(
+				value,
+				copy,
+				(name) => {
+					try {
+						return Reflect.get(child, name);
+					} catch (error) {
+						if (error?.code === "PERMISSION_DENIED") return NOT_HOLDABLE;
+						throw error;
+					}
+				},
+				(target, name, member, held) => {
+					MapMethods.set(placed, name, member);
+					Reflect.defineProperty(target, name, {
+						__proto__: null,
+						value: member,
+						writable: held.writable === true,
+						enumerable: held.enumerable === true,
+						configurable: held.configurable === true
+					});
+				},
+				false,
+				filterList(names, (name) => !MapMethods.has(placed, name))
+			);
+			if (host || !slothlet.handlers?.permissionManager?.isEnabled()) return false;
+			for (let index = 0; index < names.length; index++) {
+				const member = MapMethods.get(placed, names[index]);
+				if ((member !== null && typeof member === "object") || typeof member === "function") return true;
+				if (copyMemberRefused(copy, names[index])) return true;
+			}
+			return false;
+		};
 		const handOut = (prop, value, childLocal) => {
 			const member = value !== null && (typeof value === "object" || typeof value === "function");
 			// The framework's own root members (the namespace, `shutdown`, `destroy`) are handed out as the run's views of
@@ -5302,31 +5376,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// A node fronting the built-in holds members of its own beside it (a named export beside a built-in
 					// default): they are part of the node's surface as the host reads it, so the copy holds them as it holds
 					// the built-in's entries, each read through the node's view as the run reads it (see
-					// `nodeMembersOntoCopy` in helpers/run-snapshot). Defined once per copy: a member the run deleted from
-					// the copy stays deleted on the next read.
-					if (isApiNode(value) && !WeakSetMethods.has(SURFACED_BUILTIN_COPIES, copy)) {
-						try {
-							WeakSetMethods.add(SURFACED_BUILTIN_COPIES, copy);
-							const child = viewAt(concatLists(parts, [prop]), value, WeakSetMethods.has(run.local, value), host);
-							nodeMembersOntoCopy(
-								value,
-								copy,
-								(name) => Reflect.get(child, name),
-								(target, name, member, held) =>
-									Reflect.defineProperty(target, name, {
-										__proto__: null,
-										value: member,
-										writable: held.writable === true,
-										enumerable: held.enumerable === true,
-										configurable: held.configurable === true
-									}),
-								false
-							);
-						} catch {
-							// A member the copy cannot hold read through the node's view (a read the run's rules refuse) is left
-							// off the copy; the copy keeps the built-in's own surface then, as the run read it.
-						}
-					}
+					// `nodeMembersOntoCopy` in helpers/run-snapshot). The copy is one for every reader of the run, so a member this
+					// reader is refused is placed when a reader that may read it comes, and this one holds a view that refuses it.
+					const withheld = isApiNode(value) && surfaceOntoCopy(prop, value, copy);
 					// The host reads a built-in of a key the run borrows as a front over the run's copy, as it reads one of a tree the
 					// run owns: its changes reach the instance's object and the copy (#936).
 					if (host && typeof prop === "string" && hostOfBorrowed(prop))
@@ -5335,7 +5387,10 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					const writeParts = typeof prop === "string" ? concatLists(parts, [prop]) : parts;
 					// The copy view is the module it is handed to's: a write another module's code makes through it has to be
 					// that module's to make as well, judged as the write is made.
-					if (writer !== null && slothlet.handlers.apiManager.ownershipEnforced() && !mayWritePath(slothlet, writer, writeParts))
+					if (
+						writer !== null &&
+						(withheld || (slothlet.handlers.apiManager.ownershipEnforced() && !mayWritePath(slothlet, writer, writeParts)))
+					)
 						return selfDataView(copy, writer, slothlet, writeParts, undefined, true);
 					return copy;
 				}
@@ -7364,6 +7419,44 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 		};
 		/**
+		 * The members the view's JSON walks, in order: the ones the view lists, and with them a member holding a module's own
+		 * Proxy the reader may read and not call. A listing leaves that one out; the node's serializer keeps it with nothing
+		 * in it, as what its members answer is what the reader is refused.
+		 * @param {{members: Map<string, object>}|null} version - The version of the node the run reads, or null.
+		 * @returns {Array<string|symbol>} The names.
+		 */
+		const serializedNames = (version) => {
+			const names = Reflect.ownKeys(view);
+			const node = nodeWrapperOf(unwrapSelfView(real));
+			if (node === null || !slothlet.handlers?.permissionManager?.isEnabled()) return names;
+			const held = version === null ? Reflect.ownKeys(node) : mapKeysToArray(version.members);
+			const listed = setFrom(names);
+			let kept = null;
+			for (let index = 0; index < held.length; index++) {
+				const name = held[index];
+				if (typeof name !== "string" || isFrameworkReservedKey(name) || SetMethods.has(listed, name) || own(name) !== undefined) continue;
+				let member;
+				try {
+					member = nodeWrapperOf(unwrapSelfView(view[name]));
+				} catch (error) {
+					// A member this reader may not read is left out, as in the listing.
+					if (error?.code === "PERMISSION_DENIED") continue;
+					throw error;
+				}
+				if (member === null || !membersRunProxyCode(member.____slothletInternal.impl)) continue;
+				if (readsNothingBeneath(node, member.____slothletInternal.apiPath, undefined, null, null, member.____slothletInternal.impl))
+					continue;
+				SetMethods.add((kept ??= new Set()), name);
+			}
+			if (kept === null) return names;
+			const ordered = filterList(held, (name) => SetMethods.has(listed, name) || SetMethods.has(kept, name));
+			const placed = setFrom(ordered);
+			return concatLists(
+				ordered,
+				filterList(names, (name) => !SetMethods.has(placed, name))
+			);
+		};
+		/**
 		 * Fill the shape with the members the view reports, reading each once (#1441): a member the run wrote answers as
 		 * the view's own read does, a plain primitive the run started with answers from the version it was saved in
 		 * (what the node holds now reads the same whether it changed since or not), and everything else is read through
@@ -7376,7 +7469,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		const fillShape = (shape) => {
 			const version = snapshotOf();
 			const gate = real === undefined || real === null ? null : nodeWrapperOf(real);
-			const names = Reflect.ownKeys(view);
+			const names = serializedNames(version);
 			for (let index = 0; index < names.length; index++) {
 				const name = names[index];
 				if (typeof name !== "string") continue;
@@ -7549,6 +7642,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {string|object|undefined} What the JSON reader serializes.
 		 */
 		const viewToJSON = function (_key, _holder, walk) {
+			// In the walk of the object holding it, a module's own Proxy the reader may not call is a member with nothing in it,
+			// as in the node's serializer.
+			if (walk !== undefined && !callable) {
+				try {
+					nodeWrapperOf(unwrapSelfView(real))?.___assertProxyCall();
+				} catch (error) {
+					if (error?.code === "PERMISSION_DENIED") return {};
+					throw error;
+				}
+			}
 			if (untouched()) {
 				// The node's framework serializer answers it, as it does outside a run.
 				const wrapper = nodeWrapperOf(real);
@@ -7557,6 +7660,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			}
 			// A callable node serializes as the function it is: the reader's JSON leaves a function member out.
 			if (callable) return undefined;
+			// The view's own walk is held to the check the node's serializer makes (see ___assertProxyCall).
+			if (walk === undefined) nodeWrapperOf(unwrapSelfView(real))?.___assertProxyCall();
 			// The results built so far in the walk this one is part of: a walk starts its own when none is running, and
 			// the reader's JSON calls a view's walk for a member of its own with none.
 			const results = walk === undefined ? new Map() : walk;
@@ -8396,6 +8501,8 @@ export function RunLayer(Base) {
 					holdsOwnMember = methods.holds.ownMember;
 					hasInternalSlots = methods.has.internalSlots;
 					enforceRead = methods.rules.enforceRead;
+					readsNothingBeneath = methods.rules.readsNothingBeneath;
+					membersRunProxyCode = methods.rules.membersRunProxyCode;
 					registerRunView = methods.rules.registerRunView;
 					isLazyStandIn = methods.is.lazyStandIn;
 					isModuleProxy = methods.is.moduleProxy;

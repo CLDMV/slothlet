@@ -72,7 +72,15 @@ import {
 	WeakSet,
 	WeakSetMethods
 } from "#helpers/intrinsics";
-import { anyRunOpen, builtinKind, builtinOrigin, rawBehind } from "#helpers/run-snapshot";
+import {
+	anyRunOpen,
+	builtinKind,
+	builtinOrigin,
+	COPY_NODE_MEMBERS,
+	copyMemberFor,
+	copyMemberRefused,
+	rawBehind
+} from "#helpers/run-snapshot";
 import { treeBorrow } from "#helpers/tree-borrow";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
@@ -1015,10 +1023,23 @@ function selfDataView(value, reader, slothlet, parts, through, forced = false) {
 		const proto = Reflect.getPrototypeOf(raw);
 		return proto === null ? null : selfMemberOf(proto, reader, slothlet, parts, null, record);
 	};
-	const shownDescriptor = (prop, descriptor) =>
-		"value" in descriptor
-			? { __proto__: null, ...descriptor, value: memberAt(prop, descriptor.value) }
-			: { __proto__: null, ...descriptor, get: memberAt(prop, descriptor.get), set: memberAt(prop, descriptor.set) };
+	// A run's copy of a built-in is one object for every reader of the run: what it holds of the node fronting the
+	// built-in is held to the node's read rules here (see COPY_NODE_MEMBERS in helpers/run-snapshot).
+	const refused = (prop) => copyMemberRefused(raw, prop);
+	const shownDescriptor = (prop, descriptor) => {
+		if (refused(prop))
+			return {
+				__proto__: null,
+				value: undefined,
+				writable: false,
+				enumerable: descriptor.enumerable,
+				configurable: descriptor.configurable
+			};
+		if (!("value" in descriptor))
+			return { __proto__: null, ...descriptor, get: memberAt(prop, descriptor.get), set: memberAt(prop, descriptor.set) };
+		const own = copyMemberFor(raw, prop, descriptor.value);
+		return { __proto__: null, ...descriptor, value: own === null ? memberAt(prop, descriptor.value) : own.value };
+	};
 	// A member the object holds fixed is mirrored onto the shadow as the view reports it, and reported from there.
 	const mirror = (prop) => {
 		const descriptor = Reflect.getOwnPropertyDescriptor(raw, prop);
@@ -1216,6 +1237,8 @@ function selfDataView(value, reader, slothlet, parts, through, forced = false) {
 			__proto__: null,
 			get(_, prop) {
 				mirrorClosed();
+				const own = copyMemberFor(raw, prop, Reflect.getOwnPropertyDescriptor(raw, prop)?.value);
+				if (own !== null) return own.value;
 				const fixed = Reflect.getOwnPropertyDescriptor(shadow, prop);
 				if (fixed && !fixed.configurable && "value" in fixed && !fixed.writable) return fixed.value;
 				// The language's own member is the one the language defined: a module's change to a built-in's prototype never
@@ -1246,6 +1269,8 @@ function selfDataView(value, reader, slothlet, parts, through, forced = false) {
 			},
 			getOwnPropertyDescriptor(_, prop) {
 				mirrorClosed();
+				// A member the reader may not read is not described, as the node does not describe it.
+				if (Reflect.isExtensible(shadow) && refused(prop)) return undefined;
 				return mirror(prop);
 			},
 			has(_, prop) {
@@ -1254,7 +1279,8 @@ function selfDataView(value, reader, slothlet, parts, through, forced = false) {
 			},
 			ownKeys() {
 				mirrorClosed();
-				return Reflect.ownKeys(raw);
+				const keys = Reflect.ownKeys(raw);
+				return Reflect.isExtensible(shadow) && WeakMapMethods.has(COPY_NODE_MEMBERS, raw) ? filterList(keys, (key) => !refused(key)) : keys;
 			},
 			getPrototypeOf() {
 				mirrorClosed();
@@ -4420,6 +4446,7 @@ export function ViewsLayer(Base) {
 					HOST_FRONTS,
 					unwrapSelfView,
 					unwrapStoredView,
+					underlyingValue,
 					SELF_MEMBER_VIEWS,
 					INTRINSIC_HAS_INSTANCE,
 					NODE_MEMBER,

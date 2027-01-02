@@ -84,6 +84,7 @@ let trustedRootOwn,
 	inherits,
 	isErrorValue,
 	dataKind,
+	noteActingMember,
 	snapshotBarrier,
 	PENDING_CHANGES,
 	NODE_TARGETS,
@@ -914,6 +915,7 @@ export function MaterializeLayer(Base) {
 					UnifiedWrapper = registered;
 					ASSIGNED_DATA = methods.values.ASSIGNED_DATA;
 					dataKind = methods.values.dataKind;
+					noteActingMember = methods.values.noteActingMember;
 					defineProxyInspect = methods.values.defineProxyInspect;
 					holdsAssignedData = methods.holds.assignedData;
 					inherits = methods.values.inherits;
@@ -3449,6 +3451,13 @@ export function MaterializeLayer(Base) {
 					}
 				}
 
+				// A child kept from before stands for a member of what the node holds now, whose code may act as another node than
+				// it did (see actingNodeOf in trusted-root).
+				for (let ofIndex = 0, ofList = Reflect.ownKeys(this); ofIndex < ofList.length; ofIndex++) {
+					const held = isFrameworkReservedKey(ofList[ofIndex]) ? undefined : Objects.getOwnPropertyDescriptor(this, ofList[ofIndex])?.value;
+					if (resolveWrapper(held) !== null) noteActingMember(this, ofList[ofIndex], held, held);
+				}
+
 				// Only clean up unobserved keys if this is NOT a merge scenario
 				// In merge mode (isMergeScenario=true), we want to keep ALL existing entries
 				if (!isMergeScenario) {
@@ -3855,7 +3864,11 @@ export function MaterializeLayer(Base) {
 				}
 				// Return proxy to maintain consistency with external assignments
 				// Children are stored as proxies on wrapper, getTrap returns them as-is
-				return nestedWrapper.___createProxy();
+				const nestedProxy = nestedWrapper.___createProxy();
+				// The node its code acts as, for a member of a composition layer and whatever lies below one (see actingNodeOf in
+				// trusted-root).
+				noteActingMember(this, key, nestedProxy, value);
+				return nestedProxy;
 			}
 
 			/**

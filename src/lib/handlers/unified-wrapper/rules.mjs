@@ -124,6 +124,7 @@ let trustedRootOwn,
 	isSharedValue,
 	isSlothletValue,
 	isModuleProxy,
+	isModuleStandIn,
 	moduleProxyRoute,
 	isBuiltinFunction,
 	makerOf,
@@ -174,6 +175,7 @@ let trustedRootOwn,
 	answerNode,
 	answerNodesBelow,
 	STAND_IN_RECORDS,
+	underlyingValue,
 	moduleHandedOf,
 	layerMemberOut;
 /** The registered `UnifiedWrapper`: the only class this layer's constructor builds for. @type {Function|undefined} */
@@ -2209,6 +2211,18 @@ function isPlainData(value) {
 }
 
 /**
+ * Whether reading a member of a node runs the code of a module's own Proxy: the node's value is one, or slothlet's
+ * stand-in for one. A function's Proxy, which JSON leaves out, and an array's, whose elements are read as an array's, are
+ * not counted.
+ * @param {*} impl - The node's value.
+ * @returns {boolean} True when it does.
+ * @private
+ */
+function membersRunProxyCode(impl) {
+	return typeof impl !== "function" && !Arrays.isArray(impl) && (isModuleProxy(impl) || isModuleStandIn(impl));
+}
+
+/**
  * Whether the rules leave a reader nothing to read at the path of an object member of a module's data (see
  * {@link isDataMemberNode}): a read there is refused, and so is a
  * read of any member beneath it (`config.nested.**`, or a deny on `config.nested` alone, which covers what a member of a
@@ -2236,7 +2250,8 @@ function readsNothingBeneath(wrapper, targetPath, callerOverride, kept = null, a
 	// yet, which only data holds (#826).
 	const memberNode =
 		nodeAtPath(wrapper.____slothlet, targetPath) ?? (member !== null && typeof member === "object" ? resolveWrapper(member) : null);
-	const plainMember = member !== null && typeof member === "object" && isCompositionLayer(member) ? layerUnderlying(member) : member;
+	// A walk that reads the member through a module's own Proxy holds slothlet's view of it: the object it stands for decides.
+	const plainMember = underlyingValue(member);
 	const unwrappedData = memberNode === null && (holdsAssignedData(wrapper) || isPlainData(plainMember));
 	const memberIsData = memberNode !== null && isDataMemberNode(memberNode);
 	// A node built under an object the host assigned is data, whatever flags its own construction left on it.
@@ -2398,8 +2413,9 @@ function callerCouldBeRefused(wrapper, permissionManager, targetPath, callArgs, 
  * @param {boolean} [promote=false] - Whether this gate may defer to an async principal resolve
  *   (#459). True only for a call (applyTrap); construct must answer synchronously, so a stale
  *   principal there leaves its rule a non-match.
- * @param {{store?: object|null, identity?: object}|null} [resolved=null] - Receives the caller identity the gate
- *   resolved and the store it resolved it on, so the call can be entered with it instead of reading it again.
+ * @param {{store?: object|null, identity?: object, told?: boolean}|null} [resolved=null] - Receives the caller identity
+ *   the gate resolved and the store it resolved it on, so the call can be entered with it instead of reading it again, and
+ *   whether a caller no flow names was told by its frames (see {@link callerCouldBeRefused}).
  * @param {{store: object|null, identity: object}|null} [preResolved=null] - A caller identity resolved for this
  *   call before an await (see applyWithEntry), enforced instead of reading the identity again.
  * @returns {Promise<void>|undefined} `undefined` when the gate was decided synchronously; a Promise
@@ -2428,6 +2444,7 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
 	if (resolved && decision.identity) {
 		resolved.store = decision.ctx ?? null;
 		resolved.identity = decision.identity;
+		resolved.told = told;
 	}
 	if (decision.verdict === "allow") {
 		// Host-initiated, normally exempt — but a module-private target still routes through
@@ -3270,6 +3287,7 @@ export function RulesLayer(Base) {
 					contextRead,
 					eventPayloadFor,
 					readsNothingBeneath,
+					membersRunProxyCode,
 					assertRootChange,
 					fixedDescriptor,
 					arrayKeyHolder,
@@ -3312,6 +3330,7 @@ export function RulesLayer(Base) {
 					isBuiltinFunctionMember = methods.is.builtinFunctionMember;
 					isDataMemberNode = methods.is.dataMemberNode;
 					isModuleProxy = methods.is.moduleProxy;
+					isModuleStandIn = methods.is.moduleStandIn;
 					moduleProxyRoute = methods.is.moduleProxyRoute;
 					isRestartStale = methods.is.restartStale;
 					ownObjectSite = methods.values.ownObjectSite;
@@ -3340,6 +3359,7 @@ export function RulesLayer(Base) {
 					answerNode = methods.values.answerNode;
 					answerNodesBelow = methods.values.answerNodesBelow;
 					STAND_IN_RECORDS = methods.membrane.STAND_IN_RECORDS;
+					underlyingValue = methods.views.underlyingValue;
 					moduleHandedOf = methods.membrane.moduleHandedOf;
 					layerMemberOut = methods.traps.layerMemberOut;
 					capturedViewShadows = methods.captured.viewShadows;
@@ -3469,6 +3489,44 @@ export function RulesLayer(Base) {
 				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
 				if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true);
 				return runAsMaker(wrapper, accessor, thisArg, args, attribute, true);
+			}
+
+			/**
+			 * Check whoever reads now may call this node, when what it stands for is a module's own Proxy: every member read
+			 * through one runs the module's traps, so it is a call of the node (docs/PERMISSIONS.md, "Code a caller hands to a leaf
+			 * runs as the caller"). A walk of the node's members asks this once, before its first member and outside whatever leaves
+			 * out a member the reader may not read, so the refusal of the node is never taken for the refusal of a member. The
+			 * reader is the one {@link ___runAccessor} checks: a read completed for somebody is checked as that reader's, and the
+			 * framework's own is not checked. Does nothing for a node of any other value, whose members run no code of the module's,
+			 * nor for a function's Proxy, which JSON leaves out, or an array's, whose elements are read as an array's.
+			 * @param {object} [options] - What the walk is.
+			 * @param {{wrapper: object, reader: object}|null} [options.kept] - The access a node a module kept is making.
+			 * @returns {void}
+			 * @throws {SlothletError} PERMISSION_DENIED when the reader may not call the node.
+			 * @private
+			 *
+			 * @example
+			 * // rule: deny reader.** -> owner.proxied:call, where owner exports a Proxy as `proxied`
+			 * resolveWrapper(api.owner.proxied).___assertProxyCall(); // throws PERMISSION_DENIED for reader
+			 */
+			___assertProxyCall({ kept = null } = {}) {
+				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
+				const wrapper = this;
+				const impl = wrapper.____slothletInternal.impl;
+				if (!membersRunProxyCode(impl)) return;
+				if (!wrapper.____slothlet.handlers?.permissionManager?.isEnabled()) return;
+				if (bookReadDepth > 0) {
+					wrapper.___runAccessor(() => undefined, undefined, [], true);
+					return;
+				}
+				if (accessorReader !== undefined) {
+					if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, []);
+					return;
+				}
+				let access = kept;
+				if (access === null && keptAccessorRead?.wrapper === wrapper) access = keptAccessorRead;
+				if (access === null && rulesShared.capturedAccess?.wrapper === wrapper) access = rulesShared.capturedAccess;
+				enforcePermission(wrapper, [], false, access);
 			}
 
 			/**

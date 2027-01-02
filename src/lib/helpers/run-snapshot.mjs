@@ -1606,6 +1606,57 @@ export function handOutSettled(snap, promise, handOut) {
 export const NOT_HOLDABLE = Symbol("slothlet.snapshot.member-not-holdable");
 
 /**
+ * What a run's copy of a built-in holds of the node fronting the built-in, per copy: `names` are the node's members,
+ * `placed` the value put on the copy for each so far, `read` reads one through the run's view of the node as whoever is
+ * reading now, and `listed` says whether the node lists it for that reader. The copy is one object for every reader of
+ * the run, so what it holds says nothing about who may read it: whoever hands the copy out asks these.
+ * @type {WeakMap<object, {names: Set<string|symbol>, placed: Map<string|symbol, *>, read: function(string|symbol): *,
+ *   listed: function(string|symbol, *): boolean}>}
+ * @internal
+ */
+export const COPY_NODE_MEMBERS = new WeakMap();
+
+/**
+ * Whether a member a run's copy of a built-in holds of the node fronting it (see {@link COPY_NODE_MEMBERS}) is left out
+ * for the code reading now: one it may not read, or an object it may read nothing of. False for a member of the
+ * built-in's own.
+ * @param {object} copy - The copy.
+ * @param {string|symbol} name - The member.
+ * @returns {boolean} True when it is left out.
+ * @internal
+ */
+export function copyMemberRefused(copy, name) {
+	const beside = WeakMapMethods.get(COPY_NODE_MEMBERS, copy);
+	if (beside === undefined || !SetMethods.has(beside.names, name)) return false;
+	try {
+		return !beside.listed(name, beside.read(name));
+	} catch (error) {
+		if (error?.code === "PERMISSION_DENIED") return true;
+		throw error;
+	}
+}
+
+/**
+ * A member read off a run's copy of a built-in, as the code reading now holds it. A node's object or function is placed
+ * on the copy as the view of the reader it was placed for, so it is read again through the node for everybody else.
+ * @param {object} copy - The copy.
+ * @param {string|symbol} name - The member.
+ * @param {*} held - What the copy holds there.
+ * @returns {{value: *}|null} The reader's own, or null when the copy holds it as it is: a member of the built-in's own, a
+ *   value that is no object, or one the run put there itself.
+ * @throws {SlothletError} PERMISSION_DENIED when the reader may not read the member.
+ * @internal
+ */
+export function copyMemberFor(copy, name, held) {
+	const beside = WeakMapMethods.get(COPY_NODE_MEMBERS, copy);
+	if (beside === undefined || !SetMethods.has(beside.names, name)) return null;
+	// Read through the node first: a reader refused it gets the refusal the node gives.
+	const value = beside.read(name);
+	if (held === null || (typeof held !== "object" && typeof held !== "function")) return null;
+	return MapMethods.has(beside.placed, name) && MapMethods.get(beside.placed, name) === held ? { value } : null;
+}
+
+/**
  * A copy of a built-in a node fronts holds the node's own members beside it (a named export beside a built-in
  * default): they are part of the node's surface as whoever reads the copy reads it, and the copy holds each as the
  * reader holds it. One function answers what the copy holds, for the host's write path (see `ownBuiltin` in
@@ -1620,11 +1671,11 @@ export const NOT_HOLDABLE = Symbol("slothlet.snapshot.member-not-holdable");
  * @param {function(string|symbol, object): *} read - Answers a member as the reader reads it.
  * @param {function(object, string|symbol, *, object): void} put - Places a member on the copy.
  * @param {boolean} skipUndefined - Whether a member whose read answers `undefined` is left out.
+ * @param {Array<string|symbol>} [names] - The members to place; every one the node lists for the reader when absent.
  * @returns {void}
  * @internal
  */
-export function nodeMembersOntoCopy(value, copy, read, put, skipUndefined) {
-	const names = Reflect.ownKeys(value);
+export function nodeMembersOntoCopy(value, copy, read, put, skipUndefined, names = Reflect.ownKeys(value)) {
 	for (let index = 0; index < names.length; index++) {
 		const name = names[index];
 		if (Reflect.getOwnPropertyDescriptor(copy, name) !== undefined) continue;

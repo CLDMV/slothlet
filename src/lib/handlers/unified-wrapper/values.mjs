@@ -38,6 +38,7 @@ import {
 	isRevokedProxy,
 	layerForwards,
 	layerHeldKeys,
+	layerMethodHolder,
 	layerMethodOriginal,
 	layerUnderlying,
 	copySourceOf,
@@ -1554,6 +1555,56 @@ function adoptAnswerMembers(held, raw) {
 }
 
 /**
+ * Note that the node made for a member of a composition layer over an object (a class instance, a built-in) acts as the
+ * node standing for the layer, and with it every node made below the member (see actingNodeOf in trusted-root): every
+ * member the value under it answers, a method of it, and an object the file exports beside it. A function exported beside
+ * it is an export of its own and acts as itself, and so does another module's node the value holds, which stands at its
+ * own path. A layer over a function names no member here. What lies below a node acting as another acts as that one too.
+ * @param {UnifiedWrapper} wrapper - The wrapper of the node the member belongs to.
+ * @param {string|symbol} prop - The member's key.
+ * @param {*} node - The node made for the member, or null when none was.
+ * @param {*} [value] - The member's value; undefined for one a getter answered.
+ * @param {boolean} [answered=false] - Whether a getter answered the member.
+ * @returns {void}
+ * @private
+ */
+function noteActingMember(wrapper, prop, node, value, answered = false) {
+	if (trustedRootOwn.actingNodeOf(wrapper) !== wrapper) return actBelow(wrapper, prop, node, "held");
+	const impl = wrapper.____slothletInternal.impl;
+	let how = null;
+	if (isCompositionLayer(impl) && typeof layerUnderlying(impl) !== "function") {
+		const own = resolveWrapper(value);
+		const member = own === null ? value : own.____slothletInternal.impl;
+		if (layerMethodOriginal(member) !== undefined || layerForwards(impl, prop) || (member !== null && typeof member === "object"))
+			how = answered ? "answer" : "held";
+	}
+	actBelow(wrapper, prop, node, how);
+}
+
+/**
+ * Note a node at a member of another, and every node below it already, as acting as that other node does, or as acting as
+ * itself: a node a reload keeps stands for what the member holds then.
+ * @param {object} holder - The wrapper of the node the member belongs to.
+ * @param {string|symbol} key - The member's key.
+ * @param {*} node - The node the member holds.
+ * @param {"held"|"answer"|null} how - How the member is held (see `ACTING_NODES` in trusted-root); null for one that
+ *   acts as itself.
+ * @returns {void}
+ * @private
+ */
+function actBelow(holder, key, node, how) {
+	const member = resolveWrapper(node);
+	if (member === null || member.____slothletInternal.apiPath !== `${holder.____slothletInternal.apiPath}.${String(key)}`) return;
+	if (!trustedRootOwn.recordActingNode(member, holder, how)) return;
+	for (let i = 0, keys = Reflect.ownKeys(member); i < keys.length; i++) {
+		const held = Reflect.getOwnPropertyDescriptor(member, keys[i])?.value;
+		if (held === null || (typeof held !== "object" && typeof held !== "function")) continue;
+		if (how === null) noteActingMember(member, keys[i], held, held);
+		else actBelow(member, keys[i], held, how);
+	}
+}
+
+/**
  * Record the node made for what a getter of a node answered (see {@link ANSWER_RECORDS}), with the getter it answered
  * through: wherever the node was made, the path below the getter is then decided by it (see {@link isAnswerDataMemberAt}).
  * @param {object} wrapper - The wrapper of the node the getter belongs to.
@@ -1566,6 +1617,7 @@ function noteAnswerNode(wrapper, prop, node) {
 	const getter = accessorGetterOf(wrapper, prop);
 	const held = resolveWrapper(node);
 	if (getter === null || held === null) return;
+	noteActingMember(wrapper, prop, node, undefined, true);
 	// What the getter answered is recorded (#1606): decisions made about the unread getters of the module it belongs
 	// to hold no more, and the next one is made again from the getters as they now stand. The node keeps the
 	// module's ownership generation it was noted in: a reload keeps the node and replaces the code, and the answer
@@ -1604,14 +1656,18 @@ function forgetAnswerNode(wrapper, prop) {
  * another getter there, or none (a reload, a removal, a node standing at the path), the answer no longer decides it.
  * @param {object} slothlet - The instance.
  * @param {string[]} segments - The path's segments.
+ * @param {boolean} listing - Whether a listing asks (see {@link isDataMemberAt}).
  * @returns {boolean} Whether it is.
  * @private
  */
-function isAnswerDataMemberAt(slothlet, segments) {
+function isAnswerDataMemberAt(slothlet, segments, listing) {
 	let current = nodeAtPath(slothlet, segments[0]);
 	let passed = false;
 	for (let index = 1; index < segments.length && current !== null; index++) {
 		const prop = segments[index];
+		// A member a module's own Proxy holds is decided as the same member below a data member is, whether or not a node
+		// was made for it.
+		if (passed && index === segments.length - 1 && memberProxy(current, prop) !== null) return isProxyDataMember(current, prop, listing);
 		const described = Reflect.getOwnPropertyDescriptor(current, prop);
 		if (described !== undefined && "value" in described) {
 			current = resolveWrapper(described.value);
@@ -1624,15 +1680,11 @@ function isAnswerDataMemberAt(slothlet, segments) {
 			continue;
 		}
 		// The last member, below a getter's answer, that its node has made no node for yet (an instance's members are made
-		// when read) is decided by what the object holds there, by its description: no code of the module's runs. A module's
-		// own Proxy the answer stands for holds the member through its own traps: the ask runs as the module's, as
-		// `heldAsPlainData`'s ask of one does — a plain descriptor read runs no getter of the member's.
+		// when read) is decided by what the object holds there, by its description: no code of the module's runs.
 		if (!passed || described !== undefined || index !== segments.length - 1) return false;
 		const impl = current.____slothletInternal.impl;
-		if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return false;
-		const held = isModuleProxy(impl)
-			? asBookRead(() => Reflect.getOwnPropertyDescriptor(impl, prop))
-			: Reflect.getOwnPropertyDescriptor(impl, prop);
+		if (impl === null || (typeof impl !== "object" && typeof impl !== "function") || util.types.isProxy(impl)) return false;
+		const held = Reflect.getOwnPropertyDescriptor(impl, prop);
 		return held !== undefined && "value" in held && held.value !== null && typeof held.value === "object" && !isTerminalData(held.value);
 	}
 	if (!passed || current === null) return false;
@@ -1682,6 +1734,37 @@ function answerNodesBelow(wrapper, found = new Set()) {
 }
 
 /**
+ * The module's own Proxy that answers a member of a node: the one the node's value is, directly, under a composition
+ * layer that does not hold the member itself, or behind the stand-in slothlet hands it out as. A class instance or an
+ * object behind a stand-in is not one. Nothing of the value runs.
+ * @param {object|null} parent - The node's wrapper, or null.
+ * @param {string} key - The member's key.
+ * @returns {object|Function|null} The Proxy, or null.
+ * @private
+ */
+function memberProxy(parent, key) {
+	const route = moduleProxyRoute(parent?.____slothletInternal?.impl, key);
+	if (route === null) return null;
+	const original = WeakMapMethods.get(STAND_IN_RECORDS, route)?.original ?? route;
+	return isModuleProxy(original) ? original : null;
+}
+
+/**
+ * Whether a deny naming a member a module's own Proxy answers covers what the member holds: for a data member's node
+ * and for a getter's answer alike. A read of what it holds goes through the Proxy, where it is checked as a call of the
+ * node that holds the Proxy and never at a path below the member, so the deny does not cover it, wherever the read is
+ * made. A listing leaves the member out while the reader may read nothing there, so for a listing it is covered.
+ * @param {object} parent - The wrapper of the node that holds the Proxy (see {@link memberProxy}).
+ * @param {string} key - The member's key.
+ * @param {boolean} listing - Whether a listing asks (see {@link isDataMemberAt}).
+ * @returns {boolean} Whether it does.
+ * @private
+ */
+function isProxyDataMember(parent, key, listing) {
+	return listing && heldAsPlainData(parent, key);
+}
+
+/**
  * Whether the value a node holds (the value under a composition layer, for a layer) holds `key` as its own plain object
  * or array (not a Proxy, not a class instance), as the node made of that member is classified once a read makes it.
  * @param {object|null} parent - The node's wrapper, or null.
@@ -1692,18 +1775,22 @@ function answerNodesBelow(wrapper, found = new Set()) {
 function heldAsPlainData(parent, key) {
 	const impl = parent?.____slothletInternal?.impl;
 	if (impl === null || impl === undefined || (typeof impl !== "object" && typeof impl !== "function")) return false;
-	const holder = isCompositionLayer(impl) ? layerUnderlying(impl) : impl;
+	const proxy = memberProxy(parent, key);
+	const holder = proxy ?? (isCompositionLayer(impl) ? layerUnderlying(impl) : impl);
 	if (holder === null || (typeof holder !== "object" && typeof holder !== "function")) return false;
 	// A module's own Proxy is asked as a listing of the node asks it (it describes each key the node lists); one whose
 	// trap throws holds nothing this can tell. The ask is the framework's own bookkeeping read (#597) — the rule the
 	// walk is answering is no caller of the node — and the Proxy's gOPD trap is the module's code: it runs as the
 	// module's own accessor run (see `onImpl`), so the module's code is not run ungated in the middle of the decision
 	// it feeds, where it could observe the rule being made of its own answer.
+	// What it answers is judged here and handed to no one, so it is read as the Proxy holds it, never as the view of it a
+	// reader would be handed.
 	let described;
 	try {
-		described = isModuleProxy(holder)
-			? asBookRead(() => parent.___runAccessor(() => Objects.getOwnPropertyDescriptor(holder, key), undefined, [], true))
-			: Objects.getOwnPropertyDescriptor(holder, key);
+		described =
+			proxy !== null
+				? asBookRead(() => parent.___runAccessor(() => Objects.getOwnPropertyDescriptor(holder, key), undefined, [], false))
+				: Objects.getOwnPropertyDescriptor(holder, key);
 	} catch {
 		return false;
 	}
@@ -1721,14 +1808,17 @@ function heldAsPlainData(parent, key) {
  * left on it, or no node stands there yet (a member of assigned data is built when it is first read).
  * @param {object} slothlet - The instance.
  * @param {string} apiPath - The path.
+ * @param {string} [targetPath] - The path below it that is being read: a listing asks for the member no rule names
+ *   (`ANY_MEMBER_SEGMENT`), whether the reader may read anything there.
  * @returns {boolean} Whether it is.
  * @private
  */
-function isDataMemberAt(slothlet, apiPath) {
+function isDataMemberAt(slothlet, apiPath, targetPath) {
+	const listing = targetPath === `${apiPath}.${ANY_MEMBER_SEGMENT}`;
 	const node = nodeAtPath(slothlet, apiPath);
 	if (isDataMemberNode(node)) return true;
 	// An object a getter answers at the path is the data a node there would hold (#1469).
-	if (node === null && isAnswerDataMemberAt(slothlet, splitText(String(apiPath), "."))) return true;
+	if (node === null && isAnswerDataMemberAt(slothlet, splitText(String(apiPath), "."), listing)) return true;
 	if (node !== null) {
 		const held = node.____slothletInternal;
 		if (held.isCallable || held.impl === null || typeof held.impl !== "object" || isTerminalData(held.impl)) return false;
@@ -1740,11 +1830,12 @@ function isDataMemberAt(slothlet, apiPath) {
 	// (the module's own listing) classifies the member by its node, and a node the member's export path does not locate
 	// is not classified data — the member would flip from data to not and a deny naming it would stop covering what it
 	// holds. It stays the data member the window said it is, for the member's whole life (#1437).
-	if (
-		node === null &&
-		segments.length > 1 &&
-		heldAsPlainData(nodeAtPath(slothlet, ArrayMethods.join(copyList(segments, 0, segments.length - 1), ".")), segments[segments.length - 1])
-	) {
+	const key = segments[segments.length - 1];
+	const parent = segments.length > 1 ? nodeAtPath(slothlet, ArrayMethods.join(copyList(segments, 0, -1), ".")) : null;
+	if (memberProxy(parent, key) !== null) {
+		// Asked again whether or not a listing made the member's node meanwhile: nothing is stamped for it.
+		if (isProxyDataMember(parent, key, listing)) return true;
+	} else if (node === null && heldAsPlainData(parent, key)) {
 		let stamped = WeakMapMethods.get(DATA_MEMBERS_STAMPED, slothlet);
 		if (stamped === undefined) {
 			stamped = new Set();
@@ -1770,7 +1861,7 @@ function isDataMemberAt(slothlet, apiPath) {
  * The enforcement options of a read of data, per instance: they ask the permission manager for the read (the rules
  * whose level covers it), and tell it which paths above the target are object members of a module's data, so a deny
  * naming one of them exactly covers what it holds.
- * @type {WeakMap<object, {operation: "read", dataMember: function(string): boolean}>}
+ * @type {WeakMap<object, {operation: "read", dataMember: function(string, string=): boolean}>}
  * @private
  */
 const DATA_READ_OPTIONS = new WeakMap();
@@ -1788,7 +1879,7 @@ const DATA_MEMBERS_STAMPED = new WeakMap();
 /**
  * The enforcement options of a read of data for an instance (see {@link DATA_READ_OPTIONS}).
  * @param {object} slothlet - The instance.
- * @returns {{operation: "read", dataMember: function(string): boolean}} The options.
+ * @returns {{operation: "read", dataMember: function(string, string=): boolean}} The options.
  * @private
  */
 function dataReadOptions(slothlet) {
@@ -1796,7 +1887,7 @@ function dataReadOptions(slothlet) {
 	if (options === undefined) {
 		options = Objects.freeze({
 			operation: "read",
-			dataMember: (apiPath) => isDataMemberAt(slothlet, apiPath)
+			dataMember: (apiPath, targetPath) => isDataMemberAt(slothlet, apiPath, targetPath)
 		});
 		WeakMapMethods.set(DATA_READ_OPTIONS, slothlet, options);
 	}
@@ -2324,10 +2415,11 @@ function isModuleStandIn(value) {
 function isModuleProxy(value) {
 	if (value === null || (typeof value !== "object" && typeof value !== "function") || !util.types.isProxy(value)) return false;
 	if (isSlothletValue(value) || isFrameworkInternal(value)) return false;
-	// A composition layer's bound form of a method is the layer's own artifact, never a module's own Proxy (#597):
-	// taking it for one membranes it where the permission system is on (#726), and the membrane's answer is the
-	// module's, not the method's — the method's receiver is the layer's to keep.
-	if (isCompositionProxy(value) && !isCompositionLayer(value)) return false;
+	// A composition layer's bound form of an instance's method is the layer's own artifact, never a module's own Proxy
+	// (#597): taking it for one membranes it where the permission system is on (#726), and the membrane's answer is the
+	// module's, not the method's — the method's receiver is the layer's to keep. A function's own method is adopted
+	// through the membrane, which decides who its code runs as.
+	if (isCompositionProxy(value) && !isCompositionLayer(value) && typeof layerMethodHolder(value) !== "function") return false;
 	if (isCompositionLayer(value)) return isModuleProxy(layerUnderlying(value));
 	return true;
 }
@@ -4374,6 +4466,7 @@ export function ValuesLayer(Base) {
 					ownObjectSite,
 					ownObjectNode,
 					noteAnswerNode,
+					noteActingMember,
 					forgetAnswerNode,
 					answerNodesBelow,
 					accessorGetterOf,

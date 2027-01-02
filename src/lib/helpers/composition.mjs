@@ -175,6 +175,13 @@ export function layerHeldKeys(layer) {
  */
 const BOUND_ORIGINALS = new WeakMap();
 
+/**
+ * The value each bound form a layer hands out runs on: the value under that layer.
+ * @type {WeakMap<Function, object|Function>}
+ * @private
+ */
+const BOUND_HOLDERS = new WeakMap();
+
 /** `WeakMap.prototype.has` as it was when slothlet loaded, so a module replacing it changes no answer of {@link isCompositionProxy}. */
 const weakMapHas = WeakMapMethods.has;
 
@@ -204,6 +211,20 @@ export function isCompositionProxy(value) {
  */
 export function layerMethodOriginal(value) {
 	return typeof value === "function" ? WeakMapMethods.get(BOUND_ORIGINALS, value) : undefined;
+}
+
+/**
+ * The value a composition layer's bound form of a method runs on: the class instance, built-in or function under the
+ * layer.
+ * @param {*} value - A value a layer handed out.
+ * @returns {object|Function|undefined} The value, or undefined for anything but a bound form.
+ * @package
+ *
+ * @example
+ * layerMethodHolder(layer.get) === entries; // true for a layer over the Map `entries`
+ */
+export function layerMethodHolder(value) {
+	return typeof value === "function" ? WeakMapMethods.get(BOUND_HOLDERS, value) : undefined;
 }
 
 /**
@@ -390,6 +411,7 @@ function layerOver(underlying, members = [], hidden = []) {
 		const fn = new NativeProxy(value, { apply: (method, _receiver, args) => Reflect.apply(method, underlying, args) });
 		MapMethods.set(bound, key, { original: value, fn });
 		WeakMapMethods.set(BOUND_ORIGINALS, fn, value);
+		WeakMapMethods.set(BOUND_HOLDERS, fn, underlying);
 		return fn;
 	};
 	// The layer's own target is a fresh shell, not the value: the invariants a Proxy must keep are checked
