@@ -1989,8 +1989,9 @@ export function MaterializeLayer(Base) {
 			 * @param {boolean} [selfFile=false] - Whether the rebuilt folder holds a self-named or `addapi` file,
 			 *   replacing what this wrapper was built with (#1293): such a folder lists the function form it
 			 *   stands in as before it loads.
-			 * @param {Set<string>|null} [keepKeys=null] - The keys the reload's unit left out of its build (a
-			 *   subfolder's own, another module's owner), which stay on the node as they are (#1449).
+			 * @param {Set<string>|null} [keepKeys=null] - The keys the reload's unit left out of its build (the
+			 *   subfolders of the level it rebuilds), which stay on the node as they are (#1449). Null for a build that
+			 *   holds all of the node's members.
 			 * @returns {void}
 			 * @private
 			 */
@@ -2008,6 +2009,8 @@ export function MaterializeLayer(Base) {
 				// What was written onto this node and the nodes below it at runtime stays, and is back once it loads again, as an
 				// eager reload keeps it (#707).
 				const keptWrites = this.___runtimeWrites();
+				// The folders that stay go behind the files' members again once those load (#1449).
+				this.____slothletInternal.keptKeys = keepKeys;
 
 				// Invalidate and clear all child wrappers. The names the fresh build scanned decide which children
 				// it still serves: a child of theirs is re-pointed, one it lost keeps the removal semantics.
@@ -2236,6 +2239,13 @@ export function MaterializeLayer(Base) {
 							// What a reload kept from the node this one was before it (#707).
 							const keptWrites = this.____slothletInternal.keptWrites ?? null;
 							this.____slothletInternal.keptWrites = null;
+							const keptKeys = this.____slothletInternal.keptKeys ?? null;
+							this.____slothletInternal.keptKeys = null;
+							for (let index = 0, list = keptKeys === null ? [] : setToArray(keptKeys); index < list.length; index++) {
+								const key = list[index];
+								const kept = Reflect.getOwnPropertyDescriptor(this, key);
+								if (kept?.configurable && Reflect.deleteProperty(this, key)) Reflect.defineProperty(this, key, kept);
+							}
 							this.___keepRuntimeWrites(keptWrites);
 							// Notify Slothlet that this lazy wrapper has materialized (counted once, #588).
 							this.___trackLazyLoad("loaded");

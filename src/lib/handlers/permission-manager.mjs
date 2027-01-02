@@ -3063,7 +3063,7 @@ export class PermissionManager extends ComponentBase {
 		if (held === undefined) return undefined;
 		const moduleID = node.____slothletInternal?.moduleID;
 		if (typeof moduleID !== "string" || moduleID === "") return undefined;
-		return held.generation === this.unreadModuleGeneration(moduleID) ? held.state : undefined;
+		return held.generation === this.unreadModuleGeneration(moduleID, node) ? held.state : undefined;
 	}
 
 	/**
@@ -3082,7 +3082,7 @@ export class PermissionManager extends ComponentBase {
 			WeakMapMethods.set(this.#unreadGetterRuns, node, runs);
 		}
 		const moduleID = node.____slothletInternal?.moduleID;
-		const generation = typeof moduleID === "string" && moduleID !== "" ? this.unreadModuleGeneration(moduleID) : 0;
+		const generation = typeof moduleID === "string" && moduleID !== "" ? this.unreadModuleGeneration(moduleID, node) : 0;
 		MapMethods.set(runs, key, { state: threw ? "threw" : "ran", generation });
 	}
 
@@ -3096,11 +3096,16 @@ export class PermissionManager extends ComponentBase {
 	 * were touched in — the getter the node holds now has not run, whatever its predecessor did.
 	 *
 	 * @param {string} moduleID - The module's id.
+	 * @param {object|null} [node=null] - A node of the module: the generation of the code it holds, which a reload of a path
+	 *   moves only for the files it runs again (#1449). A node for what a getter answered holds the code of the node above it.
 	 * @returns {number} The generation.
 	 */
-	unreadModuleGeneration(moduleID) {
+	unreadModuleGeneration(moduleID, node = null) {
 		const ownership = this.slothlet?.handlers?.ownership;
-		return ownership === undefined || ownership === null ? 0 : ownership.moduleLoadCount(moduleID);
+		if (ownership === undefined || ownership === null) return 0;
+		let at = node;
+		while (at && typeof at.____slothletInternal.filePath !== "string") at = at.____slothletInternal.parentNode;
+		return ownership.moduleLoadCount(moduleID, at ? at.____slothletInternal.filePath : null);
 	}
 
 	/**

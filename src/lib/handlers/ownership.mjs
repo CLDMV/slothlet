@@ -291,7 +291,9 @@ export class OwnershipManager extends ComponentBase {
 		// and never when another module merges onto its paths. What a getter of the module ran, and what a caller was
 		// told about its unread getters, hold for the load they were decided in. Kept across clear(): the count never
 		// goes back, so a decision never holds for a load it was not made in.
-		/** @type {Map<string, number>} */
+		// A reload of a path runs only some of the module's files (#1449): `whole` is the count at the last load of all of
+		// them, `files` the count at the last load of each file or folder a path's reload ran since.
+		/** @type {Map<string, {count: number, whole: number, files: Map<string, number>}>} */
 		this.moduleLoads = new Map();
 		this._unregisteredModules = new Set(); // moduleIDs that have been explicitly unregistered
 		this.moduleEndpoints = new Map(); // moduleID → mount endpoint (e.g. ".", "lib.config")
@@ -986,26 +988,40 @@ export class OwnershipManager extends ComponentBase {
 	 * unread getters, hold for the load they were decided in: the getter the node holds after the next load has not
 	 * run, whatever its predecessor did.
 	 * @param {string} moduleID - The module's id.
+	 * @param {string|null} [file=null] - A file of the module, or the folder a node stands for: the count of the load its
+	 *   code is from, which a reload of another path leaves as it is (#1449).
 	 * @returns {number} The load count, 0 before the module's first replacement.
 	 * @public
 	 *
 	 * @example
 	 * ownership.moduleLoadCount("module-a"); // 2 after two reloads
 	 */
-	moduleLoadCount(moduleID) {
-		return MapMethods.get(this.moduleLoads, moduleID) ?? 0;
+	moduleLoadCount(moduleID, file = null) {
+		const loads = MapMethods.get(this.moduleLoads, moduleID);
+		if (loads === undefined) return 0;
+		return file === null ? loads.count : (MapMethods.get(loads.files, file) ?? loads.whole);
 	}
 
 	/**
 	 * Count one more load of a module's own registrations (#1606), as a reload of it does
 	 * (see {@link OwnershipManager#moduleLoadCount}).
 	 * @param {string} moduleID - The module's id.
+	 * @param {Set<string>|null} [files=null] - The files and folders a reload of a path runs again (#1449). Null for all.
 	 * @returns {void}
 	 * @public
 	 */
-	noteModuleLoad(moduleID) {
+	noteModuleLoad(moduleID, files = null) {
 		if (typeof moduleID !== "string" || moduleID === "") return;
-		MapMethods.set(this.moduleLoads, moduleID, (MapMethods.get(this.moduleLoads, moduleID) ?? 0) + 1);
+		const before = MapMethods.get(this.moduleLoads, moduleID);
+		const count = (before?.count ?? 0) + 1;
+		if (files === null) {
+			MapMethods.set(this.moduleLoads, moduleID, { count, whole: count, files: new Map() });
+			return;
+		}
+		const loads = before ?? { count, whole: 0, files: new Map() };
+		loads.count = count;
+		for (const file of setValues(files)) MapMethods.set(loads.files, file, count);
+		MapMethods.set(this.moduleLoads, moduleID, loads);
 	}
 
 	/**
@@ -1384,6 +1400,22 @@ export class OwnershipManager extends ComponentBase {
 	 */
 	getModulePaths(moduleID) {
 		return setToArray(MapMethods.get(this.moduleToPath, moduleID));
+	}
+
+	/**
+	 * The files the module's nodes that are on the api now were built from.
+	 * @param {string} moduleID - Module to query
+	 * @returns {string[]} The files' paths.
+	 * @public
+	 */
+	getModuleFiles(moduleID) {
+		const files = new Set();
+		const paths = this.getModulePaths(moduleID);
+		for (let index = 0; index < paths.length; index++) {
+			const file = ArrayMethods.find(this.getPathHistory(paths[index]), (entry) => entry.moduleID === moduleID)?.filePath;
+			if (typeof file === "string") SetMethods.add(files, file);
+		}
+		return setToArray(files);
 	}
 
 	/**

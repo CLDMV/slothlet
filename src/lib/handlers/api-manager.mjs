@@ -5175,89 +5175,26 @@ export class ApiManager extends ComponentBase {
 		//   The builder decides (4) as it places the entry and records the mount path itself on a node this hoists
 		//   (modes-processor's `hoistedOntoMount`); the node's recorded path is read here, so the tree and the recorded
 		//   path cannot disagree (#743).
-		if (!isFile && normalizedPath) {
-			const lastPart = StringMethods.includes(normalizedPath, ".") ? ArrayMethods.pop(splitText(normalizedPath, ".")) : normalizedPath;
-			if (lastPart && Objects.hasOwn(apiToMerge, lastPart)) {
-				const dupValue = apiToMerge[lastPart];
-				const dupType = typeof dupValue;
-				// dupValue from buildAPI is always a wrapper proxy (object/function); null and non-object arms unreachable.
-				/* v8 ignore else */
-				if (dupValue !== null && (dupType === "object" || dupType === "function")) {
-					// The builder recorded the mount path itself on a node it places for this hoist; any other node at
-					// the key keeps its own segment (a folder nested in the hoisted one, an entry from deeper down).
-					const dupWrapper = resolveWrapper(dupValue);
-					// dupValue from buildAPI is always a wrapper proxy; the optional arms are defensive.
-					const isDirectChild = dupWrapper?.____slothletInternal?.apiPath === effectivePath;
-
-					if (isDirectChild) {
-						// isDirectChild is true only when dupWrapper exists (its apiPath matched), so the FALSE arm is unreachable.
-						const dupChildKeys = dupWrapper
-							? filterList(Objects.keys(dupWrapper), (k) => !isFrameworkReservedKey(k))
-							: /* v8 ignore next */ Objects.keys(dupValue);
-
-						// Alone at the mounted folder's root, the duplicate is the whole mount: it is used as it is, so
-						// what its value answers (a getter reading a later write, a Proxy's trapped members) stays live
-						// instead of being copied key by key into a new object (#585 review).
-						const dupHasSiblings = ArrayMethods.some(Objects.keys(apiToMerge), (k) => k !== lastPart);
-						// A primitive default (`cfg/cfg.mjs` is `export default 42`) can't carry the other files of the
-						// folder as members: the mount holds it under `default` beside them, as the same folder in the base
-						// does (#1053).
-						const dupImpl = dupWrapper?.____slothletInternal?.impl;
-						if (this.#isPrimitiveEntry(dupImpl) && dupHasSiblings) {
-							apiToMerge = this.#primitiveMount(dupImpl, apiToMerge, lastPart);
-						} else if (this.#mountsSelfNamed(dupWrapper, dupHasSiblings)) {
-							// The duplicate value is a leaf with nothing to hoist (e.g. a single self-named
-							// exported function) — it already IS what belongs at the mount path. Rebuilding it
-							// as a fresh plain object below would silently drop its callable nature and impl
-							// (the leaf turns into `{}`), so use it directly instead. A sibling key alongside
-							// the leaf (another file at the mounted folder's root) rides along as a property
-							// on the leaf itself, mirroring the callable-namespace-with-children pattern this
-							// function already supports below.
-							const siblingKeys = filterList(Objects.keys(apiToMerge), (k) => k !== lastPart);
-							for (let ofIndex = 0, ofList = siblingKeys; ofIndex < ofList.length; ofIndex++) {
-								const k = ofList[ofIndex];
-								dupValue[k] = apiToMerge[k];
-							}
-							apiToMerge = dupValue;
-						} else {
-							// Hoist all children of the duplicate key up to the same level
-							const hoisted = {};
-							for (let ofIndex = 0, ofList = Objects.keys(apiToMerge); ofIndex < ofList.length; ofIndex++) {
-								const k = ofList[ofIndex];
-								if (k !== lastPart) hoisted[k] = apiToMerge[k];
-							}
-							// Spread the duplicate namespace's own keys (the wrapper's child cache or plain keys). A module's accessor is
-							// carried as the accessor it is, never run and kept as what it answered, as a fresh import runs no getter
-							// (#1469).
-							for (let ofIndex = 0, ofList = dupChildKeys; ofIndex < ofList.length; ofIndex++) {
-								const k = ofList[ofIndex];
-								// isDirectChild is true only when dupWrapper exists (its apiPath matched), so the dupValue[k] arm is unreachable.
-								/* v8 ignore next */
-								if (!dupWrapper) {
-									hoisted[k] = dupValue[k];
-									continue;
-								}
-								const held = Reflect.getOwnPropertyDescriptor(dupWrapper, k);
-								if (held !== undefined && !("value" in held)) {
-									const own =
-										dupImpl !== null && (typeof dupImpl === "object" || typeof dupImpl === "function")
-											? Reflect.getOwnPropertyDescriptor(dupImpl, k)
-											: undefined;
-									if (own !== undefined && !("value" in own)) Reflect.defineProperty(hoisted, k, own);
-									continue;
-								}
-								hoisted[k] = dupWrapper[k];
-							}
-							apiToMerge = hoisted;
-						}
-						this.slothlet.debug("api", {
-							key: "DEBUG_MODE_RULE_13_DEDUP_HOISTED_KEY",
-							lastPart,
-							newKeys: Objects.keys(apiToMerge)
-						});
-					}
-				}
+		const hoist = isFile || !normalizedPath ? null : this.#selfNamedEntry(apiToMerge, splitText(effectivePath, "."));
+		if (hoist !== null) {
+			if (hoist.primitive) {
+				apiToMerge = this.#primitiveMount(hoist.dup.____slothletInternal.impl, apiToMerge, hoist.last);
+			} else if (hoist.mountsDup) {
+				// Alone at the mounted folder's root, or with nothing to hoist (a self-named exported function), the entry's own
+				// node is the mount: what its value answers stays live, and it stays callable (#585 review). The other entries
+				// ride along as its members.
+				const dupValue = apiToMerge[hoist.last];
+				for (let ofIndex = 0; ofIndex < hoist.siblings.length; ofIndex++)
+					dupValue[hoist.siblings[ofIndex]] = apiToMerge[hoist.siblings[ofIndex]];
+				apiToMerge = dupValue;
+			} else {
+				apiToMerge = this.#hoistMembers(apiToMerge, hoist, hoist.dup.____slothletInternal.impl);
 			}
+			this.slothlet.debug("api", {
+				key: "DEBUG_MODE_RULE_13_DEDUP_HOISTED_KEY",
+				lastPart: hoist.last,
+				newKeys: Objects.keys(apiToMerge)
+			});
 		}
 
 		if (this.____config.debug?.api) {
@@ -7419,35 +7356,40 @@ export class ApiManager extends ComponentBase {
 				break;
 			}
 		}
+		const live = resolveWrapper(this.#memberAtPath(this.slothlet.api, concatLists(endpointParts, plan.target)));
+		// A node that stands for a value (an array, a Map, a class instance) can hold a folder's node on the value, not as a
+		// member of its own: replacing the value would drop it, so that level is built with its folders.
+		if (live && ArrayMethods.some(setToArray(plan.keep), (key) => this.#heldByValue(live, key))) {
+			plan = await cacheManager.planUnit(moduleID, segments, { wholeLevel: true });
+			if (plan === null) return false;
+		}
 		const targetParts = concatLists(endpointParts, plan.target);
 		let liveTarget = targetParts.length === 0 ? this.slothlet.api : this.#memberAtPath(this.slothlet.api, targetParts);
 		if (targetParts.length > 0 && !resolveWrapper(liveTarget)) return false;
 
+		// A build asks before it imports a file, and a lazy one of a folder imports none: it is refused here, so a reload that
+		// shutdown() overtook rejects in both modes (#2351).
+		if (this.slothlet._loadsRefused() === true) throw this.slothlet._loadRefusal();
+
+		// Only the files the rebuild runs again register their listeners and principals again, and only what their getters ran
+		// holds no more (#1606): what the module's other files registered and ran stays (#1449).
+		const files = this.#unitFiles(plan.structure, entry.folderPath);
 		// The reload starts a new generation for this module's loads (#1041).
 		this.slothlet[GENERATION_EPOCH] = (this.slothlet[GENERATION_EPOCH] ?? 0) + 1;
 		const ownership = this.slothlet.handlers.ownership;
+		ownership?.noteModuleLoad?.(moduleID, files);
 		const unitPath =
 			plan.target.length > 0 ? ArrayMethods.join(concatLists(endpointParts, [plan.target[0]]), ".") : atRoot ? "." : entry.endpoint;
 		const ownershipBefore = ownership?.snapshotStacks(unitPath) ?? null;
 		const cycle = setFrom([moduleID]);
 		const placement = this._foreignPlacement(cycle, ownershipBefore);
 
-		// Only the files the rebuild runs again register their listeners and principals again: the module's other files'
-		// stay (#1449).
-		const files = this.#unitFiles(plan.structure);
 		this.slothlet.handlers.eventManager?.onModuleReloaded?.(moduleID, files);
 
 		const freshApi = await cacheManager.rebuildCache(moduleID, { structure: plan.structure });
 		cacheManager.set(moduleID, { ...entry, timestamp: this.clock.now() });
 
-		try {
-			await this._restoreUnit(freshApi, plan, endpointParts, entry, moduleID, { reloadGroup: cycle, ownershipBefore, placement });
-		} catch (error) {
-			// A lazy node loads while the rebuild is applied. When the instance shut down first, that load is refused and there
-			// is no tree left to apply to: the reload resolves and runs no file (#2351). Any other failure rejects.
-			if (!this.slothlet._isLoadRefusal(error)) throw error;
-			return true;
-		}
+		await this._restoreUnit(freshApi, plan, endpointParts, entry, moduleID, { reloadGroup: cycle, ownershipBefore, placement });
 
 		if (ownershipBefore) ownership.restoreStacks(ownershipBefore, cycle);
 		// A member a "replace" add shadowed gets this reload's code only where the unit rebuilt it: the narrowed build holds
@@ -7459,15 +7401,34 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
-	 * The paths of every file a narrowed scan holds.
-	 * @param {{files: Array<{path: string}>, directories: Array<{children: object}>}} structure - The scan.
+	 * Whether a node's value holds a member the node does not hold itself.
+	 * @param {object} wrapper - The node's wrapper.
+	 * @param {string} key - The member.
+	 * @returns {boolean} Whether only the value holds it.
+	 * @private
+	 */
+	#heldByValue(wrapper, key) {
+		const own = Reflect.getOwnPropertyDescriptor(wrapper, key);
+		if (own !== undefined && "value" in own) return false;
+		const impl = wrapper.____slothletInternal.impl;
+		if (impl === null || (typeof impl !== "object" && typeof impl !== "function")) return false;
+		return Reflect.getOwnPropertyDescriptor(impl, key) !== undefined;
+	}
+
+	/**
+	 * The paths of every file a narrowed scan holds, and of the folders that hold them: a folder's node stands for the
+	 * folder, and holds what the folder's self-named file gives it.
+	 * @param {{files: Array<{path: string}>, directories: Array<{path: string, children: object}>}} structure - The scan.
+	 * @param {string} folder - The folder scanned.
 	 * @param {Set<string>} [into] - Where the paths are collected.
 	 * @returns {Set<string>} The paths.
 	 * @private
 	 */
-	#unitFiles(structure, into = new Set()) {
+	#unitFiles(structure, folder, into = new Set()) {
+		if (structure.files.length > 0) SetMethods.add(into, folder);
 		for (let index = 0; index < structure.files.length; index++) SetMethods.add(into, structure.files[index].path);
-		for (let index = 0; index < structure.directories.length; index++) this.#unitFiles(structure.directories[index].children, into);
+		for (let index = 0; index < structure.directories.length; index++)
+			this.#unitFiles(structure.directories[index].children, structure.directories[index].path, into);
 		return into;
 	}
 
@@ -7493,6 +7454,12 @@ export class ApiManager extends ComponentBase {
 			if (fresh === undefined) break;
 		}
 		if (plan.kind === "level" && atRoot && plan.target.length === 0) {
+			// The api's own function (one root file with a default function) brings its file's exports. A folder of the same name
+			// wins over one in a load, and the unit left that folder out: its node stays.
+			const keep = setToArray(plan.keep);
+			for (let index = 0; index < keep.length; index++)
+				if (freshApi !== null && freshApi !== undefined && Objects.hasOwn(freshApi, keep[index]))
+					Reflect.deleteProperty(freshApi, keep[index]);
 			// The root's own files: each root key the build made is put on the root, as a reload of the module does it.
 			await this._restoreApiTree(freshApi, ".", moduleID, entry.collisionMode, true, {
 				reloadGroup: scope.reloadGroup,
@@ -7507,76 +7474,46 @@ export class ApiManager extends ComponentBase {
 		const wrapper = resolveWrapper(existing);
 		if (!wrapper) return;
 		const path = ArrayMethods.join(targetParts, ".");
+		// What another module contributes to the node, or mounts inside it, stays: the function that decides it for a root key of
+		// a module's reload decides it here (#525, #530).
+		const contribution = this._rootKeyContribution(wrapper, path, scope.reloadGroup, scope.ownershipBefore, scope.placement);
+		if (contribution === "held") return;
 		const customProps = this._collectCustomProperties(existing, fresh);
 		const freshWrapper = resolveWrapper(fresh);
-		const isLazyFresh =
+		// A lazy node only this module contributes to is re-armed on the fresh build and loads at the next access: the reload
+		// waits for no file (#1449). The members the build left out (a subfolder's own) stay as they are. A node another module
+		// shares takes the rebuild member by member, and so does a frozen or sealed one, which cannot be reset in place
+		// (#1302): for these the fresh build loads while the reload runs.
+		if (
+			contribution === "own" &&
 			freshWrapper &&
 			freshWrapper.____slothletInternal.mode === "lazy" &&
 			!freshWrapper.____slothletInternal.state.materialized &&
-			typeof freshWrapper.____slothletInternal.materializeFunc === "function";
-		// A frozen or sealed node cannot be reset in place, so it takes the rebuild as eager mode applies it (#1302).
-		if (plan.kind === "folder" && isLazyFresh && Reflect.isExtensible(existing)) {
+			typeof freshWrapper.____slothletInternal.materializeFunc === "function" &&
+			Reflect.isExtensible(existing)
+		) {
 			wrapper.___resetLazy(
 				freshWrapper.____slothletInternal.materializeFunc,
 				freshWrapper.____slothletInternal.memberNames,
 				freshWrapper.____slothletInternal.entryFolders,
 				freshWrapper.____slothletInternal.soleEntry,
-				freshWrapper.____slothletInternal.selfFile
+				freshWrapper.____slothletInternal.selfFile,
+				plan.keep
 			);
 			freshWrapper.___invalidate();
 			// A callable node loads whatever the files give it now: a namespace takes the shell a fresh load builds (#1449).
 			if (wrapper.____slothletInternal.isCallable) wrapper.____slothletInternal.downgradeOnLoad = true;
 		} else {
-			// A lazy node the reload does not load: the reload resolves as next's does — the node re-arms here on
-			// the fresh build and loads at the next access, and the reload waits for no file (#1449). The members
-			// the build left out of the level (a subfolder's own) stay on the node as they are. A frozen or sealed
-			// node cannot be reset in place, so it takes the rebuild as eager mode applies it (#1302), and the
-			// fresh build that apply reads is materialized first, as on next — that load is the one the reload
-			// waits for.
-			let reArmed = false;
-			if (
-				freshWrapper &&
-				freshWrapper.____slothletInternal.mode === "lazy" &&
-				!freshWrapper.____slothletInternal.state.materialized &&
-				Reflect.isExtensible(existing)
-			) {
-				wrapper.___resetLazy(
-					freshWrapper.____slothletInternal.materializeFunc,
-					freshWrapper.____slothletInternal.memberNames,
-					freshWrapper.____slothletInternal.entryFolders,
-					freshWrapper.____slothletInternal.soleEntry,
-					freshWrapper.____slothletInternal.selfFile,
-					plan.keep
-				);
-				freshWrapper.___invalidate();
-				// A callable node loads whatever the files give it now: a namespace takes the shell a fresh load builds (#1449).
-				if (wrapper.____slothletInternal.isCallable) wrapper.____slothletInternal.downgradeOnLoad = true;
-				reArmed = true;
-			}
 			let impl = fresh;
 			// The member nodes the apply takes over and drops the file references of itself, when the impl is handed on as them.
 			let keptNodes = null;
-			if (freshWrapper && !reArmed) {
-				// The apply's fresh build is un-materialized exactly where the node could not be re-armed — a closed
-				// node, or a fresh build that is not an unloaded lazy one — and the closed node's apply reads the
-				// files as on next, so the load runs here, while the reload waits for it (#1302).
+			if (freshWrapper) {
 				if (freshWrapper.____slothletInternal.mode === "lazy" && !freshWrapper.____slothletInternal.state.materialized) {
 					await freshWrapper.___materialize();
 				}
-				impl = unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(freshWrapper);
-				// A function holds the members the node has beside it (a folder's files next to a self-named file's function) on
-				// a layer over it, as the build holds them, so the module's own function is not written to.
-				if (typeof impl === "function") {
-					let layer = null;
-					for (let ofIndex = 0, ofList = Objects.keys(freshWrapper); ofIndex < ofList.length; ofIndex++) {
-						const key = ofList[ofIndex];
-						if (SetMethods.has(ComponentBase.INTERNAL_KEYS, key) || Reflect.getOwnPropertyDescriptor(layer ?? impl, key)) continue;
-						const child = resolveWrapper(freshWrapper[key]);
-						layer ??= copyForComposition(impl, { addsMembers: true });
-						holdMember(layer, key, child ? unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(child) : freshWrapper[key]);
-					}
-					if (layer !== null) impl = layer;
-				} else if (
+				// A function comes with the members the node has beside it (a folder's files next to a self-named file's function).
+				impl = unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(freshWrapper, null, null, true);
+				if (
 					impl !== null &&
 					typeof impl === "object" &&
 					(Objects.getPrototypeOf(impl) === Objects.prototype || Objects.getPrototypeOf(impl) === null)
@@ -7588,8 +7525,7 @@ export class ApiManager extends ComponentBase {
 					for (let ofIndex = 0, ofList = Objects.keys(freshWrapper); ofIndex < ofList.length; ofIndex++) {
 						const key = ofList[ofIndex];
 						if (SetMethods.has(ComponentBase.INTERNAL_KEYS, key)) continue;
-						members[key] = freshWrapper[key];
-						const memberWrapper = resolveWrapper(members[key]);
+						const memberWrapper = this.#carryMember(members, freshWrapper, impl, key);
 						if (memberWrapper) SetMethods.add(memberNodes, memberWrapper);
 					}
 					impl = members;
@@ -7597,53 +7533,31 @@ export class ApiManager extends ComponentBase {
 				}
 				dropLeafFileRefsSubtree(freshWrapper, keptNodes);
 			}
-			// A node the reload re-armed takes no apply: its load is the next access's (#1449).
-			if (!reArmed) {
-				// A mount's own level takes what its folder named like the mount's last segment holds, as the add hoists it (Rule 13).
-				if (plan.kind === "level" && endpointParts.length > 0 && plan.target.length === 0 && impl && typeof impl === "object") {
-					const lastPart = endpointParts[endpointParts.length - 1];
-					const dup = Objects.hasOwn(impl, lastPart) ? resolveWrapper(impl[lastPart]) : null;
-					if (dup) {
-						const hoisted = {};
-						for (let ofIndex = 0, ofList = Objects.keys(impl); ofIndex < ofList.length; ofIndex++) {
-							if (ofList[ofIndex] !== lastPart) hoisted[ofList[ofIndex]] = impl[ofList[ofIndex]];
-						}
-						for (
-							let ofIndex = 0, ofList = filterList(Objects.keys(dup), (k) => !isFrameworkReservedKey(k));
-							ofIndex < ofList.length;
-							ofIndex++
-						) {
-							hoisted[ofList[ofIndex]] = dup[ofList[ofIndex]];
-						}
-						impl = hoisted;
-					}
-				}
-				const originalCollisionMode = wrapper.____slothletInternal.state.collisionMode;
-				wrapper.____slothletInternal.state.collisionMode = "replace";
-				try {
-					const previousImpl = wrapper.____slothletInternal.impl;
-					await this._applyScopedImpl(wrapper, path, impl, moduleID, {
-						forceReplace: true,
-						reloadGroup: scope.reloadGroup,
-						previousApi: typeof previousImpl === "function" ? previousImpl : undefined,
-						ownershipBefore: scope.ownershipBefore,
-						placement: scope.placement,
-						keep: plan.keep,
-						// The nodes the unit rebuilds stay the nodes: a reference held to one still reaches the reloaded node, in lazy mode too.
-						reuse: true,
-						unitReload: true
-					});
-				} finally {
-					wrapper.____slothletInternal.state.collisionMode = originalCollisionMode;
-				}
-				// A node that held a function and holds none now is a namespace (or an array): its proxy is the shell a fresh load
-				// builds it on, since a proxy's callability cannot change (#1449).
-				if (
-					wrapper.____slothletInternal.isCallable &&
-					!unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(wrapper.____slothletInternal.impl)
-				) {
-					wrapper.___downgradeToObjectProxy();
-				}
+			// A mount's own level takes what its folder named like the mount's last segment holds, as the add hoists it (Rule 13).
+			if (plan.kind === "level" && plan.target.length === 0)
+				impl = this.#hoistSelfNamed(impl, endpointParts, SetMethods.size(plan.keep) > 0).impl;
+			const originalCollisionMode = wrapper.____slothletInternal.state.collisionMode;
+			wrapper.____slothletInternal.state.collisionMode = "replace";
+			try {
+				const previousImpl = wrapper.____slothletInternal.impl;
+				await this._applyScopedImpl(wrapper, path, impl, moduleID, {
+					forceReplace: true,
+					reloadGroup: scope.reloadGroup,
+					previousApi: typeof previousImpl === "function" ? previousImpl : undefined,
+					ownershipBefore: scope.ownershipBefore,
+					placement: scope.placement,
+					keep: plan.keep,
+					// The nodes the unit rebuilds stay the nodes: a reference held to one still reaches the reloaded node, in lazy mode too.
+					reuse: true,
+					unitReload: true
+				});
+			} finally {
+				wrapper.____slothletInternal.state.collisionMode = originalCollisionMode;
+			}
+			// A node that held a function and holds none now is a namespace (or an array): its proxy is the shell a fresh load
+			// builds it on, since a proxy's callability cannot change (#1449).
+			if (wrapper.____slothletInternal.isCallable && !unifiedWrapperOwn.UnifiedWrapper._isCallableImpl(wrapper.____slothletInternal.impl)) {
+				wrapper.___downgradeToObjectProxy();
 			}
 		}
 		this._restoreCustomProperties(existing, customProps);
@@ -8618,6 +8532,14 @@ export class ApiManager extends ComponentBase {
 		// the reloaded module's content here stays shadowed, exactly as that add left it (#530).
 		if (placement == null ? undefined : SetMethods.has(placement.held, apiPath)) return;
 		const split = forceReplace ? this._partitionNamespaceChildren(wrapper, apiPath, reloadGroup, ownershipBefore, placement, keep) : null;
+		// A key the build brings to the level goes before the folders the build left out, where a load of the level lists it
+		// (#1449).
+		if (split && keep !== null) {
+			const brought = filterList(memberKeys(implForReload), (key) => !ArrayMethods.includes(split.keyOrder, key));
+			const firstKept = ArrayMethods.findIndex(split.keyOrder, (key) => SetMethods.has(keep, key));
+			if (firstKept !== -1)
+				split.keyOrder = concatLists(copyList(split.keyOrder, 0, firstKept), brought, copyList(split.keyOrder, firstKept));
+		}
 		const freshContribution = implForReload;
 		// A callable impl keeps its own properties and is applied as built; an object impl drops the
 		// keys set aside (implForReload is never null here — the caller checked the build).
@@ -8630,7 +8552,11 @@ export class ApiManager extends ComponentBase {
 						(k) => !(typeof k === "string" && Objects.getOwnPropertyDescriptor(implForReload, k).enumerable) && !Objects.hasOwn(wrapper, k)
 					)
 				: [];
-		const setsAside = !!split && (MapMethods.size(split.foreign) > 0 || MapMethods.size(split.shared) > 0);
+		// Copied only when it holds such a key: an array, a Map or an instance that holds none is applied as it is.
+		const setsAside =
+			!!split &&
+			typeof implForReload === "object" &&
+			ArrayMethods.some(memberKeys(implForReload), (k) => MapMethods.has(split.foreign, k) || MapMethods.has(split.shared, k));
 		if ((setsAside || unmerged.length > 0) && typeof implForReload === "object") {
 			const withoutSetAside = {};
 			for (let ofIndex = 0, ofList = memberKeys(implForReload); ofIndex < ofList.length; ofIndex++) {
@@ -9065,6 +8991,103 @@ export class ApiManager extends ComponentBase {
 	}
 
 	/**
+	 * Put a member of a rebuilt node on an object that hands the node's members on: a member node or a value as it is, a
+	 * module's accessor as the accessor the build holds, never run and kept as what it answered, so the getter runs again on
+	 * each read after the reload as it did before it (#1469).
+	 * @param {object} into - The object handed on.
+	 * @param {object} wrapper - The rebuilt node's wrapper.
+	 * @param {*} impl - The node's whole impl, as the build holds it.
+	 * @param {string} key - The member.
+	 * @returns {object|null} The member's node, or null when it is none.
+	 * @private
+	 */
+	#carryMember(into, wrapper, impl, key) {
+		const held = Reflect.getOwnPropertyDescriptor(wrapper, key);
+		if (held !== undefined && !("value" in held)) {
+			const own =
+				impl !== null && (typeof impl === "object" || typeof impl === "function") ? Reflect.getOwnPropertyDescriptor(impl, key) : undefined;
+			if (own !== undefined && !("value" in own)) Reflect.defineProperty(into, key, own);
+			return null;
+		}
+		into[key] = wrapper[key];
+		return resolveWrapper(into[key]);
+	}
+
+	/**
+	 * The entry of a module's build that stands for its mount (Rule 13, F08): the one named like the mount's last segment,
+	 * where the builder recorded the mount path itself on it. Any other node at the key keeps its own segment (#743). The add,
+	 * a reload of the module and a reload of a path all ask here.
+	 * @param {*} built - The module's build.
+	 * @param {string[]} parts - The mount path's segments, empty at the root.
+	 * @param {boolean} [leftOut=false] - Whether the mount has entries the build left out (a reload of a path, #1449).
+	 * @returns {{last: string, dup: object, siblings: string[], hasSiblings: boolean, primitive: boolean, mountsDup: boolean}|null}
+	 *   The entry's key and wrapper, the other entries' keys, whether the mount holds the entry's primitive under `default`,
+	 *   and whether the entry's own node is the mount; null when the build has no such entry.
+	 * @private
+	 */
+	#selfNamedEntry(built, parts, leftOut = false) {
+		const last = parts.length > 0 ? parts[parts.length - 1] : "";
+		if (!last || !built || (typeof built !== "object" && typeof built !== "function") || !Objects.hasOwn(built, last)) return null;
+		const dup = resolveWrapper(built[last]);
+		if (!dup || dup.____slothletInternal.apiPath !== ArrayMethods.join(parts, ".")) return null;
+		const siblings = filterList(Objects.keys(built), (key) => key !== last);
+		const hasSiblings = leftOut || siblings.length > 0;
+		return {
+			last,
+			dup,
+			siblings,
+			hasSiblings,
+			primitive: hasSiblings && this.#isPrimitiveEntry(dup.____slothletInternal.impl),
+			mountsDup: this.#mountsSelfNamed(dup, hasSiblings)
+		};
+	}
+
+	/**
+	 * A mount whose self-named entry is a namespace: the other entries, then the entry's own members.
+	 * @param {object} built - The module's build.
+	 * @param {{dup: object, siblings: string[]}} entry - What {@link ApiManager#selfNamedEntry} found.
+	 * @param {*} dupImpl - The entry's value, whose accessors are carried as accessors.
+	 * @returns {object} The mount.
+	 * @private
+	 */
+	#hoistMembers(built, entry, dupImpl) {
+		const hoisted = {};
+		for (let ofIndex = 0; ofIndex < entry.siblings.length; ofIndex++) hoisted[entry.siblings[ofIndex]] = built[entry.siblings[ofIndex]];
+		const members = filterList(Objects.keys(entry.dup), (key) => !isFrameworkReservedKey(key));
+		for (let ofIndex = 0; ofIndex < members.length; ofIndex++) this.#carryMember(hoisted, entry.dup, dupImpl, members[ofIndex]);
+		return hoisted;
+	}
+
+	/**
+	 * What a module's rebuild makes at its mount, with the entry named like the mount's last segment hoisted onto it as the
+	 * add hoists it (Rule 13, F08): `add("auth", v1/)` with `v1/auth.mjs` builds `{auth: {…}}` and mounts `{login, logout, …}`.
+	 * @param {*} impl - The rebuilt impl at the mount.
+	 * @param {string[]} parts - The mount path's segments, empty at the root.
+	 * @param {boolean} [leftOut=false] - Whether the mount has entries the build left out (a reload of a path, #1449).
+	 * @returns {{impl: *, dup: object|null, mountsDup: boolean}} The impl to mount, the self-named entry's wrapper, and whether
+	 *   the add mounted that entry's own node.
+	 * @private
+	 */
+	#hoistSelfNamed(impl, parts, leftOut = false) {
+		const entry = this.#selfNamedEntry(impl, parts, leftOut);
+		if (entry === null) return { impl, dup: null, mountsDup: false };
+		const { dup, last, siblings, hasSiblings, mountsDup } = entry;
+		if (entry.primitive) return { impl: this.#primitiveMount(dup.____slothletInternal.impl, impl, last), dup, mountsDup };
+		const dupImpl = unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(dup);
+		// Alone at the mount, the duplicate is the whole mount, as the initial add uses it: the node rebuilt from it fronts the
+		// module's own object (#746), so what the module's code puts in its export later is what the node answers. With no
+		// member to hoist it is the mount too, and the other entries are its members, as the add puts them on it.
+		if (!hasSiblings && dupImpl !== null && typeof dupImpl === "object") return { impl: dupImpl, dup, mountsDup };
+		if (mountsDup && dupImpl !== null && (typeof dupImpl === "object" || typeof dupImpl === "function")) {
+			const own = unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(dup, null, null, true);
+			const mount = siblings.length > 0 ? copyForComposition(own, { addsMembers: true }) : own;
+			for (let ofIndex = 0; ofIndex < siblings.length; ofIndex++) holdMember(mount, siblings[ofIndex], impl[siblings[ofIndex]]);
+			return { impl: mount, dup, mountsDup };
+		}
+		return { impl: this.#hoistMembers(impl, entry, dupImpl), dup, mountsDup };
+	}
+
+	/**
 	 * Restore API from fresh rebuild by updating existing wrapper.
 	 * For non-root endpoints, updates the wrapper's implementation without replacing structure.
 	 * For root endpoints, merges keys directly as addApiComponent does.
@@ -9349,59 +9372,10 @@ export class ApiManager extends ComponentBase {
 			// container path all read the shape it makes, or a mount the add hoisted onto itself (a
 			// self-named file's function, array, Map or instance) reads as an object the standing node
 			// cannot take and is rebuilt below, losing its place (#1935).
-			let dupWrapperForDedup = null;
-			// What the files make at the mount: the self-named entry's node when the add mounted that, else the build as
-			// it stands here.
-			let mountsDup = false;
-			if (parts.length > 0 && implForReload && typeof implForReload === "object") {
-				const lastEndpointPart = parts[parts.length - 1];
-				if (lastEndpointPart && Objects.hasOwn(implForReload, lastEndpointPart)) {
-					const dupValue = implForReload[lastEndpointPart];
-					dupWrapperForDedup = resolveWrapper(dupValue);
-					if (dupWrapperForDedup) {
-						// The duplicate's value as its build holds it: a module's accessor is carried as the accessor it is, never
-						// run and kept as what it answered, so the getter runs again on each read after the reload as it did
-						// before it (#1469).
-						const dupImpl = unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(dupWrapperForDedup);
-						const dupHasSiblings = ArrayMethods.some(Objects.keys(implForReload), (k) => k !== lastEndpointPart);
-						mountsDup = this.#mountsSelfNamed(dupWrapperForDedup, dupHasSiblings);
-						const dupValueHeld = dupWrapperForDedup.____slothletInternal.impl;
-						if (dupHasSiblings && this.#isPrimitiveEntry(dupValueHeld)) {
-							implForReload = this.#primitiveMount(dupValueHeld, implForReload, lastEndpointPart);
-						} else if (!dupHasSiblings && dupImpl !== null && typeof dupImpl === "object") {
-							// Alone at the mount, the duplicate is the whole mount, as the initial add uses it: the node rebuilt
-							// from it fronts the module's own object (#746), so what the module's code puts in its export later
-							// is what the node answers.
-							implForReload = dupImpl;
-						} else {
-							const hoisted = {};
-							for (let ofIndex = 0, ofList = Objects.keys(implForReload); ofIndex < ofList.length; ofIndex++) {
-								const k = ofList[ofIndex];
-								if (k !== lastEndpointPart) hoisted[k] = implForReload[k];
-							}
-							for (
-								let ofIndex = 0, ofList = filterList(Objects.keys(dupWrapperForDedup), (k) => !isFrameworkReservedKey(k));
-								ofIndex < ofList.length;
-								ofIndex++
-							) {
-								const k = ofList[ofIndex];
-								const held = Reflect.getOwnPropertyDescriptor(dupWrapperForDedup, k);
-								if (held !== undefined && !("value" in held)) {
-									// An accessor is carried as the module holds it, not read.
-									const own =
-										dupImpl !== null && (typeof dupImpl === "object" || typeof dupImpl === "function")
-											? Reflect.getOwnPropertyDescriptor(dupImpl, k)
-											: undefined;
-									if (own !== undefined && !("value" in own)) Reflect.defineProperty(hoisted, k, own);
-									continue;
-								}
-								hoisted[k] = dupWrapperForDedup[k];
-							}
-							implForReload = hoisted;
-						}
-					}
-				}
-			}
+			const hoisted = this.#hoistSelfNamed(implForReload, parts);
+			implForReload = hoisted.impl;
+			const dupWrapperForDedup = hoisted.dup;
+			const mountsDup = hoisted.mountsDup;
 
 			// The kind check reads what will stand on the mount, not the raw build (#1935).
 			const mountValue = mountsDup ? dupWrapperForDedup : implForReload;

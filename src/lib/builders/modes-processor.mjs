@@ -591,14 +591,64 @@ export class ModesProcessor extends ComponentBase {
 		let current = subDir;
 		let sourceName = subDir.name;
 		for (;;) {
-			const { files, directories } = current.children;
-			if (files.length !== 0 || directories.length !== 1) break;
-			const inner = directories[0];
-			if (sanitize.sanitizePropertyName(inner.name) !== name) break;
+			const inner = this.sameNamedInner(current, name);
+			if (inner === null) break;
 			sourceName = `${sourceName}/${inner.name}`;
 			current = inner;
 		}
 		return current === subDir ? subDir : { ...current, sourceName };
+	}
+
+	/**
+	 * The folder that is a folder's only entry and shares its name (Rule 22), which the build puts in its place.
+	 * @param {{name: string, children: {files: Array, directories: Array, leftOut?: string|false}}} dir - The folder's scan node.
+	 * @param {string} [name] - The key the folder takes.
+	 * @returns {object|null} The inner folder's scan node, or null when the folder is a level of its own.
+	 * @package
+	 */
+	sameNamedInner(dir, name = this.slothlet.helpers.sanitize.sanitizePropertyName(dir.name)) {
+		const { files, directories, leftOut } = dir.children;
+		if (files.length !== 0 || directories.length !== 1 || leftOut) return null;
+		return this.slothlet.helpers.sanitize.sanitizePropertyName(directories[0].name) === name ? directories[0] : null;
+	}
+
+	/**
+	 * Whether a file's exports are the members of the level it sits in, under no key of their own: a file named after the
+	 * folder (Rule 1), or an `addapi` file (Rule 11 with F01). The build asks it, and so does the plan of a path's reload.
+	 * @param {{name: string}} file - The file's scan entry.
+	 * @param {string|null} levelKey - The key of the level.
+	 * @returns {boolean} True when the level takes the file's exports as its own.
+	 * @package
+	 */
+	givesLevel(file, levelKey) {
+		const name = this.slothlet.helpers.sanitize.sanitizePropertyName(file.name);
+		return name === "addapi" || (!!levelKey && name === levelKey);
+	}
+
+	/**
+	 * Whether a level has a file that gives it its members (see {@link ModesProcessor#givesLevel}). Such a level is one node
+	 * made of the file and the folders beside it, so a reload of a path in it rebuilds the whole module (#1449).
+	 * @param {Array<{name: string}>} files - The level's files.
+	 * @param {string|null} levelKey - The key of the level.
+	 * @returns {boolean} True when one of the files does.
+	 * @package
+	 */
+	hasLevelFile(files, levelKey) {
+		return ArrayMethods.some(files, (file) => this.givesLevel(file, levelKey));
+	}
+
+	/**
+	 * Whether a folder's only entry is one file: the question every rule about a folder that IS its file asks (Rules 8, 10,
+	 * F05). A folder a reload of a path narrowed says when it holds more than the scan lists (`leftOut`, see `planUnit`),
+	 * so it builds as the whole folder does (#1449).
+	 * @param {{files: Array, directories: Array, leftOut?: string|false}|undefined} children - The folder's scan.
+	 * @param {boolean} [besideFolders=false] - Whether subfolders beside the file don't count: it is the only file.
+	 * @returns {boolean} True when the folder holds one file and nothing else.
+	 * @private
+	 */
+	#isOneFile(children, besideFolders = false) {
+		if (children?.files?.length !== 1) return false;
+		return besideFolders ? children.leftOut !== "files" : (children.directories?.length ?? 0) === 0 && !children.leftOut;
 	}
 
 	/**
@@ -623,11 +673,13 @@ export class ModesProcessor extends ComponentBase {
 		// A generic-named file is the folder's module only as its sole entry, as the materialization's
 		// single-file branch takes it: with a sibling file or a subfolder beside it, it is an ordinary
 		// member named after itself.
-		const soleFile = files.length === 1 && directories.length === 0;
+		const soleFile = this.#isOneFile(directory.children);
 		const fileNames = filterList(
-			mapList(files, (file) => sanitize.sanitizePropertyName(file.name)),
-			(name) =>
-				name !== ownName && name !== "addapi" && !(soleFile && SetMethods.has(GENERIC_FOLDER_FILE_NAMES, StringMethods.toLowerCase(name)))
+			mapList(
+				filterList(files, (file) => !this.givesLevel(file, ownName)),
+				(file) => sanitize.sanitizePropertyName(file.name)
+			),
+			(name) => !(soleFile && SetMethods.has(GENERIC_FOLDER_FILE_NAMES, StringMethods.toLowerCase(name)))
 		);
 		return concatLists(
 			fileNames,
@@ -651,10 +703,9 @@ export class ModesProcessor extends ComponentBase {
 	#folderSoleEntry(directory) {
 		const sanitize = this.slothlet.helpers.sanitize;
 		const ownName = sanitize.sanitizePropertyName(directory.name);
-		const { files, directories } = directory.children;
-		if (files.length !== 1 || directories.length !== 0) return null;
-		const name = sanitize.sanitizePropertyName(files[0].name);
-		if (name === ownName || name === "addapi") return null;
+		if (!this.#isOneFile(directory.children)) return null;
+		if (this.givesLevel(directory.children.files[0], ownName)) return null;
+		const name = sanitize.sanitizePropertyName(directory.children.files[0].name);
 		if (SetMethods.has(GENERIC_FOLDER_FILE_NAMES, StringMethods.toLowerCase(name))) return null;
 		return name;
 	}
@@ -672,12 +723,7 @@ export class ModesProcessor extends ComponentBase {
 	#folderSelfFile(directory) {
 		const sanitize = this.slothlet.helpers.sanitize;
 		const ownName = sanitize.sanitizePropertyName(directory.name);
-		const files = directory.children.files;
-		for (let index = 0; index < files.length; index++) {
-			const name = sanitize.sanitizePropertyName(files[index].name);
-			if (name === ownName || name === "addapi") return true;
-		}
-		return false;
+		return this.hasLevelFile(directory.children.files, ownName);
 	}
 
 	/**
@@ -980,8 +1026,8 @@ export class ModesProcessor extends ComponentBase {
 		const modes_moduleLoadPaths = (file) => {
 			const name = this.slothlet.helpers.sanitize.sanitizePropertyName(file.name);
 			const own = levelPath ? `${levelPath}.${name}` : name;
-			if (levelPath && (name === "addapi" || (categoryName && name === categoryName))) return [levelPath];
-			return levelPath && files.length === 1 ? [own, levelPath] : [own];
+			if (levelPath && this.givesLevel(file, categoryName)) return [levelPath];
+			return levelPath && this.#isOneFile({ files, leftOut: directory?.children?.leftOut }, true) ? [own, levelPath] : [own];
 		};
 		const modes_loadExports = async (file) => {
 			// Synthetic / in-memory leaf (#117): exports are supplied directly on the file
@@ -1086,8 +1132,7 @@ export class ModesProcessor extends ComponentBase {
 		// folder level (the mount root has no folder of its own), a disk file, and nothing else in the folder.
 		if (
 			categoryName &&
-			loadedModules.length === 1 &&
-			(directory?.children?.directories?.length ?? 0) === 0 &&
+			this.#isOneFile(directory?.children) &&
 			!loadedModules[0].file.synthetic &&
 			loadedModules[0].moduleName !== categoryName &&
 			typeof loadedModules[0].mod.default === "function"
@@ -2219,7 +2264,7 @@ export class ModesProcessor extends ComponentBase {
 					});
 					const subDirName = this.slothlet.helpers.sanitize.sanitizePropertyName(subDir.name);
 					// Check if this is a single-file folder that might need special handling
-					if (subDir.children.files.length === 1 && subDir.children.directories.length === 0) {
+					if (this.#isOneFile(subDir.children)) {
 						const file = subDir.children.files[0];
 						const moduleName = this.slothlet.helpers.sanitize.sanitizePropertyName(file.name);
 						const isGeneric = SetMethods.has(GENERIC_FOLDER_FILE_NAMES, StringMethods.toLowerCase(moduleName));
@@ -2996,10 +3041,7 @@ export class ModesProcessor extends ComponentBase {
 			//       we want children to be 'lookup.config.X', not 'lookup.config.config.X'
 			// So we strip the last segment: 'lookup.config' → 'lookup'
 			const parentPrefix = StringMethods.includes(apiPath, ".") ? ArrayMethods.join(copyList(splitText(apiPath, "."), 0, -1), ".") : "";
-			// The wrapper's construction below reads dir.children.directories unguarded (#folderMemberNames) before this
-			// can run, so the [] arm is unreachable.
-			const subDirs = /* v8 ignore next */ dir.children.directories || [];
-			if (dir.children.files.length === 1 && subDirs.length === 0) {
+			if (this.#isOneFile(dir.children)) {
 				const file = dir.children.files[0];
 				// A folder's only file named `addapi` is its self-named file (Rule 11 with F01; see processFiles).
 				const fileName = this.slothlet.helpers.sanitize.sanitizePropertyName(file.name);
@@ -3280,15 +3322,11 @@ export class ModesProcessor extends ComponentBase {
 			// the hoist, turning the folder wrapper into just that subdirectory wrapper.
 			// An `addapi` file in a folder with no self-named file is that folder's self-named file (Rule 11
 			// with F01; see processFiles), so it counts as one here too.
-			const _fileNames = mapList(dir.children.files, (f) => this.slothlet.helpers.sanitize.sanitizePropertyName(f.name));
 			// So is a folder's only entry when processFiles composed it as the folder's file module (F05: a default-export
 			// function, whatever the file is called).
 			const _hasCategoryFile =
-				(typeof _fileNames === "string"
-					? StringMethods.includes(_fileNames, categoryName)
-					: ArrayMethods.includes(_fileNames, categoryName)) ||
-				(typeof _fileNames === "string" ? StringMethods.includes(_fileNames, "addapi") : ArrayMethods.includes(_fileNames, "addapi")) ||
-				(_fileNames.length === 1 && subDirs.length === 0 && WeakMapMethods.has(this.#folderModuleValues, materialized[categoryName]));
+				this.hasLevelFile(dir.children.files, categoryName) ||
+				(this.#isOneFile(dir.children) && WeakMapMethods.has(this.#folderModuleValues, materialized[categoryName]));
 			// The hoist turns the folder into the self-named FILE's module (Rule 8: a default export becomes
 			// the folder, the other files its properties; a single named object export likewise). The value
 			// under the folder's own name can also be a NAMED export of that file that shares the name (Rule 1
@@ -3458,7 +3496,7 @@ export class ModesProcessor extends ComponentBase {
 					// module's own wrapper is not handed on as the folder's value: the folder's node would hold that node
 					// inside itself, and one call would run the hooks of both. The same holds for a folder's only file composed
 					// as its self-named file (F05) with no other export: the folder is the function itself.
-					if ((attachedKeys.length > 0 || _fileNames.length === 1) && typeof nestedImpl === "function") {
+					if ((attachedKeys.length > 0 || dir.children.files.length === 1) && typeof nestedImpl === "function") {
 						const composed = unifiedWrapperOwn.UnifiedWrapper._extractFullImpl(nestedW);
 						this.#carryWrapperChildren(nestedW, composed);
 						this.#refuseThenableValue(composed, apiPath);

@@ -1568,7 +1568,7 @@ function noteAnswerNode(wrapper, prop, node) {
 	// the getter holds now is another's (see recordWithoutStanding).
 	const permissionManager = wrapper.____slothlet?.handlers?.permissionManager;
 	if (permissionManager?.unreadModuleGeneration !== undefined && typeof wrapper.____slothletInternal?.moduleID === "string")
-		held.____slothletInternal.unreadGeneration = permissionManager.unreadModuleGeneration(wrapper.____slothletInternal.moduleID);
+		held.____slothletInternal.unreadGeneration = permissionManager.unreadModuleGeneration(wrapper.____slothletInternal.moduleID, wrapper);
 	wrapper.____slothlet?.handlers?.permissionManager?.unreadGettersAnswered?.(wrapper.____slothletInternal?.moduleID);
 	let records = WeakMapMethods.get(ANSWER_RECORDS, wrapper);
 	if (records === undefined) {

@@ -294,10 +294,10 @@ const LAYOUTS = [
 		stale: { "f.q": "q1" }
 	},
 	{
-		id: "L9 an api.add mount (Rule 13 same-named child)",
+		id: "L9 an api.add mount (Rule 13 same-named folder)",
 		before: {
 			"info.mjs": esm('export function info() { return "i1"; }'),
-			"m/m.mjs": esm('export function nested() { return "n1"; }'),
+			"m/nested.mjs": esm('export function nested() { return "n1"; }'),
 			"other/o.mjs": esm('export function o() { return "o1"; }')
 		},
 		after: { "info.mjs": esm('export function info() { return "i2"; }') },
@@ -305,7 +305,7 @@ const LAYOUTS = [
 		path: "info",
 		mountOnly: true,
 		observe: ["info", "nested", "other"],
-		reread: ["info.mjs", "m/m.mjs"],
+		reread: ["info.mjs", "m/nested.mjs"],
 		same: ["other", "other.o"],
 		stale: { "other.o": "o1" }
 	}
@@ -483,12 +483,12 @@ for (const { config, name } of CONFIGS.filter(({ config }) => config.mode === "l
 			return { api, root };
 		}
 
-		it("runs no file and resolves when shutdown() overtakes it", async () => {
+		it("runs no file and rejects when shutdown() overtakes it", async () => {
 			const { api } = await build();
-			const reloading = api.slothlet.api.reload("d1.a");
+			const reloading = expect(api.slothlet.api.reload("d1.a")).rejects.toMatchObject({ code: "INSTANCE_SHUT_DOWN" });
 			await api.slothlet.shutdown();
 			globalThis[COUNTER] = {};
-			await expect(reloading).resolves.toBeUndefined();
+			await reloading;
 			for (let turn = 0; turn < 100; turn++) await new Promise((resolve) => setImmediate(resolve));
 			expect(globalThis[COUNTER]).toEqual({});
 		});

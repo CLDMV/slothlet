@@ -212,7 +212,7 @@ function recordWithoutStanding(wrapper) {
 				permissionManager?.unreadModuleGeneration !== undefined &&
 				typeof internal.unreadGeneration === "number" &&
 				typeof parent.____slothletInternal?.moduleID === "string" &&
-				permissionManager.unreadModuleGeneration(parent.____slothletInternal.moduleID) !== internal.unreadGeneration
+				permissionManager.unreadModuleGeneration(parent.____slothletInternal.moduleID, parent) !== internal.unreadGeneration
 			)
 				return true;
 		}
