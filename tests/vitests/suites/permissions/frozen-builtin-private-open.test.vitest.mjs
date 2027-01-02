@@ -26,7 +26,7 @@
  * never opened. The same walk runs at an `api.add`, so a module added after the open crashed the composition the
  * same way. The rows pin: the open resolves on every mode and runtime, the owner reads what it held, a guest's read
  * of the member is refused, a member whose value is an object opens with none of the module's code run (the walk
- * lists the value's accessor without running it), and the same shape composes through `api.add`.
+ * reads the value without running its accessor), and the same shape composes through `api.add`.
  *
  * @module tests/vitests/suites/permissions/frozen-builtin-private-open
  */
@@ -49,7 +49,7 @@ value._key = "K";
 Object.freeze(value);
 export default value;
 `,
-	"api/nested.mjs": `const value = { held: "H", _priv: { get boom() { throw new Error("walked"); } } };
+	"api/nested.mjs": `const value = { held: "H", _priv: { inner: "V", get boom() { throw new Error("walked"); } } };
 export default value;
 `,
 	"extra/frozen-add.mjs": `const value = new Map([["b", 2]]);
@@ -64,7 +64,7 @@ export const stamp = () => self.later.frozenAdd._stamp;
 export const key = () => self.map._key;
 export const held = () => self.plain._key;
 export const laterStamp = () => self.later.frozenAdd._stamp;
-export const priv = () => self.nested._priv;
+export const privInner = () => self.nested._priv.inner;
 `,
 	"guest/look.mjs": `import { self } from "@cldmv/slothlet/runtime";
 export const readKey = () => self.map._key;
@@ -133,13 +133,12 @@ describe.each([
 
 	it("a private member holding an object opens, and the walk runs none of the module's code", async () => {
 		const api = await openApi();
-		// The getter throws if anything runs it, so the open resolving is the pin: the walk listed the
-		// member's value without running its accessor. What another module's read of the member answers is
-		// the wrapper's own handout deciding (an object-valued member is handed out as the node standing for
-		// it, whose members decide at their own paths), and an accessor run a host-side look at the read value
-		// makes is refused with no caller — the wrapper's own answering either way, not the walk, and not this
-		// issue's shape.
-		expect(await api.own.priv(), "the owner reads the member's own object").toBeTypeOf("object");
+		// The getter throws if anything runs it, so the open resolving is the pin: the walk read the member's
+		// value from the node without running its accessor, and stopped there — beneath a member whose read it
+		// refused it neither enumerates nor reads. The owner's own read of the object's data member answers
+		// through the module; the api hands the test no value to inspect (a host-side look at the read value
+		// runs the wrapper's gated answering with no caller, which is not this issue's shape).
+		expect(await api.own.privInner(), "the owner reads the data member the object holds").toBe("V");
 	});
 
 	it("a module of the same shape added after the open composes, and its member stays held", async () => {
