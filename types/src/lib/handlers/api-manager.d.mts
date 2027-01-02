@@ -1228,6 +1228,29 @@ export class ApiManager extends ComponentBase {
      */
     private _reloadByApiPath;
     /**
+     * Reload a path that lies inside one module by rebuilding what a normal load of that path builds (#1449): the folder at
+     * the path, or for a file the files of its folder, and nothing else. What the rebuild makes of those files is applied
+     * to the nodes already there, so the nodes outside it are left as they are.
+     * @param {string} apiPath - The path being reloaded.
+     * @param {{ids: string[], by: string}} match - What `_matchAffectedCaches` found.
+     * @returns {Promise<boolean>} True when the path was reloaded this way; false when the whole module has to be (the path
+     *   is the module's mount, a module is not a scan of a folder, or the node to rebuild is not there to apply to).
+     * @private
+     */
+    private _reloadPathUnit;
+    /**
+     * Put what a unit's rebuild made onto the nodes already on the api (#1449).
+     * @param {*} freshApi - The module's rebuilt api (its narrowed scan, built as the module is).
+     * @param {{kind: string, target: string[], keep: Set<string>}} plan - The unit.
+     * @param {string[]} endpointParts - The module's mount path.
+     * @param {object} entry - The module's cache entry.
+     * @param {string} moduleID - The module.
+     * @param {object} scope - Reload scope (`reloadGroup`, `ownershipBefore`, `placement`).
+     * @returns {Promise<void>}
+     * @private
+     */
+    private _restoreUnit;
+    /**
      * Find all cache entries that need to be rebuilt for a given API path.
      *
      * Resolution order:
@@ -1242,6 +1265,15 @@ export class ApiManager extends ComponentBase {
      * @private
      */
     private _findAffectedCaches;
+    /**
+     * {@link ApiManager#_findAffectedCaches}, with how the path matched: `by` is `"parent"` when the path lies inside one
+     * module (the module's scope covers it), and otherwise the path names a module's mount, mounts below it, or a path
+     * modules registered (`"base"`, `"exact"`, `"children"`, `"ownership"`, `"none"`).
+     * @param {string} apiPath - The API path to find caches for
+     * @returns {{ids: string[], by: string}} The moduleIDs to reload and how they matched.
+     * @private
+     */
+    private _matchAffectedCaches;
     /**
      * Carry what code wrote into an api tree at runtime (`self.x = …`, a member the host set on the api, a value written
      * over a module's member) into a copy of the tree built from the same modules for a run (see `Slothlet#buildCopy`),
@@ -1341,6 +1373,9 @@ export class ApiManager extends ComponentBase {
      *   stacks from before the rebuild (null when ownership tracking is off).
      * @param {{ held: Set<string>, mounts: string[] }} [scope.placement] - Other modules' mounts, and the ones that replaced what was there
      *   (from `_foreignPlacement`).
+     * @param {Set<string>|null} [scope.keep] - Keys of this level a reload of a path does not rebuild (#1449): set aside whole.
+     * @param {boolean} [scope.reuse=false] - Reuse the child nodes already there, in lazy mode too (a reload of a path, #1449).
+     * @param {boolean} [scope.unitReload=false] - True for a reload of a path: a node of a file it no longer finds is taken off as a removal.
      * @returns {Promise<void>}
      * @private
      */
@@ -1397,6 +1432,7 @@ export class ApiManager extends ComponentBase {
      * @param {Set<string>} reloadGroup - moduleIDs being rebuilt at this endpoint in this cycle.
      * @param {?Map<string, Array<{entry: Object, isMergeLoss: boolean}>>} ownershipBefore - Ownership stacks
      *   from before the rebuild.
+     * @param {Set<string>|null} [keep=null] - Keys a unit reload does not rebuild (#1449): set aside whole.
      * @param {{ held: Set<string>, mounts: string[] }} [placement] - Other modules' mounts, and the ones that replaced what was there. A
      *   child another module replaced is kept whole; a child with another module mounted inside it is
      *   rebuilt level by level (#530).

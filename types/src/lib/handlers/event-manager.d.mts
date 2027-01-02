@@ -157,10 +157,13 @@ export class EventManager extends ComponentBase {
      * reloaded module registers its listeners again and, in the same order, gets the same ids — which
      * is what lets a strategy-held envelope reach them.
      * @param {string} moduleID - The reloaded module's id.
+     * @param {Set<string>|null} [files=null] - The files a reload of a path runs again (#1449): only the subscriptions made
+     *   by code of those files are dropped, since the module's other files do not run again to register them. Null drops
+     *   every one of the module's.
      * @returns {void}
      * @internal
      */
-    onModuleReloaded(moduleID: string): void;
+    onModuleReloaded(moduleID: string, files?: Set<string> | null): void;
     /**
      * Resolve the delivery level a given subscriber identity WOULD be granted for an event, WITHOUT
      * subscribing. Host-only (gated like `rules.*` by the built-in `slothlet.event.**` deny), because
