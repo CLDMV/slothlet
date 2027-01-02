@@ -1541,10 +1541,18 @@ export function MaterializeLayer(Base) {
 			static _cloneImpl(value) {
 				// A node's own proxy is used as it is (#1394): the stored member fronts the node, so a read or
 				// a write through it answers as the same access on the node would, the node's own traps deciding — a
-				// held node delegates to the node it holds (see the traps' delegation). Adoption skips a proxy impl
+				// held node delegates to the node it holds (see the traps' delegation). A function node's proxy is
+				// kept the same way (#2363): a callable node's proxy is a function-target proxy, and layering it
+				// here would put a shell over the node, whose member writes and closes would land on the shell and
+				// never reach the node the key stands for. Adoption skips a proxy impl
 				// (see ___adoptImplChildren), so nothing walks or empties the node it fronts, and the snapshot below
 				// never flattens a node front into a disconnected copy of its members.
-				if (value && typeof value === "object" && util.types.isProxy(value) && resolveWrapper(value)?.____slothletInternal.proxy === value)
+				if (
+					value &&
+					(typeof value === "object" || typeof value === "function") &&
+					util.types.isProxy(value) &&
+					resolveWrapper(value)?.____slothletInternal.proxy === value
+				)
 					return value;
 				// A slothlet wrapper proxy (from api.add()) is snapshotted into a plain object, so adoption's deletes
 				// never reach the source tree through its deleteProperty trap.
