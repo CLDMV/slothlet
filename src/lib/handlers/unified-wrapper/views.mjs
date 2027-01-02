@@ -28,8 +28,9 @@ import { segmentsOf } from "#helpers/segments";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { util, EventEmitter } from "#helpers/platform";
-import { isCompositionLayer, isRevokedProxy, layerUnderlying, VALUE_REVOKED } from "#helpers/composition";
+import { copySourceOf, isCompositionLayer, isRevokedProxy, layerUnderlying, VALUE_REVOKED } from "#helpers/composition";
 import { SlothletError } from "#errors";
+import { dataName } from "#helpers/builtin-forms";
 import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper";
 import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
 import { ownDerive, ownReaction, pinnedThen } from "#helpers/promise-context";
@@ -56,6 +57,7 @@ import {
 	PrototypeFunctions,
 	Reflect,
 	RegExpMethods,
+	Set,
 	setFrom,
 	SetMethods,
 	setValues,
@@ -208,6 +210,9 @@ let runtime_unwrapClassInstance,
 	inspectHookReceiver,
 	inspectOwnHook,
 	inspectLabel,
+	isNodeAsk,
+	forNodeAlone,
+	rootPrintShown,
 	FRAMEWORK_VIEW_TARGETS,
 	COMMON_READERS,
 	TYPED_ARRAY_READERS,
@@ -2400,6 +2405,8 @@ function selfView(node, reader, from = null, access = null) {
 		brandRoute
 	);
 	WeakMapMethods.set(byReader, reader, view);
+	const print = WeakMapMethods.get(VIEW_PRINTS, node);
+	if (print !== undefined) WeakMapMethods.set(VIEW_PRINTS, view, print);
 	WeakMapMethods.set(SELF_VIEW_NODES, view, held);
 	WeakMapMethods.set(SELF_VIEW_READERS, view, reader);
 	// The framework treats the view as the node it stands for (metadata, hooks, permissions), and a view of a
@@ -2701,6 +2708,14 @@ function selfRootView(slothlet, reader) {
 		() => root
 	);
 	WeakMapMethods.set(byReader, reader, view);
+	WeakMapMethods.set(VIEW_PRINTS, view, {
+		__proto__: null,
+		node: () => null,
+		names: () => [root],
+		shown: (up) => rootPrintShown(slothlet, up),
+		reader,
+		ceiling: null
+	});
 	return view;
 }
 
@@ -3433,6 +3448,253 @@ function namedFunction(fn) {
 }
 
 /**
+ * How each view a module holds of a node, or of the api root, shows itself as part of a print already under way.
+ *
+ * A print a module makes is walked by Node: the view's inspect hook answers an object of the members its reader may read,
+ * and each member that is a node shows itself the same way when Node reaches it. The way from the value printed down to the
+ * member is a {@link PrintStep} chain those objects carry, and nothing else holds it: it belongs to that one print, is
+ * never read by another, and goes with it. A member that leads back to a value on the way answers the very object Node is
+ * walking for it, which Node marks `[Circular *n]`, as it marks a plain object met again.
+ * @type {WeakMap<object, {node: Function, names: Function, shown: Function, reader: object, ceiling: object|null}>}
+ * @private
+ */
+const VIEW_PRINTS = new WeakMap();
+
+/**
+ * One value on the way from the value printed to the member being shown.
+ * @typedef {object} PrintStep
+ * @property {Array<*>} keys - What the value is known by (see {@link nodePrintKeys}), its node first.
+ * @property {*} shown - The object Node walks for it.
+ * @property {boolean} again - Whether the value was on the way already, shown again for a reader the rules may refuse.
+ * @property {PrintStep|null} up - The step above.
+ * @property {Map<*, {shown: *, inner: object|null, print: object|null}>} made - What this print has shown so far, by the
+ *   keys of what it shows; every step of the one print holds the same map, and nothing else does.
+ */
+
+/**
+ * A step of a print, above everything it is about to show.
+ * @param {Array<*>} keys - What the value is known by.
+ * @param {PrintStep|null} up - The step above, null where the print starts.
+ * @param {boolean} [again] - Whether the value was on the way already.
+ * @returns {PrintStep} The step.
+ * @internal
+ */
+function printStep(keys, up, again = false) {
+	return { __proto__: null, keys, shown: null, again, up, made: up === null ? new Map() : up.made };
+}
+
+/**
+ * Set what a step shows, and keep it for the rest of the print: plain JavaScript numbers an object once, so the same value
+ * met elsewhere in the print is the same object to Node.
+ * @param {PrintStep} step - The step.
+ * @param {*} shown - The object Node walks for it.
+ * @param {object|null} [inner] - The node's wrapper, null for a value that is no node.
+ * @param {object|null} [print] - The view's entry in {@link VIEW_PRINTS}, null for a value that is no node.
+ * @returns {*} `shown`.
+ * @internal
+ */
+function stepShown(step, shown, inner = null, print = null) {
+	step.shown = shown;
+	const entry = { __proto__: null, shown, inner, print };
+	for (let index = 0; index < step.keys.length; index++) {
+		if (!MapMethods.has(step.made, step.keys[index])) MapMethods.set(step.made, step.keys[index], entry);
+	}
+	return shown;
+}
+
+/**
+ * What the print has shown for the same value before, for a reader no rule could refuse anything at either place: the two
+ * showings are then the same. Asked anew at every repeat.
+ * @param {PrintStep} up - The step the member is held by.
+ * @param {Array<*>} keys - What the member is known by.
+ * @param {object|null} inner - The member's wrapper, null for a value that is no node.
+ * @param {object|null} print - The member's entry in {@link VIEW_PRINTS}, null for a value that is no node.
+ * @returns {*} The object shown before, undefined when there is none to show again.
+ * @private
+ */
+function shownBefore(up, keys, inner, print) {
+	for (let index = 0; index < keys.length; index++) {
+		if (keys[index] === null || keys[index] === undefined) continue;
+		const entry = MapMethods.get(up.made, keys[index]);
+		if (entry === undefined) continue;
+		if (entry.inner !== null && printMayBeRefused(entry.inner, entry.print)) return undefined;
+		return inner !== null && printMayBeRefused(inner, print) ? undefined : entry.shown;
+	}
+	return undefined;
+}
+
+/**
+ * What a node is known by in a print: the node, and the module's own object it stands for. Two nodes can stand for one
+ * object (`o.kid.up = o` gives `o.kid.up` a node of its own), and plain JavaScript marks the object.
+ * @param {object} inner - The node's wrapper.
+ * @returns {Array<*>} The keys.
+ * @private
+ */
+function nodePrintKeys(inner) {
+	const { impl, sourceValue, proxy } = inner.____slothletInternal;
+	const keys = [inner];
+	for (
+		let index = 0, held = [impl, underlyingValue(proxy), resourceBehind(proxy), sourceValue, underlyingValue(sourceValue)];
+		index < held.length;
+		index++
+	) {
+		const value = held[index];
+		if (value === null || (typeof value !== "object" && typeof value !== "function") || ArrayMethods.includes(keys, value)) continue;
+		listPush(keys, value);
+		// The object a build's copy, or a run's own copy, was made from.
+		const source = copySourceOf(value) ?? builtinOrigin(value);
+		if (source !== undefined) listPush(keys, source);
+	}
+	return keys;
+}
+
+/**
+ * Whether the rules could refuse the view's reader, or the code printing now, a read of the node or beneath it.
+ * @param {object} inner - The node's wrapper.
+ * @param {object} print - The view's entry in {@link VIEW_PRINTS}.
+ * @returns {boolean} True when some read could be refused.
+ * @private
+ */
+function printMayBeRefused(inner, print) {
+	const slothlet = inner.____slothlet;
+	const permissionManager = slothlet.handlers?.permissionManager;
+	if (!permissionManager?.isEnabled?.()) return false;
+	const live = selfModuleReader(slothlet);
+	const readers = concatLists(
+		concatLists([print.reader], identityCeilings({ currentWrapper: print.reader, ceiling: print.ceiling })),
+		live === null ? [] : concatLists([live], selfModuleCeilings(slothlet, live))
+	);
+	const path = String(inner.____slothletInternal.apiPath ?? "");
+	for (let index = 0; index < readers.length; index++) {
+		const internal = readers[index]?.____slothletInternal;
+		// Code the live runtime could not attribute is held to the rules, with no module to name.
+		if (!internal || permissionManager.readMayRefuseBeneath(String(internal.apiPath ?? ""), path)) return true;
+	}
+	return false;
+}
+
+/**
+ * A member's place in a print: an object Node asks when it reaches the member, which answers what is shown then.
+ * @param {function(): *} show - Gives what is shown.
+ * @returns {object} The place.
+ * @private
+ */
+function printPlace(show) {
+	const place = Objects.create(null);
+	Reflect.defineProperty(place, INSPECT_CUSTOM, { __proto__: null, value: show });
+	return place;
+}
+
+/**
+ * A member as a print under way shows it. One that leads back to a value on the way is the object Node is walking for that
+ * value. That is told to a reader only where the mark says no more than the members would: the member is the very node
+ * already being shown, or no rule could refuse the reader anything at the member's own path. Otherwise its members are
+ * shown as that path's rules let them be read, once, and a further repeat by its form alone, so the print ends.
+ * @param {*} value - The member, as the reader's read handed it.
+ * @param {PrintStep} up - The step the member is held by.
+ * @returns {*} What the print holds for it.
+ * @private
+ */
+function printMember(value, up) {
+	if (value === null || (typeof value !== "object" && typeof value !== "function")) return value;
+	const print = WeakMapMethods.get(VIEW_PRINTS, value);
+	const inner = print === undefined ? null : print.node();
+	const keys =
+		print === undefined ? [underlyingValue(value), resourceBehind(value)] : inner === null ? print.names() : nodePrintKeys(inner);
+	let first = null;
+	let same = null;
+	let again = false;
+	for (let step = up; step !== null; step = step.up) {
+		if (inner !== null && step.keys[0] === inner) same = step;
+		for (let index = 0; index < keys.length; index++) {
+			if (keys[index] === null || keys[index] === undefined || !ArrayMethods.includes(step.keys, keys[index])) continue;
+			first = step;
+			again ||= step.again;
+			break;
+		}
+	}
+	if (first !== null) {
+		if (inner === null || !printMayBeRefused(inner, print)) return printPlace(() => first.shown);
+		if (same !== null) return printPlace(() => same.shown);
+		if (again) return inspectLabel(typeof value === "function" ? "[Function]" : Arrays.isArray(value) ? "[Array]" : "[Object]");
+	}
+	if (print === undefined && !printsAsContainer(value)) return value;
+	// Asked when Node reaches the member: what it was shown as before, in a member walked meanwhile, is known only then.
+	return printPlace(
+		() =>
+			shownBefore(up, keys, inner, print ?? null) ??
+			(print === undefined ? containerPrintShown(value, up) : print.shown(up, first !== null))
+	);
+}
+
+/**
+ * Whether a value that is no node is a container Node walks member by member with nothing of its own deciding how it
+ * prints: a `Map`, a `Set`, an array or a plain object, with no inspect hook.
+ * @param {*} value - The value.
+ * @returns {boolean} True for such a container.
+ * @private
+ */
+function printsAsContainer(value) {
+	if (value === null || typeof value !== "object" || util.types.isProxy(value) || resolveWrapper(value) !== null) return false;
+	if (INSPECT_CUSTOM in value) return false;
+	if (Arrays.isArray(value) || util.types.isMap(value) || util.types.isSet(value)) return true;
+	const proto = Reflect.getPrototypeOf(value);
+	return proto === null || proto === Objects.prototype;
+}
+
+/**
+ * A container of the module's own as a print under way shows it: the container itself when it holds only primitives, and
+ * otherwise a copy of its kind whose members each keep their place in the print, so one that leads back is marked.
+ * @param {object} held - The container (see {@link printsAsContainer}).
+ * @param {PrintStep|null} up - The step above.
+ * @param {object|null} [proto] - The prototype the copy shows; the container's own when left out.
+ * @returns {object} What Node walks.
+ * @private
+ */
+function containerPrintShown(held, up, proto = Reflect.getPrototypeOf(held)) {
+	const step = printStep([held], up);
+	let changed = false;
+	const place = (value) => {
+		const shown = printMember(value, step);
+		if (shown !== value) changed = true;
+		return shown;
+	};
+	let copy;
+	if (util.types.isMap(held)) {
+		copy = new Map();
+		MapMethods.forEach(held, (value, key) => MapMethods.set(copy, place(key), place(value)));
+	} else if (util.types.isSet(held)) {
+		copy = new Set();
+		SetMethods.forEach(held, (value) => SetMethods.add(copy, place(value)));
+	} else copy = Arrays.isArray(held) ? [] : {};
+	for (let index = 0, keys = Reflect.ownKeys(held); index < keys.length; index++) {
+		const key = keys[index];
+		const descriptor = Reflect.getOwnPropertyDescriptor(held, key);
+		if (Arrays.isArray(held) && key === "length") {
+			copy.length = descriptor.value;
+			continue;
+		}
+		const { get, set, enumerable } = descriptor;
+		Reflect.defineProperty(
+			copy,
+			key,
+			"value" in descriptor
+				? {
+						__proto__: null,
+						value: key === "constructor" ? descriptor.value : place(descriptor.value),
+						writable: true,
+						enumerable,
+						configurable: true
+					}
+				: { __proto__: null, get: get && (() => place(Reflect.apply(get, held, []))), set, enumerable, configurable: true }
+		);
+	}
+	if (!changed && proto === Reflect.getPrototypeOf(held)) return stepShown(step, held);
+	if (proto !== Reflect.getPrototypeOf(copy)) Reflect.setPrototypeOf(copy, proto);
+	return stepShown(step, copy);
+}
+
+/**
  * Build (or reuse) the view of a child wrapper that remembers who read it.
  *
  * Only `apply`, `construct`, and `get` are trapped; every other operation falls through to the child
@@ -3527,25 +3789,25 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 	let view = null;
 	// `util.inspect` describes a proxy by its target, without its traps: the shadow describes what the reader can
 	// read of the child instead, member by member through the view, leaving out what it may not read.
-	const shown = (bare = false) => {
-		// A stand-in kept from before its folder loaded shows the node it stands for once that node has loaded
-		// (#1400): its reads answer the node at its path, and so does its print — its own impl stays empty until
-		// it is retired, and the print of that would be the empty shell.
-		let shownChild = child;
-		let shownInner = inner;
-		{
-			const chain = WeakMapMethods.get(WAITING_CHAINS, child);
-			const standIn = inner?.____slothletInternal;
-			if (chain !== undefined && standIn.impl === null && standIn.mode === "lazy" && !standIn.state.materialized) {
-				const node = standInNode(inner, chain);
-				const atInner = node === null || node === undefined ? null : resolveWrapper(node);
-				const atImpl = atInner?.____slothletInternal.impl;
-				if (atInner !== null && atImpl !== null && atImpl !== undefined) {
-					shownChild = node;
-					shownInner = atInner;
-				}
-			}
+	// A stand-in kept from before its folder loaded shows the node it stands for once that node has loaded
+	// (#1400): its reads answer the node at its path, and so does its print — its own impl stays empty until
+	// it is retired, and the print of that would be the empty shell.
+	const shownNode = () => {
+		const chain = WeakMapMethods.get(WAITING_CHAINS, child);
+		const standIn = inner?.____slothletInternal;
+		if (chain !== undefined && standIn.impl === null && standIn.mode === "lazy" && !standIn.state.materialized) {
+			const node = standInNode(inner, chain);
+			const atInner = node === null || node === undefined ? null : resolveWrapper(node);
+			const atImpl = atInner?.____slothletInternal.impl;
+			if (atInner !== null && atImpl !== null && atImpl !== undefined) return node;
 		}
+		return child;
+	};
+	// `step` is the view's step in the print under way (see VIEW_PRINTS), null for a showing that is part of none.
+	const shown = (bare = false, step = null) => {
+		const shownChild = shownNode();
+		const shownInner = shownChild === child ? inner : resolveWrapper(shownChild);
+		const placed = (key, value) => (step === null || key === "constructor" ? value : printMember(value, step));
 		// One member of the members object, read through the view: an accessor is shown as one, read through the
 		// view only when inspect is asked to read getters; a hidden member stays hidden, shown only when inspect is
 		// asked for those; a member the reader may not read is left out.
@@ -3556,15 +3818,15 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 				if (!descriptor) {
 					// A member the view reads but does not describe (a lazy node's prototype accessors keep to the impl,
 					// which the view does not mirror as descriptors) is shown as the read hands it, under the same gate.
-					const read = view[key];
+					const read = placed(key, view[key]);
 					if (read === undefined) return;
 					Reflect.defineProperty(target, key, { __proto__: null, value: read, writable: true, enumerable: true, configurable: true });
 					return;
 				}
 				const member =
 					"value" in descriptor
-						? { __proto__: null, value: view[key], writable: true }
-						: { get: descriptor.get && (() => view[key]), set: descriptor.set && ((next) => (view[key] = next)) };
+						? { __proto__: null, value: placed(key, view[key]), writable: true }
+						: { get: descriptor.get && (() => placed(key, view[key])), set: descriptor.set && ((next) => (view[key] = next)) };
 				Reflect.defineProperty(target, key, { __proto__: null, ...member, enumerable: descriptor.enumerable, configurable: true });
 			} catch (error) {
 				if (error?.code !== "PERMISSION_DENIED") throw error;
@@ -3622,6 +3884,7 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 			if (key === util.inspect.custom || (Arrays.isArray(child) && key === "length")) continue;
 			shownMember(out, key);
 		}
+		if (Arrays.isArray(out) && Arrays.isArray(impl)) out.length = impl.length;
 		// A built-in keeps its state in prototype accessors (`URL`'s `href`, `origin`, …), which plain JS prints —
 		// the members the reader may read are the prototype's own enumerable ones beside the value's own (#1401).
 		// A class's methods are not enumerable, so a plain class still shows only what it holds of its own.
@@ -3657,7 +3920,13 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 				// reader's rules gate it as a read (#1400).
 				if (!("get" in protoDescriptor || "set" in protoDescriptor)) continue;
 				try {
-					Reflect.defineProperty(out, key, { __proto__: null, value: view[key], writable: true, enumerable: true, configurable: true });
+					Reflect.defineProperty(out, key, {
+						__proto__: null,
+						value: placed(key, view[key]),
+						writable: true,
+						enumerable: true,
+						configurable: true
+					});
 				} catch (error) {
 					if (error?.code !== "PERMISSION_DENIED") throw error;
 					memberRefused = true;
@@ -3752,6 +4021,34 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 				ceiling,
 				context: shownInner.____slothlet.contextManager?.tryGetContext?.()?.context ?? null
 			}).allowed;
+		// A `Map` or `Set` is walked as one, its entries each at their place in the print; any other built-in is Node's to
+		// format as it is. Made once, so the built-in reached again is the object Node is walking.
+		let builtin = null;
+		const builtinShown = (held, proto) => {
+			builtin ??= util.types.isMap(held) || util.types.isSet(held) ? containerPrintShown(held, step, proto) : held;
+			return builtin;
+		};
+		// A hook that answers the value it ran on has the value printed as it is with no hook run again, which is the
+		// members object itself; a hook the value holds as a listed member is listed with them.
+		const answeredItself = (hook, held) => {
+			if (engineValue) {
+				if (Arrays.isArray(held)) return out;
+				if (!util.types.isMap(held) && !util.types.isSet(held)) return undefined;
+				const bareProto = Objects.create(Reflect.getPrototypeOf(held));
+				Reflect.defineProperty(bareProto, INSPECT_CUSTOM, { __proto__: null, value: undefined, configurable: true });
+				return builtinShown(held, bareProto);
+			}
+			if (Reflect.getOwnPropertyDescriptor(shownChild, INSPECT_CUSTOM)?.enumerable) {
+				const name = dataName(hook);
+				const listed = {
+					[name]() {
+						return this;
+					}
+				}[name];
+				Reflect.defineProperty(out, INSPECT_CUSTOM, { __proto__: null, value: listed, enumerable: true, configurable: true });
+			}
+			return out;
+		};
 		Reflect.defineProperty(hookProto, util.inspect.custom, {
 			__proto__: null,
 			value: function (depth, options, inspect = util.inspect) {
@@ -3769,13 +4066,33 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 							enforceCodeMember(shownInner, hook, null);
 							if (engineValue && memberRefused) return out;
 							const receiver = inspectHookReceiver(shownInner, hook);
-							return shownInner.___runAccessor(() => inspectOwnHook(shownInner, hook, receiver, arguments), undefined, [], true);
+							if (step === null)
+								return shownInner.___runAccessor(() => inspectOwnHook(shownInner, hook, receiver, arguments), undefined, [], true);
+							let itself;
+							const note = (held) => {
+								itself = answeredItself(hook, held);
+							};
+							const answer = shownInner.___runAccessor(
+								() => inspectOwnHook(shownInner, hook, receiver, arguments, note),
+								undefined,
+								[],
+								true
+							);
+							// A hook of a class instance answers the instance, which reaches here as the reader's own view of it.
+							if (itself === undefined && answer !== null && (typeof answer === "object" || typeof answer === "function")) {
+								const held = underlyingValue(answer);
+								if (ArrayMethods.includes(step.keys, held)) note(held);
+							}
+							if (itself !== undefined) return itself;
+							return printMember(answer, step);
 						}
 						// A built-in of the engine's own prints as Node formats the value (#1401), as plain JS
 						// prints it, for a reader that may read it; any other value, or a reader refused the node or a
 						// member of it, is shown member by member, as the reader's rules let it read (#1400).
 						if (engineValue && nodeReadable() && !memberRefused) {
-							return inspect(impl, options);
+							if (step === null) return inspect(impl, options);
+							// An array's members are the ones shown: a node each, where the array itself holds the module's objects.
+							return Arrays.isArray(impl) ? out : builtinShown(impl);
 						}
 						return out;
 					});
@@ -3791,15 +4108,23 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		Reflect.setPrototypeOf(out, hookProto);
 		return out;
 	};
+	// A node the closing closed prints wrapped, as Node shows a hook-less proxy's target (#1192) — over what the
+	// reader may read of it, member by member, as before; the child's own shell is not this reader's.
+	const formed = (step) => (Reflect.isExtensible(child) ? shown(false, step) : new NativeProxy(shown(true, step), {}));
+	// The view as part of a print under way: `up` is the step above it, null where the print meets it first.
+	const printShown = (up, again = false) => {
+		const node = resolveWrapper(shownNode()) ?? inner;
+		const step = printStep(nodePrintKeys(node), up, again);
+		return stepShown(step, formed(step), node, WeakMapMethods.get(VIEW_PRINTS, view));
+	};
 	Reflect.defineProperty(shadow, util.inspect.custom, {
 		__proto__: null,
-		// Called by hand, with none of inspect's arguments, it shows the node as `util.inspect` would. A node
-		// the closing closed prints wrapped, as Node shows a hook-less proxy's target (#1192) — over what the
-		// reader may read of it, member by member, as before; the child's own shell is not this reader's.
+		// Node formats what the hook answers inside the print it is making. Called by hand, with none of inspect's
+		// arguments, it shows the node as `util.inspect` would.
 		value: (depth, options, inspect = util.inspect) =>
-			Reflect.isExtensible(child)
-				? inspect(shown(), depth === undefined ? { ...options } : { ...options, depth })
-				: inspect(new NativeProxy(shown(true), {}), depth === undefined ? { ...options } : { ...options, depth }),
+			isNodeAsk(inspect)
+				? forNodeAlone(printShown(null))
+				: inspect(formed(null), depth === undefined ? { ...options } : { ...options, depth }),
 		configurable: true
 	});
 	// What the view hands out for a member it read: terminal data read-gated against the reader, a child node as its
@@ -4279,6 +4604,13 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 	if (gated !== true) WeakSetMethods.add(GUARD_VIEWS, view);
 	WeakSetMethods.add(capturedViewSet, view);
 	WeakMapMethods.set(capturedViewNodes, view, child);
+	WeakMapMethods.set(VIEW_PRINTS, view, {
+		__proto__: null,
+		node: () => resolveWrapper(shownNode()) ?? inner,
+		shown: printShown,
+		reader: capturedCaller,
+		ceiling
+	});
 	return view;
 }
 
@@ -4454,6 +4786,7 @@ export function ViewsLayer(Base) {
 					sameStandingValue: standsForSameValue,
 					protocolSymbols: PROTOCOL_SYMBOLS
 				});
+				Base.define("print", { member: printMember, step: printStep, stepShown });
 				Base.define("self", {
 					reader: selfReader,
 					moduleReader: selfModuleReader,
@@ -4555,6 +4888,9 @@ export function ViewsLayer(Base) {
 					CROSSINGS = methods.membrane.CROSSINGS;
 					hostHandedOf = methods.membrane.hostHandedOf;
 					INSPECT_CUSTOM = methods.membrane.INSPECT_CUSTOM;
+					isNodeAsk = methods.membrane.isNodeAsk;
+					forNodeAlone = methods.membrane.forNodeAlone;
+					rootPrintShown = methods.root.printShown;
 					crossTo = methods.membrane.crossTo;
 					frontingNodeNow = methods.membrane.frontingNodeNow;
 					knownPrototype = methods.membrane.knownPrototype;

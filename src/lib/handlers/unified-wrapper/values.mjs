@@ -154,6 +154,8 @@ let trustedRootOwn,
 	hasOwn,
 	SELF_VIEW_NODES,
 	INSPECT_CUSTOM,
+	isNodeAsk,
+	forNodeAlone,
 	PROTOTYPE_HANDLE_READER,
 	SELF_MEMBER_VIEWS,
 	NODE_MEMBER,
@@ -3511,10 +3513,12 @@ function engineMembersShown(wrapper, impl) {
  * @param {Function} hook - The hook.
  * @param {*} receiver - What `this` is in it.
  * @param {Array<*>} args - The hook's arguments.
+ * @param {function(object): *} [answeredItself] - What a module is shown when the hook answers the value it ran on,
+ *   handed that value: a print that walks the node's members itself shows them (see `printShown` in `views`).
  * @returns {*} What is shown.
  * @private
  */
-function ownHookShown(wrapper, hook, receiver, args) {
+function ownHookShown(wrapper, hook, receiver, args, answeredItself) {
 	const internal = wrapper.____slothletInternal;
 	// A reader refused a member of one of the engine's own values is shown the members its rules let it read, whatever
 	// the value's own hook would print: the built-in's hook prints the state it holds, the refused member among it.
@@ -3537,6 +3541,8 @@ function ownHookShown(wrapper, hook, receiver, args) {
 			result === underlying ||
 			((typeof result === "object" || typeof result === "function") && resolveWrapper(result) === wrapper)
 		) {
+			const itself = answeredItself?.(underlying);
+			if (itself !== undefined) return itself;
 			if (underlying !== null && typeof underlying === "object" && !util.types.isProxy(underlying)) {
 				if (isEngineValue(underlying)) {
 					// A reader refused a member of the value is shown the members its rules let it read, as the engine's print
@@ -3545,18 +3551,20 @@ function ownHookShown(wrapper, hook, receiver, args) {
 					if (engineShown.refused) return engineShown.shown;
 					// A value that carries the engine's prototype without its brand cannot be printed by the engine; it is shown as members.
 					try {
-						return (typeof args[2] === "function" ? args[2] : util.inspect)(underlying, args[1]);
+						// At the depth left to it, where the options carry the depth the whole print was asked for.
+						const options = args[0] === undefined ? args[1] : { ...args[1], depth: args[0] };
+						return (typeof args[2] === "function" ? args[2] : util.inspect)(underlying, options);
 					} catch {
 						// Falls through to the node below.
 					}
 				} else if (isClassInstance(underlying)) {
 					const instanceMembers = wrapper.___inspectMembers();
-					// Printed here, as text: an object on the class's prototype handed back would be taken for a value
-					// to hand out, and shown as the node it fronts, where plain JS names the class.
-					return (typeof args[2] === "function" ? args[2] : util.inspect)(
-						stableShown(underlying, instanceMembers, () => membersOnInstance(instanceMembers, underlying)),
-						args[1]
-					);
+					const shownInstance = stableShown(underlying, instanceMembers, () => membersOnInstance(instanceMembers, underlying));
+					// Node walks it inside the print it is making, so a member that leads back is marked (#2035). Whoever else asks
+					// is given text: an object on the class's prototype handed back would be taken for a value to hand out, and
+					// shown as the node it fronts, where plain JS names the class.
+					if (isNodeAsk(args[2])) return forNodeAlone(shownInstance);
+					return (typeof args[2] === "function" ? args[2] : util.inspect)(shownInstance, args[1]);
 				}
 			}
 			result = internal.proxy;
@@ -4299,6 +4307,8 @@ export function ValuesLayer(Base) {
 					functionOf = methods.function.of;
 					SELF_MEMBER_VIEWS = methods.views.SELF_MEMBER_VIEWS;
 					SELF_VIEW_NODES = methods.views.SELF_VIEW_NODES;
+					isNodeAsk = methods.membrane.isNodeAsk;
+					forNodeAlone = methods.membrane.forNodeAlone;
 					ANY_MEMBER_SEGMENT = methods.membrane.ANY_MEMBER_SEGMENT;
 					CROSSING_ORIGINS = methods.membrane.CROSSING_ORIGINS;
 					CROSSINGS = methods.membrane.CROSSINGS;

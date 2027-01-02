@@ -3851,18 +3851,81 @@ function crossAssertWrite(state, prop, change) {
 	for (const writer of setValues(writers)) slothlet.handlers.apiManager.assertOwnedWrite(parts, writer);
 }
 
+/** The `inspect` Node hands a hook it asks, found on the first ask (see {@link isNodeAsk}). @type {Function|null} */
+let NODE_INSPECT = null;
+
+/**
+ * Whether an inspect hook is asked by Node's own `util.inspect`, which formats what the hook answers inside the print it is
+ * making: the `inspect` it hands is the function Node hands every hook. Any other caller (a formatter with an `inspect` of
+ * its own, code calling the hook by hand) is handed text, or what its own `inspect` makes.
+ * @param {*} inspect - The hook's third argument.
+ * @returns {boolean} True for Node's ask.
+ * @internal
+ */
+function isNodeAsk(inspect) {
+	if (typeof inspect !== "function") return false;
+	if (NODE_INSPECT === null) {
+		const probe = Objects.create(null);
+		Reflect.defineProperty(probe, INSPECT_CUSTOM, {
+			__proto__: null,
+			value: (depth, options, own) => {
+				NODE_INSPECT = own;
+				return "";
+			}
+		});
+		util.inspect(probe);
+	}
+	return inspect === NODE_INSPECT;
+}
+
+/**
+ * The traps of a {@link forNodeAlone} value: whoever holds it finds nothing in it and changes nothing.
+ * @type {ProxyHandler<object>}
+ * @private
+ */
+const NODE_ALONE_HANDLER = Objects.freeze({
+	__proto__: null,
+	get: () => undefined,
+	has: () => false,
+	ownKeys: () => [],
+	getOwnPropertyDescriptor: () => undefined,
+	getPrototypeOf: () => null,
+	set: () => false,
+	defineProperty: () => false,
+	deleteProperty: () => false,
+	setPrototypeOf: () => false,
+	preventExtensions: () => false
+});
+
+/**
+ * A value for Node's `util.inspect` alone: what an inspect hook answers with for Node to format inside the print it is
+ * making, so the print keeps its own record of what it is walking (its `[Circular *n]` marks), its depth and its line
+ * breaking. Node reads a Proxy's target without its traps, and so finds the value; code that called the hook by hand
+ * holds a Proxy it can take nothing from.
+ * @param {*} value - What Node is to format.
+ * @returns {object} The Proxy.
+ * @internal
+ */
+function forNodeAlone(value) {
+	const target = Objects.create(null);
+	Reflect.defineProperty(target, INSPECT_CUSTOM, { __proto__: null, value: () => value, configurable: true });
+	return new NativeProxy(target, NODE_ALONE_HANDLER);
+}
+
 /**
  * What `util.inspect` prints for a crossing view: the value behind it, printed by slothlet's own inspector, so a view
  * shows as the value does in a log. `util.inspect` calls it with the view as `this`. Nothing of the value is handed to
- * the reader but the text. Null where there is no inspector (a browser).
+ * the reader but the text: Node formats the value itself ({@link forNodeAlone}). Null where there is no inspector (a
+ * browser).
  * @type {Function|null}
  * @private
  */
 const CROSSING_INSPECT = isNode
-	? function slothlet_crossInspect(depth, options) {
+	? function slothlet_crossInspect(depth, options, inspect) {
 			const state = WeakMapMethods.get(CROSSINGS, this);
 			if (!state) return this;
 			const behind = WeakMapMethods.get(STAND_IN_RECORDS, state.original)?.original ?? runtime_unwrapClassInstance(state.original);
+			if (isNodeAsk(inspect)) return forNodeAlone(behind);
 			return util.inspect(behind, { ...options, depth: typeof depth === "number" ? depth : (options?.depth ?? 2) });
 		}
 	: null;
@@ -4126,6 +4189,8 @@ export function MembraneLayer(Base) {
 				Base.define("membrane", {
 					reconcileMade,
 					runMirrored,
+					isNodeAsk,
+					forNodeAlone,
 					INSPECT_CUSTOM,
 					SEALED_SHELL_READER,
 					behindGivenView,

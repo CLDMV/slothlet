@@ -118,6 +118,11 @@ let trustedRootOwn,
 	inspectSafe,
 	inspectStable,
 	inspectForm,
+	isNodeAsk,
+	forNodeAlone,
+	printMember,
+	printStep,
+	stepShown,
 	UnifiedWrapper,
 	resolveWrapper,
 	behindGivenView,
@@ -837,10 +842,12 @@ function rootMemberShown(value, args, slothlet) {
  * function's form beside them, a label that runs nothing.
  * @param {object} slothlet - The instance.
  * @param {Array<*>} args - The hook's arguments (`depth`, `options`, `inspect`).
+ * @param {object|null} [step] - The root's step in the print a module is making (see `VIEW_PRINTS` in `views`), whose
+ *   `shown` is set to what is answered; null when the root is part of none.
  * @returns {*} What is shown.
  * @private
  */
-function rootInspectShown(slothlet, args) {
+function rootInspectShown(slothlet, args, step = null) {
 	// A module is shown the root as its own view of it reads it, and the module's code by its form (as a node shows it),
 	// so the hook, which a read of the root hands out, gives the module nothing it could not read.
 	const reader = selfModuleReader(slothlet);
@@ -855,13 +862,16 @@ function rootInspectShown(slothlet, args) {
 			// from the cache (#1275) — where the members object itself would be held by the form that carries it, and no
 			// ask would ever compare equal to the last.
 			const isRoot = member === root || member === slothlet.boundApi;
-			shown[key] = isRoot ? root : reader ? rootMemberShown(member, args, slothlet) : member;
+			const showing = isRoot ? root : reader ? rootMemberShown(member, args, slothlet) : member;
+			shown[key] = step === null ? showing : printMember(showing, step);
 		} catch (error) {
 			if (error?.code !== "PERMISSION_DENIED") throw error;
 		}
 	}
 	const api = slothlet.api;
-	if (typeof api !== "function") return inspectStable(root, shown, (members) => members);
+	// A module's print is held by nothing once it is made: what it holds is what that reader could read then.
+	const held = reader ? (_, members, make) => make(members) : inspectStable;
+	if (typeof api !== "function") return held(root, shown, (members) => members);
 	const shownImpl = isCompositionLayer(api) ? layerUnderlying(api) : api;
 	const label = codeLabel(shownImpl);
 	if (Objects.keys(shown).length === 0) return label;
@@ -871,7 +881,19 @@ function rootInspectShown(slothlet, args) {
 	// which the render walking it holds in its seen-set, so the engine marks the repeat where plain JS marks it
 	// (#1306). Composed, the label and members printed the whole root a second time under the member that reaches
 	// it, where plain JS opens with `<ref *1>` and marks each repeat (#1275).
-	return inspectStable(root, shown, (members) => inspectForm(shownImpl, members));
+	return held(root, shown, (members) => inspectForm(shownImpl, members));
+}
+
+/**
+ * The api root as part of a print a module is making (see `VIEW_PRINTS` in `views`).
+ * @param {object} slothlet - The instance.
+ * @param {object|null} up - The step above the root, null where the print meets the root first.
+ * @returns {*} What Node walks for the root.
+ * @internal
+ */
+function rootPrintShown(slothlet, up) {
+	const step = printStep([slothlet.boundApi], up);
+	return stepShown(step, rootInspectShown(slothlet, [], step));
 }
 
 /**
@@ -886,6 +908,7 @@ function defineRootInspect(slothlet, target) {
 	Objects.defineProperty(target, util.inspect.custom, {
 		__proto__: null,
 		value: registerInspectHook(function (...args) {
+			if (selfModuleReader(slothlet) && isNodeAsk(args[2])) return forNodeAlone(rootPrintShown(slothlet, null));
 			return rootInspectShown(slothlet, args);
 		}),
 		writable: false,
@@ -1681,6 +1704,7 @@ export function RootLayer(Base) {
 					behindPinnedCode,
 					pinsAsCode,
 					gate: rootGate,
+					printShown: rootPrintShown,
 					fileOf: rootFileOf,
 					noteRootFile,
 					proxy: rootProxy,
@@ -1728,6 +1752,11 @@ export function RootLayer(Base) {
 					PINNED_CODE_MEMBERS = methods.views.PINNED_CODE_MEMBERS;
 					selfModuleReader = methods.self.moduleReader;
 					selfRootView = methods.self.rootView;
+					isNodeAsk = methods.membrane.isNodeAsk;
+					forNodeAlone = methods.membrane.forNodeAlone;
+					printMember = methods.print.member;
+					printStep = methods.print.step;
+					stepShown = methods.print.stepShown;
 					rootViewWriter = methods.self.rootViewWriter;
 					unwrapSelfView = methods.views.unwrapSelfView;
 					unwrapStoredView = methods.views.unwrapStoredView;
