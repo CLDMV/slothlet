@@ -19,8 +19,8 @@
  * Printing the plain Proxy reads its target and handler directly and runs no trap, so the host's `util.inspect`
  * shows that print, followed by the members the node holds beside the Proxy — none of its traps, a hook-bearing
  * target's hook running once as the plain print runs it, an array target and an added module's node alike (#2084). A member read still
- * runs the `get` trap the plain read runs, and a module's ask is answered as next answers it, the gated walk
- * asking the Proxy for its symbol (#2084). The trap record the Proxy keeps is the oracle, beside the printed
+ * runs the `get` trap the plain read runs, and a module's ask takes the gated walk, which
+ * asks the Proxy for its symbol (#2084). The trap record the Proxy keeps is the oracle, beside the printed
  * text. The rows run in eager/lazy × async/live × precise/fast and with permissions off.
  * @module tests/vitests/suites/unified-wrapper/inspect-proxy-no-symbol-get
  */
@@ -250,7 +250,7 @@ describe.each(CONFIGS.concat(OFF_CONFIGS))(
 			expect(nodeLog.slice(start), `traps during the print in a run (${label})`).toEqual([]);
 		});
 
-		it("a module's print runs the walk and asks the Proxy for its symbol, as next answers it (#2084)", async () => {
+		it("a module's print runs the walk and asks the Proxy for its symbol (#2084)", async () => {
 			api = await slothlet(options);
 			const shown = await api.reader.showModule();
 			expect(shown.text, `module print (${label})`).toContain("a: 1");

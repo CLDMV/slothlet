@@ -1140,6 +1140,18 @@ function ownStandIns(maker, owner, value, made) {
 }
 
 /**
+ * Whether a value was handed to a module from outside it, so it is not the module's own code or data: a view of a
+ * value the module was given, or a value written or passed in to it.
+ * @param {object} maker - The module's record.
+ * @param {object|Function} value - The value.
+ * @returns {boolean} Whether it was handed in.
+ * @private
+ */
+function handedToModule(maker, value) {
+	return WeakMapMethods.has(INBOUND_VIEWS, value) || WeakSetMethods.has(maker.handedIn, value);
+}
+
+/**
  * {@link handOut} for an object or function, without noting where its stand-in goes.
  * @param {object} maker - The module's record.
  * @param {object} owner - The wrapper a new stand-in runs as.
@@ -1160,12 +1172,7 @@ function handOutValue(maker, owner, value) {
 	// deciding each write when it is made, which a holder reading it through `self` gets as reading it would (#667).
 	const prototype = typeof value === "object" ? prototypeHandedTo(value, SEALED_SHELL_READER, owner.____slothlet) : value;
 	if (prototype !== value) return prototype;
-	if (
-		isSlothletValue(value) ||
-		WeakSetMethods.has(INTRINSICS, engineOf(value)) ||
-		isSharedValue(value) ||
-		WeakSetMethods.has(maker.handedIn, value)
-	)
+	if (isSlothletValue(value) || WeakSetMethods.has(INTRINSICS, engineOf(value)) || isSharedValue(value) || handedToModule(maker, value))
 		return value;
 	// A prototype of a class the module exports is handed out as it is (#597).
 	if (WeakSetMethods.has(maker.exposed, value)) return value;
@@ -4157,7 +4164,8 @@ export function MembraneLayer(Base) {
 					asOneModule,
 					crossTo,
 					ANY_MEMBER_SEGMENT,
-					memberPathOf
+					memberPathOf,
+					handedToModule
 				});
 				Base.define("given", { asIs: givenAsIs, member: givenMember, viewOn: givenViewOn });
 				Base.linkLayer(this, (methods, registered) => {

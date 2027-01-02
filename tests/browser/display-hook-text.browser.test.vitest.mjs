@@ -18,7 +18,7 @@
  *
  * @description
  * A module that calls the hook is answered a string, never an object, with and without a deny on a member. The host's
- * own call is answered as before: the node's value.
+ * own call is answered the node's value.
  *
  * @module tests/browser/display-hook-text.browser
  */

@@ -21,9 +21,9 @@
  *  NODE_MEMBER (views), PROTOTYPE_HANDLE_READER (views), SELF_MEMBER_VIEWS (views), SELF_VIEW_NODES (views),
  *  STAND_IN_RECORDS (membrane), WAITING_CHAINS (nodes), asOneModule (membrane), capturedViewChildren (views),
  *  enforceCodeMember (rules), functionOf (views), hasOwn (views), hasOwnMember (rules), memberHoldsCode (rules),
- *  memberPathOf (membrane), moduleKey (nodes), moduleObjectOf (nodes), nodeAtPath (nodes), nodeWrapperOf (nodes),
+ *  handedToModule (membrane), memberPathOf (membrane), moduleKey (nodes), moduleObjectOf (nodes), nodeAtPath (nodes), nodeWrapperOf (nodes),
  *  prototypeChain (nodes), prototypeHandleOf (nodes), readGateDecision (rules), readsNothingBeneath (rules),
- *  recordedPrototype (run), resolveEnforcedCaller (rules), sameLookup (nodes), searchBudget (membrane), searchDepth
+ *  recordedPrototype (run), runAsMaker (run), resolveEnforcedCaller (rules), sameLookup (nodes), searchBudget (membrane), searchDepth
  *  (membrane), startPrototypes (run).
  * @module @cldmv/slothlet/handlers/unified-wrapper/values
  * @internal
@@ -48,6 +48,7 @@ import { runtime_isWrappedClassInstance } from "#helpers/class-instance-wrapper"
 import { isFrameworkInternal, isSlothletProxy } from "#handlers/framework-internals";
 import { isSharedExport } from "#handlers/shared-values";
 import { isBoxedPrimitive } from "#helpers/clone-context";
+import { handsOutAsModule } from "#handlers/frame-placement";
 import { isFunctionSourcePatch } from "#helpers/function-source-context";
 import { isResourcePatch, isScopeEntryRunner } from "#helpers/async-resource-context";
 import {
@@ -191,7 +192,9 @@ let trustedRootOwn,
 	definesOnInstance,
 	liveReceiver,
 	runStoredViewFor,
-	runSelfDelegated;
+	runSelfDelegated,
+	runAsMaker,
+	handedToModule;
 /** The proxy registry's accessors (see `Values.#proxyRegistry`), set when the class is defined. */
 let registeredWrapper, isRegisteredProxy, registerProxy;
 let isClassInstance;
@@ -3284,6 +3287,102 @@ function textAnswer(wrapper, args, produce) {
 }
 
 /**
+ * The display hook the engine's print would run for an object, found by descriptors so nothing runs: its own or an
+ * inherited one. None past a Proxy, none on a constructor's own prototype.
+ * @param {object|Function} object - The object.
+ * @returns {Function|undefined} The hook, or the getter it is read by.
+ * @private
+ */
+function printHookOf(object) {
+	for (let at = object; at !== null && !util.types.isProxy(at); at = Reflect.getPrototypeOf(at)) {
+		const descriptor = Reflect.getOwnPropertyDescriptor(at, util.inspect.custom);
+		if (descriptor === undefined) continue;
+		const hook = "value" in descriptor ? descriptor.value : descriptor.get;
+		if (typeof hook !== "function" || hook === ENGINE_INSPECT) return undefined;
+		const made = Reflect.getOwnPropertyDescriptor(object, "constructor")?.value;
+		if (typeof made === "function" && !util.types.isProxy(made) && Reflect.getOwnPropertyDescriptor(made, "prototype")?.value === object)
+			return undefined;
+		return hook;
+	}
+	return undefined;
+}
+
+/**
+ * Whose display hooks the engine's print of a module's own Proxy would run: the print is made once with hooks and
+ * getters off, and the objects it walks are asked for theirs, so no trap, getter or hook runs.
+ * @param {object} maker - The module's record.
+ * @param {object} moduleProxy - The Proxy.
+ * @param {object} options - The print's options.
+ * @returns {{host: boolean, module: boolean}} Whether a hook handed to the module, and one of its own, was met.
+ * @private
+ */
+function printHooks(maker, moduleProxy, options) {
+	const found = { host: false, module: false };
+	const met = new WeakMap();
+	const meet = (object, above) => {
+		const known = WeakMapMethods.get(met, object);
+		if (known !== undefined) return known;
+		const host = above.host || handedToModule(maker, object);
+		const hook = printHookOf(object);
+		if (hook !== undefined) found[host || handedToModule(maker, hook) ? "host" : "module"] = true;
+		const state = { host, hooked: hook !== undefined, walked: false };
+		WeakMapMethods.set(met, object, state);
+		return state;
+	};
+	ENGINE_INSPECT(moduleProxy, {
+		...options,
+		colors: false,
+		showProxy: false,
+		customInspect: false,
+		showHidden: true,
+		getters: false,
+		stylize(text) {
+			const seen = this?.seen;
+			if (seen === undefined) return String(text);
+			let above = { host: false, hooked: false };
+			for (let ofIndex = 0; ofIndex < seen.length; ofIndex++) {
+				const object = seen[ofIndex];
+				if (util.types.isProxy(object)) continue;
+				above = meet(object, above);
+				// The real print shows what a hooked object's hook answers, and looks no further.
+				if (above.hooked) break;
+				if (above.walked) continue;
+				above.walked = true;
+				for (let index = 0, keys = Reflect.ownKeys(object); index < keys.length; index++) {
+					if (keys[index] === util.inspect.custom) continue;
+					const member = Reflect.getOwnPropertyDescriptor(object, keys[index])?.value;
+					if (member !== null && (typeof member === "object" || typeof member === "function")) meet(member, above);
+				}
+			}
+			return String(text);
+		}
+	});
+	return found;
+}
+
+/**
+ * The print of a module's own Proxy for the host. The host's ask runs as the host, so a hook of the module's in it
+ * is run as the module; a print whose hooks were all handed to the module is run as the host. With hooks of both, the
+ * frames tell each one's writer while capture and provenance are on; otherwise the print runs as the module.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {object} moduleProxy - The Proxy.
+ * @param {object} options - The print's options.
+ * @returns {string} The text.
+ * @private
+ */
+function proxyPrint(wrapper, moduleProxy, options) {
+	const print = () => ENGINE_INSPECT(moduleProxy, options);
+	let at = wrapper.____slothletInternal.impl;
+	while (isCompositionLayer(at)) at = layerUnderlying(at);
+	const record = WeakMapMethods.has(STAND_IN_RECORDS, at) ? WeakMapMethods.get(STAND_IN_RECORDS, at) : null;
+	if (record === null || !handsOutAsModule(wrapper)) return print();
+	const hooks = printHooks(record.maker, moduleProxy, options);
+	const caller = wrapper.____slothlet.config?.permissions?.caller;
+	if (hooks.host && (!hooks.module || (caller?.capture !== false && caller?.provenance !== false))) return print();
+	return runAsMaker(record.owner, print, undefined, [], false, true);
+}
+
+/**
  * What the host is shown for a node over a module's own Proxy (#2061): the text plain JavaScript prints for the Proxy,
  * which runs none of its traps, followed by the members the node holds beside it (a named export, a module added below
  * the node). It is text, so whoever the ask is taken for, the Proxy is not handed out. The print is slothlet's own
@@ -3307,7 +3406,7 @@ function moduleProxyShown(wrapper, moduleProxy, args) {
 	const state = { repeated: false };
 	WeakMapMethods.set(proxyPrinting, wrapper, state);
 	try {
-		let text = ENGINE_INSPECT(moduleProxy, options);
+		let text = proxyPrint(wrapper, moduleProxy, options);
 		if (depth === null || depth === undefined || depth >= 0) {
 			const beside = {};
 			const show = (key, held) => {
@@ -4597,6 +4696,8 @@ export function ValuesLayer(Base) {
 					snapshotBarrier = methods.run.snapshotBarrier;
 					runStoredViewFor = methods.run.runStoredViewFor;
 					runSelfDelegated = methods.run.runSelfDelegated;
+					runAsMaker = methods.run.asMaker;
+					handedToModule = methods.membrane.handedToModule;
 					realClass = registered;
 					moduleKey = methods.module.key;
 					moduleObjectOf = methods.module.objectOf;
