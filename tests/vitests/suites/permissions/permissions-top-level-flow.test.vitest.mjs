@@ -216,6 +216,18 @@ describe.each(["async", "live"])("who is running while a file loads, %s runtime"
 				await api.mnt.q[file].f();
 				expect(fix.log).toEqual([rules.length ? refused : "node"]);
 			});
+
+			it("a node the file's code takes off a closed root inside a leaf is decided for that leaf too", async () => {
+				await build("inleaf", [`if (T.go) T.log.push(await T.answer(() => T.api.relay.call(() => [T.api.secret][0])));`], {
+					rules: rules.length ? [{ caller: "relay.call", target: "secret.**", effect: "deny" }] : []
+				});
+				await load();
+				Object.freeze(api);
+				fix.go = true;
+				await api.slothlet.api.reload("mnt-mod");
+				await api.mnt.q[file].f();
+				expect(fix.log).toEqual([rules.length ? "PERMISSION_DENIED:relay.call" : "node"]);
+			});
 		});
 
 		it("holds no leaf a full reload replaced, once a second reload has run", async () => {
@@ -271,6 +283,39 @@ describe.each(["async", "live"])("who is running while a file loads, %s runtime"
 				expect(await api.mnt.q[file].f()).toBe(true);
 			}
 			expect(fix.log).toEqual([expected(), expected()]);
+		});
+
+		it("a CommonJS file's direct call of its own function in a full reload stays refused under a deny on the file", async () => {
+			const name = "cjsown";
+			writeFileSync(
+				path.join(MOUNT, "q", `${name}.cjs`),
+				[
+					`const T = globalThis.${FIX};`,
+					`function f() {`,
+					`\treturn T.api.secret.get();`,
+					`}`,
+					`if (T.seen) T.log.push(T.answer(() => f()));`,
+					`T.seen = true;`,
+					`module.exports = { f };`,
+					``
+				].join("\n")
+			);
+			api = await slothlet({
+				base: BASE,
+				runtime,
+				mode,
+				silent: true,
+				permissions: { mode: "on", rules: [{ caller: `mnt.q.${name}`, target: "secret.**", effect: "deny" }] }
+			});
+			Object.assign(fix, { api, answer, log: [] });
+			await api.secret.get();
+			await api.slothlet.api.add("mnt", MOUNT, { id: "mnt-mod" });
+			await answer(() => api.mnt.q[name].f());
+			await api.slothlet.reload();
+			await answer(() => api.mnt.q[name].f());
+			const got = await Promise.all(fix.log);
+			expect(got).toHaveLength(1);
+			expect(got[0]).toMatch(/^PERMISSION_DENIED:/);
 		});
 
 		it("a deny that needs a principal waits for it, on the first load and on a reload", async () => {
