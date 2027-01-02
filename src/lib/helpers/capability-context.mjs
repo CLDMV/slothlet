@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-02T01:50:23-08:00 (1798883423)
+ *	@Last modified time: 2027-01-02T04:05:05-08:00 (1798891505)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -103,7 +103,7 @@ const {
 	runtime_sameRun
 } = framePlacementInternals("lib/helpers/capability-context");
 
-const { setCapabilityCheck, instanceClaimed, moduleCodeName } = instanceImportsInternals("lib/helpers/capability-context");
+const { setCapabilityCheck, claimedHere, instanceClaimed, moduleCodeName } = instanceImportsInternals("lib/helpers/capability-context");
 
 /**
  * The checks of the instances that are up with the permission system configured, by instance id: each throws
@@ -165,11 +165,12 @@ function runtime_callerOf(slothlet, identity, definers = null) {
  * Whether code runs in another running instance's copy of a file, and so is none of this instance's (#2762).
  * @param {object} slothlet - The instance whose check is asking.
  * @param {string|null|undefined} copy - The instance whose copy the code runs in, when its frame names one.
- * @returns {boolean} True when another instance whose check is up holds it. An ID no such instance has says nothing.
+ * @returns {boolean} True when another instance whose check is up holds it. An ID no such instance has or had says nothing:
+ *   an import can carry one its writer made up.
  * @private
  */
 function runsForAnother(slothlet, copy) {
-	if (!copy || runtime_sameRun(copy, slothlet.instanceID)) return false;
+	if (!copy || runtime_sameRun(copy, slothlet.instanceID) || !claimedHere(copy)) return false;
 	for (const check of mapValues(CHECKS)) {
 		const ref = WeakMapMethods.get(CHECK_INSTANCES, check);
 		const of = ref === undefined ? undefined : WeakRefMethods.deref(ref);
@@ -199,6 +200,9 @@ function runtime_handoffCallers() {
 		const of = WeakRefMethods.deref(ref);
 		if (of === undefined) continue;
 		const identity = of.contextManager?.getCallerIdentity?.(of.instanceID);
+		// The host's code, or a package's, binding while a module's call runs it keeps the bound function for itself: it is
+		// never the module's, whose call that one was.
+		if (identity?.currentWrapper && runtime_codeWritersOnStack(of, null)?.length === 0) continue;
 		const caller = runtime_callerOf(of, identity, definers);
 		// A caller the machinery could not place, or a module's own, is what the hand-off runs as. The host's (null) is
 		// not: that instance is not the binding one.

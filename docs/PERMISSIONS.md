@@ -1685,7 +1685,7 @@ Whose code uses a capability is told as for any access: the leaf whose call is r
 // globalThis.h()   2                               (run by the host: its writer, b, alone decides)
 ```
 
-A built-in a module binds and hands out (`vm.runInThisContext.bind(vm, text)`) is that module's too: whoever calls it later, it is judged as the module's own call.
+A built-in a module binds and hands out (`vm.runInThisContext.bind(vm, text)`) is that module's too: whoever calls it later, it is judged as the module's own call. A call another module of the same instance makes is that module's own call instead, and that module's rules decide it, not the binder's (as `m.a.run()` above is judged by `a`'s rules, not `b`'s).
 
 With several instances loading one folder, each has its own copy of every file, CommonJS files included, and a use is judged by the instance whose copy makes it. A strict instance refuses its own copy's use and no other instance's.
 

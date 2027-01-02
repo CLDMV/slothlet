@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-02T01:50:23-08:00 (1798883423)
+ *	@Last modified time: 2027-01-02T04:05:04-08:00 (1798891504)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -8381,10 +8381,11 @@ function leafOfCopy(slothlet, fn) {
  * as such; anything else (the host's own code, a package's) is the host's. Read from the stack, so a function a module
  * left on an object of the host's, or on `globalThis`, is that module's whoever calls it later.
  * @param {object} slothlet - The instance.
+ * @param {Array<object>|null} [none=[]] - The answer when the stack holds no such code at all (Node's own runs alone).
  * @returns {Array<object>|null} The leaves whose code it is, empty for the host's, or null for code no one accounts for.
  * @internal
  */
-function runtime_codeWritersOnStack(slothlet) {
+function runtime_codeWritersOnStack(slothlet, none = []) {
 	const family = slothlet.instanceID;
 	const sources = [{ family, slothlet, roots: [] }];
 	// In the flow of framework work the instance does as the host, the code past the frame that work runs in asked for
@@ -8403,7 +8404,7 @@ function runtime_codeWritersOnStack(slothlet) {
 		const copy = runtime_copyInstance(frame);
 		return copy !== null && runtime_sameRun(copy, family) ? null : [];
 	}
-	return [];
+	return none;
 }
 
 /**
