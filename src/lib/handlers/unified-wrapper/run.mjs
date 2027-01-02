@@ -7,9 +7,9 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-30T13:03:20-08:00 (1798664600)
+ *	@Last modified time: 2027-01-01T23:10:08-08:00 (1798873808)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -2082,6 +2082,21 @@ function noteInstanceChange(slothlet, parts, trap, b, c) {
 	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
 	const record = preForkRecord(slothlet);
 	if (record === null) return;
+	noteRunInstanceChange(record, make, parts, b, c);
+}
+
+/**
+ * Write one kept change of the host's into a run's record, in the order made: the one note every path that keeps a host
+ * change for a tree the run gets later makes (see {@link noteInstanceChange}, {@link noteReaderChange}).
+ * @param {object} record - The run's record.
+ * @param {function(*, *): object} make - The change's record (see {@link INSTANCE_CHANGES}).
+ * @param {Array<string|symbol>} parts - The path of the object changed, from the api root.
+ * @param {*} b - The trap's second argument (the member, or the prototype given).
+ * @param {*} c - The trap's third argument (the value set, or the descriptor defined).
+ * @returns {void}
+ * @private
+ */
+function noteRunInstanceChange(record, make, parts, b, c) {
 	if (record.instanceChanges === null || record.instanceChanges === undefined) record.instanceChanges = [];
 	listPush(record.instanceChanges, { __proto__: null, ...make(b, c), parts: listCopy(parts), tick: ++RUN_CHANGE_TICK });
 }
@@ -2134,13 +2149,22 @@ function noteReaderChange(slothlet, parts, trap, b, c) {
 	const make = INSTANCE_CHANGES[trap];
 	if (make === undefined) return;
 	const record = runningRecord(slothlet);
-	if (record === null || record.ownsTree === true || record.values === null || record.values === undefined) return;
+	if (record === null || record.ownsTree === true) return;
+	// A run with no tree of its own yet — reading the instance, or a tree it kept once the instance changed its own
+	// (#1423) — keeps the change the way a host change made outside a change-through-the-instance route does (see
+	// noteInstanceChange): the tree the run gets later is copied as of the run's start, which leaves the change out, so
+	// it is written into that tree too, in the order made.
+	if (record.values === null || record.values === undefined) {
+		const pre = preForkRecord(slothlet);
+		if (pre === null) return;
+		noteRunInstanceChange(pre, make, parts, b, c);
+		return;
+	}
 	const snap = record.snap ?? null;
 	if (snap === null || snap.closed) return;
 	const epoch = slothlet._treeEpoch;
 	if (typeof epoch !== "number" || epoch >= 0 || !opensIn(snap, slothlet._runTreeSnapshot?.(epoch) ?? null)) return;
-	if (record.instanceChanges === null || record.instanceChanges === undefined) record.instanceChanges = [];
-	listPush(record.instanceChanges, { __proto__: null, ...make(b, c), parts: listCopy(parts), tick: ++RUN_CHANGE_TICK });
+	noteRunInstanceChange(record, make, parts, b, c);
 }
 
 /**
@@ -2326,14 +2350,16 @@ function nodeAtPath(slothlet, parts) {
  * @param {*} [given] - The trap's third argument: a write's value, a definition's descriptor.
  * @param {*} [member] - The trap's second argument (the member, or the prototype given), for a change kept for a run
  *   that reads the tree another run owns (see {@link noteReaderChange}).
+ * @param {object} [from] - The node the change was made through (the wrapper whose trap ran it), for the shared-module
+ *   check (see {@link hostChangeOnce}).
  * @returns {boolean} What the change on the node itself answered.
  * @internal
  */
-function hostChange(slothlet, onInstance, here, there, parts, trap, given, member) {
+function hostChange(slothlet, onInstance, here, there, parts, trap, given, member, from) {
 	HOST_CHANGE_DEPTH++;
 	let done = false;
 	try {
-		done = hostChangeOn(slothlet, onInstance, here, there, parts, trap, given);
+		done = hostChangeOn(slothlet, onInstance, here, there, parts, trap, given, member, from);
 		return done;
 	} finally {
 		HOST_CHANGE_DEPTH--;
@@ -2350,10 +2376,12 @@ function hostChange(slothlet, onInstance, here, there, parts, trap, given, membe
  * @param {Array<string|symbol>} parts - The node's path.
  * @param {string} [trap] - The trap the change is made through.
  * @param {*} [given] - The trap's third argument.
+ * @param {*} [member] - The trap's second argument (the member, or the prototype given).
+ * @param {object} [from] - The node the change was made through (see {@link hostChange}).
  * @returns {boolean} What the change on the node itself answered.
  * @private
  */
-function hostChangeOn(slothlet, onInstance, here, there, parts, trap, given) {
+function hostChangeOn(slothlet, onInstance, here, there, parts, trap, given, member, from) {
 	const stored = storedBy(trap, given);
 	const resolve = stored === undefined ? NO_FRONTS : instanceValues(slothlet, stored);
 	const fronts = resolve === null || resolve === NO_FRONTS ? null : asInstance(slothlet, resolve);
@@ -2368,12 +2396,37 @@ function hostChangeOn(slothlet, onInstance, here, there, parts, trap, given) {
 		const done = onInstanceSide(here);
 		if (!done) return done;
 		const node = nodeAtPath(slothlet, parts);
-		if (node !== undefined) there(node);
+		if (node !== undefined && !hostChangeOnce(from, node, member, trap)) there(node);
 		return done;
 	}
 	const node = asInstance(slothlet, () => nodeAtPath(slothlet, parts));
-	if (node !== undefined && !onInstanceSide(() => there(node))) return false;
+	if (node !== undefined && !hostChangeOnce(from, node, member, trap) && !onInstanceSide(() => there(node))) return false;
 	return here();
+}
+
+/**
+ * Whether a change made through one node reaches the same module state the other tree's node at the path serves: the
+ * two nodes serve the same underlying object (a module's own object, shared by every tree that holds the module), and
+ * the member written is one of its accessors, so the first application — the setter's own effect on the module's state
+ * — already stands on both trees, and a second one would run the setter twice on the same state (#1423). A member the
+ * object holds as data is not: each tree's write resolves the value for its own tree.
+ * @param {object} from - The node the change was made through.
+ * @param {object} node - The other tree's node at the path (the node itself, or the proxy standing for it).
+ * @param {*} member - The member written.
+ * @param {string} trap - The trap the change is made through.
+ * @returns {boolean} Whether the change is made once.
+ * @private
+ */
+function hostChangeOnce(from, node, member, trap) {
+	if (trap !== "set" || from === null || from === undefined || node === null || node === undefined) return false;
+	const internal = from.____slothletInternal;
+	const object = internal === null || internal === undefined ? undefined : (internal.moduleObject ?? internal.impl);
+	if (object === null || (typeof object !== "object" && typeof object !== "function")) return false;
+	const otherInternal = resolveWrapper(node)?.____slothletInternal;
+	const other = otherInternal === null || otherInternal === undefined ? undefined : (otherInternal.moduleObject ?? otherInternal.impl);
+	if (object !== other) return false;
+	const descriptor = Reflect.getOwnPropertyDescriptor(object, member);
+	return descriptor !== undefined && (descriptor.get !== undefined || descriptor.set !== undefined);
 }
 
 /**

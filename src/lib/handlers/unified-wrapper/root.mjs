@@ -7,9 +7,9 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-27T23:55:55-08:00 (1798444555)
+ *	@Last modified time: 2027-01-01T22:06:40-08:00 (1798870000)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -92,6 +92,7 @@ let trustedRootOwn,
 	pendingRunOpeningDescriptor,
 	runWriteRefused,
 	hostOnInstance,
+	answersInstanceTree,
 	hostChange,
 	hostFront,
 	asHostInstanceChange,
@@ -2132,8 +2133,9 @@ function rootProxy(slothlet, records, instanceApi, closeSelf) {
 		return rootPrototype;
 	};
 	const rootPrototypeNow = () => rootRecordNow().prototype;
-	// Whether the root reads a tree a run has of its own: the root's target is shared with the instance.
-	const inRunTree = () => slothlet.api !== instanceApi();
+	// Whether the root reads a tree a run has of its own: the root's target is shared with the instance (see
+	// answersInstanceTree, the one test of it — the instance's api is what the root does not answer).
+	const inRunTree = () => !answersInstanceTree(slothlet);
 	// A run that started before a change to the root reads the root as it was (see helpers/run-snapshot): the root's
 	// members are saved before every change to it, once per window, while a run is open.
 	const rootBarrier = () => {
@@ -2396,6 +2398,7 @@ export function RootLayer(Base) {
 					refuseFixedObjectDefinition = methods.rules.refuseFixedObjectDefinition;
 					refuseFixedAccessorDefinition = methods.rules.refuseFixedAccessorDefinition;
 					takeRunWrite = methods.run.takeRunWrite;
+					answersInstanceTree = methods.run.answersInstanceTree;
 					pendingRunWriteRecord = methods.run.pendingRunWriteRecord;
 					pendingRunOpeningDescriptor = methods.run.pendingRunOpeningDescriptor;
 					runWriteRefused = methods.run.runWriteRefused;

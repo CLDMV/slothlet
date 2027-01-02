@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T21:48:23-08:00 (1798868903)
+ *	@Last modified time: 2027-01-01T22:59:50-08:00 (1798873190)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -22,7 +22,7 @@
 const log = [];
 
 export default {
-	get log() {
+	entries() {
 		return log.slice();
 	},
 	set entry(v) {

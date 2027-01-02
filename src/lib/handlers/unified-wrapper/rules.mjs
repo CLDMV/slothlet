@@ -7,9 +7,9 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-30T13:59:57-08:00 (1798667997)
+ *	@Last modified time: 2027-01-01T22:06:40-08:00 (1798870000)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -3641,7 +3641,8 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 				parts,
 				trap,
 				c,
-				b
+				b,
+				wrapper
 			);
 			if (noted && done !== false) noteMemberChange(mirrored, b, before, wasNoted, trap === "deleteProperty");
 			return done;
