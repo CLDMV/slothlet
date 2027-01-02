@@ -48,6 +48,8 @@ export class Builder extends ComponentBase {
      * @param {boolean} [options.rootUnwrap] - The mount exposes the single root entry's exports directly at the
      *   mount path, so that entry creates no api level and contributes no path segment. True when not given for a
      *   build from one root entry (a file filter or synthetic exports).
+     * @param {{files: Array, directories: Array}|null} [options.structure=null] - A scan of `dir` the caller already
+     *   made, and narrowed, to build from instead of scanning `dir` again (a reload of a path).
      * @param {boolean} [options.noBase=false] - Build the empty root of an instance with no base directory
      *   (#471); requires `dir === null`. Without it a null `dir` is still rejected.
      * @returns {Promise<Object>} Raw API object (unwrapped)
@@ -84,6 +86,10 @@ export class Builder extends ComponentBase {
         syntheticExports?: Object | null | undefined;
         syntheticName?: string | undefined;
         rootUnwrap?: boolean | undefined;
+        structure?: {
+            files: any[];
+            directories: any[];
+        } | null | undefined;
         noBase?: boolean | undefined;
     }): Promise<Object>;
 }

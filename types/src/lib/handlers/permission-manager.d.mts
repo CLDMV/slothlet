@@ -143,6 +143,7 @@ export class PermissionManager extends ComponentBase {
      * @param {function(Function, Array<*>): *} [invoke=null] - Runs the resolver as its registering
      *   module, so anything the resolver calls is attributed to that module rather than to whichever
      *   caller's call triggered the resolve. `null` (host registrations) calls `resolve` directly.
+     * @param {string|null} [file=null] - The file of the code that registered it, for a reload of a path that runs only some files (#1449).
      * @returns {void}
      * @throws {SlothletError} PERMISSION_SEALED when the control surface is sealed.
      * @throws {SlothletError} INVALID_ARGUMENT when the name or definition is malformed.
@@ -154,7 +155,7 @@ export class PermissionManager extends ComponentBase {
         key: (arg0: object) => any;
         resolve: (arg0: any) => any;
         ttl?: number | undefined;
-    }, ownerModuleID?: string | string[] | null, invoke?: (arg0: Function, arg1: Array<any>) => any): void;
+    }, ownerModuleID?: string | string[] | null, invoke?: (arg0: Function, arg1: Array<any>) => any, file?: string | null): void;
     /**
      * Unregister a principal. Only its owner or the host may do so. Rules that require it stop
      * matching (their calls fall to `policy`).
@@ -213,11 +214,13 @@ export class PermissionManager extends ComponentBase {
      * the module registers it again (typically from its `initialize` routine).
      *
      * @param {string} moduleID - The reloaded module's id.
+     * @param {Set<string>|null} [files=null] - The files a reload of a path runs again (#1449): only principals registered by
+     *   code of those files sleep. Null puts every one of the module's to sleep.
      * @returns {void}
      * @example
      * pm.onModuleReloaded("roles_mod");
      */
-    onModuleReloaded(moduleID: string): void;
+    onModuleReloaded(moduleID: string, files?: Set<string> | null): void;
     /**
      * Reserve a principal name for a module without a resolver (#459). Used when a full reload replays
      * a module's registration: the reloaded module's code replaced the resolver the history recorded,
