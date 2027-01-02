@@ -948,7 +948,10 @@ function assertOwnedWriteAt(wrapper, parts, by = null, on = null, takesOverNode 
 		// No module's call runs: a module's function the host runs writes by its own module's rules (#1979).
 		const writer = hostRunDefiner(slothlet, false, null, { write: true }, identity);
 		if (writer !== null) return slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, on, takesOverNode, operation);
-		if (readAtLoadingTopLevel(slothlet))
+		// A callback the host pinned with `pin.caller` stays the host's whoever runs it (docs/PERMISSIONS.md,
+		// "Pinned callers"): the loading top level that sets it off is not whose write this is, so the
+		// loading-window refusal below is not asked of a pinned identity — only of one the host did not pin.
+		if (!identity?.pinnedToHost && readAtLoadingTopLevel(slothlet))
 			throw new wrapper.____SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(ArrayMethods.join(parts, ".")) });
 		return false;
 	}
