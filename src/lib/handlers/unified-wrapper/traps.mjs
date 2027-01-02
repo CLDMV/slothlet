@@ -1935,7 +1935,9 @@ export function TrapsLayer(Base) {
 							// below resolves the member the array holds now.
 							// The member is read once, as a read of the array does: a getter the array holds runs once, and a
 							// proxy array answers through its own get trap even for a key it does not hold (#603 review).
-							const element = Reflect.get(arrImpl, prop, arrImpl);
+							const own = util.types.isProxy(arrImpl) ? undefined : Reflect.getOwnPropertyDescriptor(arrImpl, prop);
+							const element =
+								typeof own?.get === "function" ? wrapper.___runAccessor(own.get, arrImpl, [], false, prop) : Reflect.get(arrImpl, prop, arrImpl);
 							if (hasOwn(wrapper, prop)) {
 								const cached = Objects.getOwnPropertyDescriptor(wrapper, prop).value;
 								const cachedSource = resolveWrapper(cached)?.____slothletInternal.sourceValue;
