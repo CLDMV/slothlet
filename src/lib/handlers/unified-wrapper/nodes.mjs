@@ -102,6 +102,7 @@ let trustedRootOwn,
 	isSharedValue,
 	isModuleProxy,
 	wrapsAssignedChild,
+	assignedChildNode,
 	isBuiltinFunction,
 	memberHoldsCode,
 	searchDepth,
@@ -2195,6 +2196,7 @@ export function NodesLayer(Base) {
 					isIntrinsic = methods.is.intrinsic;
 					isModuleProxy = methods.is.moduleProxy;
 					wrapsAssignedChild = methods.is.assignedChild;
+					assignedChildNode = methods.is.assignedChildNode;
 					isRestartStale = methods.is.restartStale;
 					isSharedValue = methods.is.sharedValue;
 					ownsPrototype = methods.values.ownsPrototype;
@@ -2391,8 +2393,8 @@ export function NodesLayer(Base) {
 				if (wrapsAssignedChild(value)) {
 					const displaced = mine !== undefined && "value" in mine ? resolveWrapper(mine.value) : null;
 					if (displaced) displaced.___retireChanges();
-					const wrapped = wrapper.___createChildWrapper(key, value, null, internal.deferChildAdopt);
-					if (wrapped !== null && wrapped !== undefined) stored = wrapped;
+					const wrapped = assignedChildNode(wrapper, key, value, internal.deferChildAdopt);
+					if (wrapped !== null) stored = wrapped;
 				}
 				Objects.defineProperty(wrapper, key, { __proto__: null, value: stored, writable: false, enumerable: true, configurable: true });
 			}

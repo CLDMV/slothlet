@@ -191,6 +191,8 @@ let trustedRootOwn,
 	isLazyStandIn,
 	isModuleProxy,
 	wrapsAssignedChild,
+	assignedChildNode,
+	assignedProxyOf,
 	isModuleStandIn,
 	rootGate,
 	readerDescriptor,
@@ -5491,7 +5493,16 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			atInstanceRoot
 				? keyBorrowed(slothlet, run, prop) && borrowHostGate(slothlet, rootGate(slothlet))
 				: !forked() && borrowedHere() && hostWritesHere();
+		/**
+		 * What the host reads for a node over a Proxy a module's own code or the host put into the tree: the Proxy itself, as
+		 * the run handed it out before a node stood for it. Module code keeps the node, whose reads are gated.
+		 */
+		const hostsProxy = (prop, value) =>
+			host && typeof prop === "string" && value !== null && (typeof value === "object" || typeof value === "function")
+				? (assignedProxyOf(nodeWrapperOf(value)) ?? value)
+				: value;
 		const handOut = (prop, value, childLocal) => {
+			value = hostsProxy(prop, value);
 			const member = value !== null && (typeof value === "object" || typeof value === "function");
 			// The framework's own root members (the namespace, `shutdown`, `destroy`) are handed out as the run's views of
 			// them, so a change made to one, or below one, stays in the run.
@@ -6669,6 +6680,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 * @returns {*} The value handed out.
 		 */
 		const forkedHandOut = (prop, value) => {
+			value = hostsProxy(prop, value);
 			// A run opened in this one reads through this view and hands out its own views of what it reads (as of its start).
 			if (outerReadAt !== null && outerReadAt.run === run) return value;
 			// A symbol-keyed method runs for the view's run, whoever calls it (see actingFunction).
@@ -8654,6 +8666,8 @@ export function RunLayer(Base) {
 					isLazyStandIn = methods.is.lazyStandIn;
 					isModuleProxy = methods.is.moduleProxy;
 					wrapsAssignedChild = methods.is.assignedChild;
+					assignedChildNode = methods.is.assignedChildNode;
+					assignedProxyOf = methods.is.assignedProxyOf;
 					isModuleStandIn = methods.is.moduleStandIn;
 					rootGate = methods.root.gate;
 					readerDescriptor = methods.root.readerDescriptor;
@@ -8695,8 +8709,8 @@ export function RunLayer(Base) {
 				if (wrapsAssignedChild(value)) {
 					// deferChildAdopt: a user-assigned object is wrapped lazily so an arbitrarily deep
 					// grafted chain is not adopted recursively at assignment (#329 / #247 unbounded depth).
-					const wrapped = wrapper.___createChildWrapper(prop, value, null, true);
-					if (wrapped !== null && wrapped !== undefined) {
+					const wrapped = assignedChildNode(wrapper, prop, value, true);
+					if (wrapped !== null) {
 						const wrappedInternal = resolveWrapper(wrapped);
 						// `wrapped` is guarded non-null/undefined above, and `___createChildWrapper` only ever
 						// returns a resolvable UnifiedWrapper here (a nested wrapper proxy, or the value itself

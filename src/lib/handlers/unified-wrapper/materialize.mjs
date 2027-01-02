@@ -102,6 +102,7 @@ let trustedRootOwn,
 	originalAccessor,
 	isModuleProxy,
 	wrapsAssignedChild,
+	assignedChildNode,
 	makerOf,
 	permissionsOn,
 	membrane,
@@ -958,6 +959,7 @@ export function MaterializeLayer(Base) {
 					isErrorValue = methods.is.errorValue;
 					isModuleProxy = methods.is.moduleProxy;
 					wrapsAssignedChild = methods.is.assignedChild;
+					assignedChildNode = methods.is.assignedChildNode;
 					isPosition = methods.is.position;
 					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
 					RECONSTRUCTED_FROM = methods.nodes.RECONSTRUCTED_FROM;
@@ -3812,7 +3814,7 @@ export function MaterializeLayer(Base) {
 				// A Proxy adopted is wrapped as a node of its own too (#2300): reads through it are gated at its
 				// path, and a change to it still goes through the Proxy's own traps (#1394).
 				else if (wrapsAssignedChild(value)) {
-					const wrapped = this.___createChildWrapper(key, value, null, this.____slothletInternal.deferChildAdopt);
+					const wrapped = assignedChildNode(this, key, value, this.____slothletInternal.deferChildAdopt);
 					// A built-in data object or an error is held as it is, as the get trap holds one.
 					if (wrapped !== null && wrapped !== undefined) stored = wrapped;
 				}

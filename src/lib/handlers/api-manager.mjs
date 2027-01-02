@@ -2139,6 +2139,12 @@ export class ApiManager extends ComponentBase {
 		) {
 			return { found: false, value: undefined, accessor: true };
 		}
+		// The same Proxy put into the tree after load stands behind a node, which holds only what was put on itself.
+		if (
+			raw?.____slothletInternal.assignedProxy != null &&
+			Reflect.getOwnPropertyDescriptor(raw, key) === undefined
+		)
+			return { found: false, value: undefined, accessor: true };
 		const holders = raw ? [raw, raw.____slothletInternal.impl] : [node];
 		for (let ofIndex = 0, ofList = holders; ofIndex < ofList.length; ofIndex++) {
 			const holder = ofList[ofIndex];

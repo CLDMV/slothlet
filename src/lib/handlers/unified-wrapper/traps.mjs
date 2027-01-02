@@ -392,6 +392,8 @@ let reservedKeysOwn,
 	runMirrored,
 	isModuleProxy,
 	wrapsAssignedChild,
+	assignedChildNode,
+	assignedProxyOf,
 	noteAnswerNode,
 	forgetAnswerNode,
 	answerNode;
@@ -1669,7 +1671,7 @@ function definedValueNode(wrapper, target, prop, descriptor) {
 	const currentNode = current && "value" in current ? resolveWrapper(current.value) : null;
 	if (currentNode && hasOwn(currentNode.____slothletInternal, "sourceValue") && currentNode.____slothletInternal.sourceValue === value)
 		return current.value;
-	const wrapped = wrapper.___createChildWrapper(prop, value, null, true);
+	const wrapped = assignedChildNode(wrapper, prop, value, true);
 	const wrappedInternal = wrapped === null || wrapped === undefined ? null : resolveWrapper(wrapped);
 	if (!wrappedInternal) return null;
 	wrappedInternal.____slothletInternal.userAssigned = true;
@@ -1775,6 +1777,8 @@ export function TrapsLayer(Base) {
 				Base.linkLayer(this, (methods, registered) => {
 					isModuleProxy = methods.is.moduleProxy;
 					wrapsAssignedChild = methods.is.assignedChild;
+					assignedChildNode = methods.is.assignedChildNode;
+					assignedProxyOf = methods.is.assignedProxyOf;
 					runMirrored = methods.membrane.runMirrored;
 					ordinaryKeyOrder = methods.ordinary.keyOrder;
 					definesOnInstance = methods.rules.definesOnInstance;
@@ -2546,7 +2550,9 @@ export function TrapsLayer(Base) {
 						}
 						if (closedKey !== undefined && "value" in closedKey) return closedKey.value;
 					}
-					if (prop === "length" && !memberShadowsWrapperProp) {
+					// A node over a module's own Proxy of an object answers both from the Proxy, below.
+					const proxyAnswers = typeof wrapperInternal.impl === "object" && assignedProxyOf(wrapper) !== null;
+					if (prop === "length" && !memberShadowsWrapperProp && !proxyAnswers) {
 						// Return actual function length from impl
 						const impl = wrapperInternal.impl;
 						if (typeof impl === "function") {
@@ -2557,7 +2563,7 @@ export function TrapsLayer(Base) {
 						}
 						return 0;
 					}
-					if (prop === "prototype" && !memberShadowsWrapperProp) {
+					if (prop === "prototype" && !memberShadowsWrapperProp && !proxyAnswers) {
 						// The impl function's own `prototype`, as the function itself reads it (so `instanceof`
 						// against a callable wrapper tests the class's instances); a namespace has none.
 						// The class's own prototype, which the module's instances report as theirs as well (#597).
@@ -2569,7 +2575,7 @@ export function TrapsLayer(Base) {
 						enforceCodeMember(wrapper, prototype, kept);
 						return prototypeForReader(wrapper, wrapper.___exposePrototype(prototype), "prototype");
 					}
-					if (prop === "name" && !memberShadowsWrapperProp) {
+					if (prop === "name" && !memberShadowsWrapperProp && !proxyAnswers) {
 						// A class reached as an instance's `constructor` answers the name the class has, as on the plain instance (#667).
 						if (hasOwn(wrapperInternal, "className")) return wrapperInternal.className;
 						// Return name derived from API path, not the internal function name
@@ -4616,7 +4622,7 @@ export function TrapsLayer(Base) {
 							held !== undefined &&
 							(typeof held === "object" || typeof held === "function") &&
 							!Arrays.isArray(held) &&
-							!util.types.isProxy(held) &&
+							(!util.types.isProxy(held) || assignedProxyOf(wrapper) !== null) &&
 							!MapMethods.has(FRAMEWORK_WRITES, wrapper)
 						);
 					})();

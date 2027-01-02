@@ -187,6 +187,7 @@ let trustedRootOwn,
 	resolveWrapper,
 	snapshotBarrier,
 	definesOnInstance,
+	FRAMEWORK_VIEW_TARGETS,
 	liveReceiver,
 	runStoredViewFor,
 	runStoredAt,
@@ -2255,6 +2256,7 @@ const SHARED_SEARCH_PROPERTIES = 20000;
  */
 function isSlothletValue(value) {
 	return (
+		WeakMapMethods.has(FRAMEWORK_VIEW_TARGETS, value) ||
 		isRegisteredProxy(value) ||
 		WeakSetMethods.has(capturedViewSet, value) ||
 		WeakMapMethods.has(STAND_IN_RECORDS, value) ||
@@ -2317,6 +2319,36 @@ function wrapsAssignedChild(value) {
 	// whose traps are that module's code (#597), is wrapped as a node of its own (#2300).
 	if (util.types.isProxy(value)) return isModuleProxy(value);
 	return true;
+}
+
+/**
+ * The node made for a value put into the tree (see {@link wrapsAssignedChild}), or null where the value is stored as it is. A node over
+ * a Proxy of a module's own is marked: the Proxy itself still answers the host in a run, and what it holds is not looked into.
+ * @param {object} wrapper - The node that takes the value.
+ * @param {string|symbol} key - The member.
+ * @param {*} value - The value.
+ * @param {boolean} defer - Whether the node adopts its members on first access.
+ * @returns {object|Function|null} The node.
+ * @private
+ */
+function assignedChildNode(wrapper, key, value, defer) {
+	if (!wrapsAssignedChild(value)) return null;
+	const node = wrapper.___createChildWrapper(key, value, null, defer) ?? null;
+	if (node !== null && util.types.isProxy(value)) resolveWrapper(node).____slothletInternal.assignedProxy = value;
+	return node;
+}
+
+/**
+ * The module's own Proxy a node was made over as the value was put into the tree, or null for any other value (see {@link assignedChildNode}).
+ * @param {object|null} wrapper - The node's wrapper.
+ * @returns {object|Function|null} The Proxy.
+ * @private
+ */
+function assignedProxyOf(wrapper) {
+	const internal = wrapper?.____slothletInternal;
+	const proxy = internal?.assignedProxy ?? null;
+	// With the permission system on the node holds the Proxy's stand-in.
+	return proxy !== null && (internal.impl === proxy || WeakMapMethods.get(STAND_IN_RECORDS, internal.impl)?.original === proxy) ? proxy : null;
 }
 
 /**
@@ -4408,6 +4440,8 @@ export function ValuesLayer(Base) {
 					moduleStandIn: isModuleStandIn,
 					moduleProxy: isModuleProxy,
 					assignedChild: wrapsAssignedChild,
+					assignedChildNode,
+					assignedProxyOf,
 					moduleProxyRoute,
 					builtinFunction: isBuiltinFunction,
 					slotObject: isSlotObject,
@@ -4458,6 +4492,7 @@ export function ValuesLayer(Base) {
 				Base.define("is", { wrapper: (value) => value !== null && typeof value === "object" && #brand in value });
 				Base.linkLayer(this, (methods, registered) => {
 					definesOnInstance = methods.rules.definesOnInstance;
+					FRAMEWORK_VIEW_TARGETS = methods.rules.FRAMEWORK_VIEW_TARGETS;
 					liveReceiver = methods.traps.liveReceiver;
 					isClassInstance = methods.is.classInstance;
 					snapshotBarrier = methods.run.snapshotBarrier;
