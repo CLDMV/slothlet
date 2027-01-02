@@ -292,7 +292,17 @@ describe.each(CONFIGS)(
 			expect(whole(util.inspect(api.ns, how)), `the member's order (${label})`).toBe(plain);
 		});
 
-		it("a print with customInspect false shows the node's own shell", async () => {
+		it("a member holding a getter wraps at a narrow breakLength as plain JS wraps it", async () => {
+			api = await slothlet(options);
+			const how = { breakLength: 40 };
+			// The member's whole text, however many lines the print wraps it over.
+			const whole = (text) => /^ {2}gfn: [\s\S]*?(?=,?\n {2}[A-Za-z]+:|\n\})/m.exec(text)?.[0];
+			const plain = whole(util.inspect(makeTwin(), how));
+			expect(plain, `the twin's text (${label})`).toContain("[Getter/Setter]");
+			expect(whole(util.inspect(api.ns, how)), `the member's text (${label})`).toBe(plain);
+		});
+
+
 			// Node never calls the hook with customInspect false, so the print is the node's own shell, not the
 			// twin's. Pinned as it stands.
 			api = await slothlet(options);
