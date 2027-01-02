@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-02T00:51:22-08:00 (1798879882)
+ *	@Last modified time: 2027-01-02T02:14:10-08:00 (1798884850)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -57,6 +57,11 @@ function fresh() {
 	const fn = () => 1;
 	fn.o = { s: 1 };
 	fn.x = 0;
+	class Own {
+		bump() {
+			return 1;
+		}
+	}
 	return {
 		buf: Buffer.from("abc"),
 		date: new Date(0),
@@ -68,11 +73,8 @@ function fresh() {
 		inst: new Owned(),
 		plain: { x: 0, o: { s: 1 } },
 		fn,
-		cls: class Own {
-			bump() {
-				return 1;
-			}
-		},
+		cls: Own,
+		clsProto: Own.prototype,
 		hid: new (class Hidden {
 			constructor() {
 				this.o = { s: 1 };
@@ -115,7 +117,7 @@ const WRITE_PAIRS = [
 /** The member and operation each class row asks: the prototype write and the prototype method's own write. */
 const CLASS_PAIRS = [
 	["cls", "clsZZ"],
-	["clsTag", "clsTag"]
+	["cls", "clsTag"]
 ];
 
 /** The member and operation the read row asks, as the host callback reads them. */
@@ -299,13 +301,15 @@ describe.each(CONFIGS)(
 			const aloneBRead = await solo(RULES.denyWrite, ["host"], [["map", "mapEntry"]], [null]);
 			expect(aloneBRead["host map mapEntry"], "the entry answers alone").toBe("[object Object]");
 			globalThis.__s = fresh();
-			const one = await boot(RULES.noRule, { mode, runtime });
+			const one = await boot(RULES.denyWrite, { mode, runtime });
+			await askAll(one, ["self", "host"], WRITE_PAIRS, RUNS);
+			await askOne(one, "host", null, "v", "mapEntry", "map");
 			await shutdownTestApi(one.api);
 			const two = await boot(RULES.denyWrite, { mode, runtime });
 			const got = await askAll(two, ["self", "host"], WRITE_PAIRS, RUNS);
 			for (const q of Object.keys(got)) expect(got[q], `second after the first ended: ${q}`).toBe(aloneB[q]);
 			const read = await askOne(two, "host", null, "v", "mapEntry", "map");
-			expect(read, "the entry the first instance's rules never named answers after it ended").toBe("[object Object]");
+			expect(read, "the entry the first instance read answers after it ended").toBe("[object Object]");
 			await shutdownTestApi(two.api);
 		});
 
@@ -318,6 +322,10 @@ describe.each(CONFIGS)(
 					first: await solo(RULES[first], ROUTES, CLASS_PAIRS, [null, "full"]),
 					second: await solo(RULES[second], ROUTES, CLASS_PAIRS, [null, "full"])
 				};
+				// Taken from a call, the class is answered for every loaded path that exports it: in eager mode `w` too, which no rule lets `b` write.
+				for (const q of ["self cls clsZZ", "self cls clsTag"]) expect(alone.second[q], `the deny answers alone: ${q}`).toBe(DENIED);
+				for (const q of ["take cls clsZZ", "take cls clsTag"])
+					expect([DENIED, "LOOSE_SET_NOT_OWNED"], `refused alone: ${q}`).toContain(alone.second[q]);
 				globalThis.__s = fresh();
 				const one = await boot(RULES[first], { mode, runtime });
 				const two = await boot(RULES[second], { mode, runtime });
@@ -350,11 +358,16 @@ describe.each(CONFIGS)(
 				globalThis.__s = fresh();
 				const one = await boot(rulesOf.first, { mode, runtime });
 				const two = await boot(rulesOf.second, { mode, runtime });
-				const got = {};
-				got[denied] = await askAll(denied === "first" ? one : two, ["self", "take"], [["inst", "instBump"]], [null]);
-				got[allowed] = await askAll(allowed === "first" ? one : two, ["self", "take"], [["inst", "instBump"]], [null]);
-				for (const q of Object.keys(got[denied])) expect(got[denied][q], `${denied}: ${q}`).toBe(aloneDenied[q]);
-				for (const q of Object.keys(got[allowed])) expect(got[allowed][q], `${allowed}: ${q}`).toBe(aloneAllowed[q]);
+				const bump = [["inst", "instBump"]];
+				const instances = { first: one, second: two };
+				// Each bump counts on the one object, so an allowed answer is a number, whichever it is.
+				const shape = (answers) => Object.fromEntries(Object.entries(answers).map(([q, a]) => [q, /^\d+$/.test(a) ? "a count" : a]));
+				for (const [turn, who, alone] of [
+					["before", allowed, aloneAllowed],
+					["between", denied, aloneDenied],
+					["after", allowed, aloneAllowed]
+				])
+					expect(shape(await askAll(instances[who], ["self", "take"], bump, [null])), `${who}, ${turn}`).toEqual(shape(alone));
 				await shutdownTestApi(one.api);
 				await shutdownTestApi(two.api);
 			}
@@ -373,6 +386,30 @@ describe.each(CONFIGS)(
 			for (const q of Object.keys(a2)) expect(a2[q], `second at w: ${q}`).toBe(aloneB[q]);
 			await shutdownTestApi(one.api);
 			await shutdownTestApi(two.api);
+		});
+
+		it("an instance with permissions off is handed a class's prototype as the object it is, whatever an instance with permissions on read before it", async () => {
+			const asks = [
+				["clsProto", "protoSame"],
+				["clsProto", "protoZZ"]
+			];
+			for (const top of ["v", "w"]) {
+				for (const end of [false, true]) {
+					globalThis.__s = fresh();
+					const one = await boot(RULES.denyWrite, { mode, runtime });
+					const two = await boot(null, { mode, runtime }, false);
+					await askAll(one, ["self", "take"], [["cls", "clsZZ"]], [null]);
+					await askAll(one, ["take"], asks, [null]);
+					if (end) await shutdownTestApi(one.api);
+					const got = await askAll(two, ["take"], asks, [null], top);
+					expect(got, `read at ${top}${end ? ", after the first ended" : ""}`).toEqual({
+						"take clsProto protoSame": "true",
+						"take clsProto protoZZ": "1"
+					});
+					if (!end) await shutdownTestApi(one.api);
+					await shutdownTestApi(two.api);
+				}
+			}
 		});
 
 		it("within one instance the same member reads to the same view, as the guard rows pin today", async () => {

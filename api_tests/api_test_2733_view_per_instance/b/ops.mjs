@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-02T00:36:07-08:00 (1798878967)
+ *	@Last modified time: 2027-01-02T02:14:11-08:00 (1798884851)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -40,7 +40,9 @@ const OPS = {
 	instBump: (v) => String(v.bump()),
 	clsZZ: (v) => String((v.prototype.zz = 1)),
 	clsTag: (v) => String((v.prototype.bump.tag = 1)),
-	hidZZ: (v) => String((Object.getPrototypeOf(v).zz = 1))
+	hidZZ: (v) => String((Object.getPrototypeOf(v).zz = 1)),
+	protoSame: (v) => String(v === globalThis.__s.clsProto),
+	protoZZ: (v) => String((v.zz = 1))
 };
 
 /**
