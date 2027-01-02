@@ -37,7 +37,7 @@ import { isCompositionLayer, layerForwards, layerHeldKeys, layerUnderlying } fro
 import { SlothletError } from "#errors";
 import { refuseStructureClose, refusesStructureClose, isFixedDefinition, closeKindIsStructure, aliasChain } from "#helpers/structure-close";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
-import { combineCeilings, identityCeilings } from "#handlers/trusted-root";
+import { combineCeilings, identityCeilings, isHeldMember } from "#handlers/trusted-root";
 import { absorbsFrameworkName, isFrameworkInternal, isFrameworkMarkerKey } from "#handlers/framework-internals";
 import {
 	ArrayMethods,
@@ -2871,13 +2871,15 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
 	}
 	let gate = enforceCallAs(wrapper, permissionManager, callerWrapper, targetPath, runtimeContext, callMeta, promote);
 	// Code a caller supplied to another call runs as the supplier, and every call of its ceiling has to allow
-	// the access as well (#597) — checked after the supplier, never instead of it. A ceiling member that is no leaf
-	// of an export — a node standing for a module of the instance, as the every-module hold names them (#1726) — is
-	// no code of the target's file: its co-sign is asked by its rules, where the self-call bypass answers for code
-	// of a file calling its own and would exempt the module the call targets from the hold.
+	// the access as well (#597) — checked after the supplier, never instead of it. A member the every-module
+	// hold added (#1726) is a node standing for a module, not code of the target's file: its co-sign is asked
+	// by its rules alone — except where the running code is code of the target's file, which the self-call
+	// bypass answers — and it keeps the allowance for its own file (#2744), refused only where a matching deny
+	// names its callers.
 	for (let i = 0; i < ceilings.length; i++) {
 		const ceiling = ceilings[i];
-		const options = moduleNodeCaller(ceiling) ? RULES_ONLY_CALLER : null;
+		const options =
+			isHeldMember(decision.identity.ceiling, ceiling) && moduleNodeCaller(ceiling, callerWrapper, wrapper) ? RULES_ONLY_CALLER : null;
 		gate = gate
 			? PromiseMethods.then(gate, () =>
 					enforceCallAs(wrapper, permissionManager, ceiling, targetPath, runtimeContext, callMeta, true, options)
@@ -2891,13 +2893,19 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
  * Whether a caller wrapper is a node standing for a module of its instance rather than a leaf of an export's code:
  * it belongs to a module and records no export path — a folder's node, or a file's own when the file composes its
  * folder (Rule 8). A leaf whose module origin was never recorded (a leaf built at runtime) reads as a node's too,
- * and is asked by its rules the same way; a leaf of an export keeps the self-call bypass, for it is code.
+ * and is asked by its rules the same way; a leaf of an export keeps the self-call bypass, for it is code. Where the
+ * running code is code of the target's file the answer is false regardless: that call is the bypass's to answer, not
+ * the hold's member's.
  * @param {object} wrapper - The caller wrapper.
+ * @param {object} running - The wrapper of the code that is running.
+ * @param {object} target - The wrapper the call targets.
  * @returns {boolean} True for a node standing for a module.
  * @private
  */
-function moduleNodeCaller(wrapper) {
+function moduleNodeCaller(wrapper, running, target) {
 	const internal = wrapper?.____slothletInternal;
+	const file = target?.____slothletInternal?.filePath;
+	if (file != null && running?.____slothletInternal?.filePath === file) return false;
 	return Boolean(internal?.moduleID != null && internal?.exportPath == null && internal?.apiPath);
 }
 
@@ -2933,9 +2941,10 @@ function refuseNodeStructureClose(wrapper, where, path, structure = null) {
  * @param {object|null} runtimeContext - The caller's per-request context.
  * @param {PermissionCallMeta} callMeta - `{ args, target }` of the gated call.
  * @param {boolean} [promote=false] - Whether the gate may defer to an async principal resolve (#459).
- * @param {Readonly<{noSelfBypass: true}>|null} [options=null] - Set for a ceiling member standing for a module
- *   (#1726): the check asks the caller's rules alone — the self-call bypass answers for code of a file calling its
- *   own, and a module's co-sign is not that.
+ * @param {Readonly<{noSelfBypass: true}>|null} [options=null] - Set for a hold's ceiling member standing for a module
+ *   (#1726, #2744): the check asks the caller's rules alone at the file check — the self-call bypass answers for code
+ *   of a file calling its own, and a module's co-sign is not that. The member keeps the allowance for its own file:
+ *   refused only where a matching deny names its callers.
  * @returns {Promise<void>|undefined} `undefined` when decided synchronously; a Promise when deferred.
  * @throws {SlothletError} PERMISSION_DENIED when the caller is denied.
  * @private
@@ -2992,8 +3001,10 @@ function enforceCallAs(wrapper, permissionManager, callerWrapper, targetPath, ru
 const PRINCIPAL_GRACE = Objects.freeze({ principalGrace: true });
 
 /**
- * Enforcement options for a ceiling member standing for a module (#1726): the check asks the caller's rules alone —
- * the self-call bypass answers for code of a file calling its own, and a module's co-sign is not that.
+ * Enforcement options for a hold's ceiling member standing for a module (#1726, #2744): the check asks the caller's
+ * rules alone at the file check — the self-call bypass answers for code of a file calling its own, and a module's
+ * co-sign is not that. The member keeps the allowance for its own file: refused only where a matching deny names
+ * its callers.
  * @type {Readonly<{ noSelfBypass: true }>}
  * @private
  */

@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:20-08:00 (1798825340)
+ *	@Last modified time: 2027-01-02T03:18:21-08:00 (1798888701)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -39,7 +39,7 @@ import {
 	VITE_LOADED_BY,
 	internals as instanceImportsInternals
 } from "#helpers/instance-imports";
-import { ceilingMembers, combineCeilings, internals as trustedRootInternals } from "#handlers/trusted-root";
+import { ceilingMembers, ceilingWithout, combineCeilings, heldCeiling, internals as trustedRootInternals } from "#handlers/trusted-root";
 import {
 	appendList,
 	ArrayMethods,
@@ -7117,15 +7117,18 @@ function runtime_holdDetachedJob(definer, frames) {
 	// The module call that started the flow, where the runtime could record it (Node's promise hooks): it holds the
 	// flow whoever awaits it, as the async runtime's store does.
 	const starter = slothlet.contextManager.runningFlowStarter?.() ?? null;
+	// The hold marks what it adds (#2744): the instance's leaves go in as one held chain, and the starter's own
+	// chain goes in whole — the held mark travels with the chain, so a member is only ever asked by its rules
+	// where the hold named it.
 	const started =
 		starter && WeakSetMethods.has(trustedRootOwn.genuineWrappers, starter.wrapper) && starter.wrapper.____slothlet === slothlet
-			? concatLists([starter.wrapper], ceilingMembers(starter.ceiling ?? null))
+			? [starter.wrapper, starter.ceiling ?? null]
 			: [];
 	const letGo = runtime_jobLetGo(frames, slothlet);
 	if (!letGo && !started.length) return definer;
 	return {
 		...definer,
-		callers: setToArray(setFrom(concatLists(definer.callers, started, letGo ? runtime_instanceLeaves(slothlet) : [])))
+		callers: concatLists(definer.callers, started, letGo ? [heldCeiling(runtime_instanceLeaves(slothlet))] : [])
 	};
 }
 
@@ -8783,11 +8786,9 @@ function runtime_supplierAnswer(record, supplier) {
 	for (let current = record, depth = 0; current && current !== supplier.record && depth < MAX_CHAIN; current = current.parent, depth++) {
 		listPush(parts, current.wrapper, current.ceiling);
 	}
-	const members = filterList(
-		ceilingMembers(Reflect.apply(combineCeilings, undefined, parts)),
-		(member) => member !== supplier.currentWrapper
-	);
-	return { wrapper: supplier.currentWrapper, ceiling: Reflect.apply(combineCeilings, undefined, members) };
+	// The supplier's own wrapper stays out of the chain it carries; the held marks of the hold's chains travel
+	// with them (#2744), so a member only ever stays held where the hold named it.
+	return { wrapper: supplier.currentWrapper, ceiling: ceilingWithout(supplier.currentWrapper, parts) };
 }
 
 /**

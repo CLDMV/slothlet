@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:21-08:00 (1798825341)
+ *	@Last modified time: 2027-01-02T05:55:06-08:00 (1798898106)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -573,6 +573,21 @@ function nextEpoch() {
  * @private
  */
 let forkingFrom = null;
+
+/**
+ * The verdict of a call to the caller's own source file, which every same-file allowance answers with.
+ *
+ * @param {string} caller - Caller API path.
+ * @param {string} target - Target API path.
+ * @param {string} filePath - The source file both are from.
+ * @returns {{ allowed: true, event: string, payload: { caller: string, target: string, filePath: string } }} The verdict.
+ * @example
+ * selfBypass("w.start", "w.other", "/api/w.mjs").allowed; // true
+ * @private
+ */
+function selfBypass(caller, target, filePath) {
+	return { allowed: true, event: "permission:self-bypass", payload: { caller, target, filePath } };
+}
 
 /**
  * The path pattern of a rule target: the target with its level suffix (`:call`, `:read`, `:access`, `:write`,
@@ -2297,9 +2312,9 @@ export class PermissionManager extends ComponentBase {
 	 * @param {{ principalGrace?: boolean, moduleCaller?: boolean, newMember?: boolean, heldMember?: boolean, operation?: "call"|"read", via?: ReadonlyArray<string>, noSelfBypass?: boolean }|null} [options=null] - Enforcement options.
 	 * @param {boolean} [options.principalGrace=false] - Accept a principal whose epoch is current even if its
 	 *   `ttl` has elapsed (#459). Set only by a promoted call re-enforcing right after its resolve.
-	 * @param {boolean} [options.noSelfBypass=false] - The self-call bypass is not taken: the check asks the
-	 *   rules whatever the caller's file is. Set for the every-module hold's modules (#1726), whose co-sign is
-	 *   asked by their rules where the bypass answers for code of a file calling its own.
+	 * @param {boolean} [options.noSelfBypass=false] - The same-file bypass is not taken at the file check: the
+	 *   rules decide whatever the caller's file is, with one allowance kept (#2744) — the every-module hold's
+	 *   members (#1726) are refused their own file only where a matching deny names its callers.
 	 * @param {boolean} [options.moduleCaller=false] - The caller is a module even though no source file is
 	 *   known for it (#508). A module-private target is then denied outright instead of being judged by
 	 *   the `permissions.private.host` policy, which is what a null `callerFilePath` otherwise means.
@@ -4546,8 +4561,9 @@ export class PermissionManager extends ComponentBase {
 	 *   {@link enforceAccess}).
 	 * @param {boolean} [heldMember=false] - The target is a member a value beneath a node holds (see {@link enforceAccess}).
 	 * @param {"call"|"read"} [operation="call"] - The operation decided: only the rules whose level covers it take part.
-	 * @param {boolean} [noSelfBypass=false] - The self-call bypass is not taken (#1726): the rules decide whatever
-	 *   the caller's file is, asked for the every-module hold's modules. Never cached — the bypassed verdict is.
+	 * @param {boolean} [noSelfBypass=false] - The self-call bypass is not taken at the file check (#1726): the rules
+	 *   decide whatever the caller's file is, asked for the every-module hold's members — with the allowance kept
+	 *   for a call to the module's own file (#2744). Never cached — the bypassed verdict is.
 	 * @returns {{ allowed: boolean, event: string|null, payload: object|null, hasConditionalRules?: boolean }} Decision record.
 	 * @private
 	 */
@@ -4586,15 +4602,10 @@ export class PermissionManager extends ComponentBase {
 		if (privacy !== null) return privacy;
 
 		// Self-call bypass: same source file always allowed. A private target never gets here: privacy decided it.
-		// The every-module hold's modules (#1726) are asked without it: a module's node standing for the module is
-		// no code of the target's file, and its rules name it, so they decide where any module would be refused.
-		if (!noSelfBypass && callerFilePath && targetFilePath && callerFilePath === targetFilePath) {
-			return {
-				allowed: true,
-				event: "permission:self-bypass",
-				payload: { caller: callerPath, target: targetPath, filePath: callerFilePath }
-			};
-		}
+		// The every-module hold's members (#1726) are asked without it at the file check; the rules decide, and the
+		// allowance below keeps them their own file unless a matching deny names its callers (#2744).
+		const ownFile = Boolean(callerFilePath) && callerFilePath === targetFilePath;
+		if (ownFile && !noSelfBypass) return selfBypass(callerPath, targetPath, callerFilePath);
 
 		// The object members above a data target that a deny rule names exactly: the rule covers what they hold.
 		let inherited = NO_PREFIXES;
@@ -4618,6 +4629,11 @@ export class PermissionManager extends ComponentBase {
 				MapMethods.set(this.#resolvedCache, cacheKey, entry);
 			}
 		}
+
+		// A member of the every-module hold (#1726) is refused its own file only where a matching deny names it
+		// (#2744): the default policy and a deny for everyone (`**`, `!x.**`) do not, a naming deny (`px.**`) does.
+		// Applied after the cache, never stored in it: the cached record stays the rules-only verdict.
+		if (ownFile && noSelfBypass && !entry.allowed && entry.named !== true) return selfBypass(callerPath, targetPath, callerFilePath);
 
 		// Owner grant (#509): an implicit allow that stands in for the DEFAULT policy only — a matching
 		// explicit rule (allow or deny) has already decided, so a deny rule always wins over it. Applied
@@ -5011,6 +5027,9 @@ export class PermissionManager extends ComponentBase {
 		const allowed = winner.effect === "allow";
 
 		return {
+			// Any matching deny names its callers (#2744), not only the winner: a blanket deny for everyone
+			// (`**`, `!x.**`) does not refuse a held module its own file, one that names callers (`px.**`) does.
+			named: ArrayMethods.some(conditioned, (match) => match.effect === "deny" && this.#namesCaller(match.caller, callerPath)),
 			allowed,
 			event: allowed ? "permission:allowed" : "permission:denied",
 			payload: {
@@ -5286,6 +5305,29 @@ export class PermissionManager extends ComponentBase {
 				count++;
 		}
 		return count;
+	}
+
+	/**
+	 * Whether a caller pattern that matches a caller does so by a name. The alternatives of a brace group are taken
+	 * apart, and only the ones matching the caller count: `{**,x.**}` matches `px` as `**` does, and names nobody by it.
+	 * An alternative names nobody when it is a negation (`!x.**`) or, without its excluded names (`!(...)`), carries no
+	 * character outside the glob set (`**`, `*`, `*.**`), and names someone otherwise (`px.**`, `p*.**`). #evaluate
+	 * marks a refusal with it when any matching deny names its callers (#2744): that is what still refuses a held
+	 * module its own file.
+	 *
+	 * @param {string} pattern - Caller glob pattern.
+	 * @param {string} callerPath - The caller the pattern matched.
+	 * @returns {boolean} Whether the pattern names the caller.
+	 * @private
+	 */
+	#namesCaller(pattern, callerPath) {
+		return ArrayMethods.some(
+			expandBraces(pattern),
+			(alternative) =>
+				!(StringMethods.startsWith(alternative, "!") && !StringMethods.startsWith(alternative, "!(")) &&
+				RegExpMethods.test(/[^*?.]/, StringMethods.replace(alternative, /!\([^()]*\)/g, "")) &&
+				this.#getCompiledPattern(alternative)(callerPath)
+		);
 	}
 
 	/**

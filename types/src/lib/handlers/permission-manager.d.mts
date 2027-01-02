@@ -345,9 +345,9 @@ export class PermissionManager extends ComponentBase {
      * @param {{ principalGrace?: boolean, moduleCaller?: boolean, newMember?: boolean, heldMember?: boolean, operation?: "call"|"read", via?: ReadonlyArray<string>, noSelfBypass?: boolean }|null} [options=null] - Enforcement options.
      * @param {boolean} [options.principalGrace=false] - Accept a principal whose epoch is current even if its
      *   `ttl` has elapsed (#459). Set only by a promoted call re-enforcing right after its resolve.
-     * @param {boolean} [options.noSelfBypass=false] - The self-call bypass is not taken: the check asks the
-     *   rules whatever the caller's file is. Set for the every-module hold's modules (#1726), whose co-sign is
-     *   asked by their rules where the bypass answers for code of a file calling its own.
+     * @param {boolean} [options.noSelfBypass=false] - The same-file bypass is not taken at the file check: the
+     *   rules decide whatever the caller's file is, with one allowance kept (#2744) — the every-module hold's
+     *   members (#1726) are refused their own file only where a matching deny names its callers.
      * @param {boolean} [options.moduleCaller=false] - The caller is a module even though no source file is
      *   known for it (#508). A module-private target is then denied outright instead of being judged by
      *   the `permissions.private.host` policy, which is what a null `callerFilePath` otherwise means.

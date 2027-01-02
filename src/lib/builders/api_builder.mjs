@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:18-08:00 (1798825338)
+ *	@Last modified time: 2027-01-02T03:18:20-08:00 (1798888700)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -39,7 +39,13 @@ import { TYPE_STATES, isCallableValue, internals as unifiedWrapperInternals } fr
 import { DELIVERY_REASONS } from "#handlers/event-manager";
 import { internals as framePlacementInternals } from "#handlers/frame-placement";
 import { internals as frameworkInternalsInternals } from "#handlers/framework-internals";
-import { ceilingMembers, combineCeilings, identityCeilings, internals as trustedRootInternals } from "#handlers/trusted-root";
+import {
+	ceilingMembers,
+	ceilingWithout,
+	combineCeilings,
+	identityCeilings,
+	internals as trustedRootInternals
+} from "#handlers/trusted-root";
 import { getLanguage, t, translate, internals as translationsInternals } from "#i18n";
 import { assertOptionKeys } from "#helpers/config-schema";
 import { rulePathPattern } from "#handlers/permission-manager";
@@ -1081,7 +1087,7 @@ export class ApiBuilder extends ComponentBase {
 		const captureRouteFunction = (value, identity) => {
 			const reader = identity?.currentWrapper;
 			if (typeof value !== "function" || !reader || WeakSetMethods.has(capturedRouteFunctionSet, value)) return value;
-			const readerCeiling = Reflect.apply(combineCeilings, undefined, identityCeilings(identity));
+			const readerCeiling = ceilingWithout(reader, [identity.ceiling]);
 			let byReader = WeakMapMethods.get(capturedRouteFunctions, value);
 			if (!byReader) WeakMapMethods.set(capturedRouteFunctions, value, (byReader = new WeakMap()));
 			let byCeiling = WeakMapMethods.get(byReader, reader);
@@ -1105,16 +1111,10 @@ export class ApiBuilder extends ComponentBase {
 					)
 				)
 					return invoke();
-				const ceiling = Reflect.apply(
-					combineCeilings,
-					undefined,
-					filterList(
-						ceilingMembers(
-							Reflect.apply(combineCeilings, undefined, concatLists([readerCeiling, live?.currentWrapper ?? null], liveCalls))
-						),
-						(call) => call !== reader
-					)
-				);
+				// One chain of every call the reader ran inside and the caller carried, without the reader's own
+				// (#597). The held marks travel with the hold's chains (#2744), so a member only ever stays held
+				// where the hold named it.
+				const ceiling = ceilingWithout(reader, [readerCeiling, live?.currentWrapper, live?.currentWrapper ? live.ceiling : null]);
 				return slothlet.contextManager.runAsIdentity(
 					slothlet.instanceID,
 					{ currentWrapper: reader, ceiling, callerWrapper, callerCeiling },
