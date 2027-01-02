@@ -1038,6 +1038,28 @@ function takeBack(top, holder) {
 }
 
 /**
+ * A rebuilt node that is dropped for the one the tree keeps: the ownership records made for it, and for the nodes below
+ * it, name the nodes that stay, which is what a removal restores from them (#1446).
+ * @param {object|undefined} ownership - The ownership manager.
+ * @param {object} dropped - The rebuilt node's raw wrapper.
+ * @param {object} kept - The raw wrapper of the node the tree holds.
+ * @param {Set<object>} [seen] - The dropped nodes already answered for.
+ * @returns {void}
+ * @private
+ */
+function recordKept(ownership, dropped, kept, seen = new Set()) {
+	if (dropped === kept || SetMethods.has(seen, dropped)) return;
+	SetMethods.add(seen, dropped);
+	ownership?.pinLiveEntries?.(dropped.____slothletInternal.apiPath, dropped, kept.____slothletInternal.proxy, resolveWrapper);
+	for (let index = 0, keys = Reflect.ownKeys(dropped); index < keys.length; index++) {
+		if (isFrameworkReservedKey(keys[index])) continue;
+		const below = heldChild(dropped, keys[index]);
+		const stays = heldChild(kept, keys[index]);
+		if (below !== null && stays !== null) recordKept(ownership, below, stays, seen);
+	}
+}
+
+/**
  * Build this layer of the wrapper class over `Base`, once (see `unified-wrapper.mjs`).
  * @param {Function} Base - The class below this layer.
  * @returns {Function} The layer's class.
@@ -3716,6 +3738,7 @@ export function MaterializeLayer(Base) {
 								);
 								wrapped = existingChild;
 							}
+<<<<<<< HEAD
 							// A symbol key has no text for the log line. No test reuses a child under a symbol key.
 							/* v8 ignore else */
 							if (typeof key !== "symbol") {
@@ -3730,6 +3753,85 @@ export function MaterializeLayer(Base) {
 							// throw before the adoption from leaving a stale set for a later one to consume.
 							resolveWrapper(existingChild).____slothletInternal.adoptVisited = null;
 							if (trackCycle) WeakSetMethods.delete(adoptVisited, value);
+||||||| parent of 28b573a93a (fix(reload): a removal and an ownership record follow the node the tree keeps across a lazy reload)
+							// The existing child is kept and the new wrapper is dropped: an unloaded new wrapper must stop
+							// counting toward the materialization total, or remaining never reaches 0 (#588).
+							newWrapper.___trackLazyLoad("discard");
+							// A reset gives the node its unloaded proxy back, which is what stands here until it loads.
+							existingChild = resolveWrapper(existingChild).____slothletInternal.proxy;
+							// The rebuild's wrapper is off the tree from here on — the node it was built for keeps its
+							// place — so its file-index references go now (#1236). It never stood at its path, so this
+							// waits for no permission state: nothing the keep-gone rule answers (a removed node's code,
+							// #726) is lost, and the index stops carrying one duplicate of the live node per reload.
+							dropLeafFileRefsSubtree(newWrapper);
+							wrapped = existingChild;
+						} else {
+							// ___setImpl's signature is (newImpl, moduleID, forceReuseChildren) — this call was
+							// written against an older shape and passed `this.____slothlet` (the instance) as the
+							// moduleID, whose String() coercion in the guard below became "[object Object]" and
+							// registered a garbage ownership entry on every reload. Pass the child's real owner
+							// (the parent's moduleID) and force child reuse — reference preservation is the intent
+							// here (adopting existing children during a reload), matching the doc's guidance.
+							resolveWrapper(existingChild).___setImpl(
+								value,
+								this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
+								true,
+								this.____slothletInternal.adoptOwner != null,
+								reloads
+							);
+							// The reused node fronts the module's object its new value is, or was copied from (#746).
+							resolveWrapper(existingChild).____slothletInternal.moduleObject = moduleObjectFor(resolveWrapper(existingChild), value, true);
+							wrapped = existingChild;
+						}
+						// A symbol key has no text for the log line. No test reuses a child under a symbol key.
+						/* v8 ignore else */
+						if (typeof key !== "symbol") {
+							this.____slothlet.debug("wrapper", {
+								key: "DEBUG_MODE_ADOPT_REUSE_CHILD_WRAPPER",
+								apiPath: this.____slothletInternal.apiPath,
+								propKey: key
+							});
+=======
+							// The existing child is kept and the new wrapper is dropped: an unloaded new wrapper must stop
+							// counting toward the materialization total, or remaining never reaches 0 (#588).
+							newWrapper.___trackLazyLoad("discard");
+							// A reset gives the node its unloaded proxy back, which is what stands here until it loads.
+							existingChild = resolveWrapper(existingChild).____slothletInternal.proxy;
+							// The records made for the wrapper that is dropped name the nodes that stay (#1446).
+							recordKept(this.____slothlet.handlers?.ownership, newWrapper, resolveWrapper(existingChild));
+							// The rebuild's wrapper is off the tree from here on — the node it was built for keeps its
+							// place — so its file-index references go now (#1236). It never stood at its path, so this
+							// waits for no permission state: nothing the keep-gone rule answers (a removed node's code,
+							// #726) is lost, and the index stops carrying one duplicate of the live node per reload.
+							dropLeafFileRefsSubtree(newWrapper);
+							wrapped = existingChild;
+						} else {
+							// ___setImpl's signature is (newImpl, moduleID, forceReuseChildren) — this call was
+							// written against an older shape and passed `this.____slothlet` (the instance) as the
+							// moduleID, whose String() coercion in the guard below became "[object Object]" and
+							// registered a garbage ownership entry on every reload. Pass the child's real owner
+							// (the parent's moduleID) and force child reuse — reference preservation is the intent
+							// here (adopting existing children during a reload), matching the doc's guidance.
+							resolveWrapper(existingChild).___setImpl(
+								value,
+								this.____slothletInternal.adoptOwner ?? this.____slothletInternal.moduleID,
+								true,
+								this.____slothletInternal.adoptOwner != null,
+								reloads
+							);
+							// The reused node fronts the module's object its new value is, or was copied from (#746).
+							resolveWrapper(existingChild).____slothletInternal.moduleObject = moduleObjectFor(resolveWrapper(existingChild), value, true);
+							wrapped = existingChild;
+						}
+						// A symbol key has no text for the log line. No test reuses a child under a symbol key.
+						/* v8 ignore else */
+						if (typeof key !== "symbol") {
+							this.____slothlet.debug("wrapper", {
+								key: "DEBUG_MODE_ADOPT_REUSE_CHILD_WRAPPER",
+								apiPath: this.____slothletInternal.apiPath,
+								propKey: key
+							});
+>>>>>>> 28b573a93a (fix(reload): a removal and an ownership record follow the node the tree keeps across a lazy reload)
 						}
 					} else {
 						// No existing wrapper - create new one. Thread THIS wrapper's own deferChildAdopt
