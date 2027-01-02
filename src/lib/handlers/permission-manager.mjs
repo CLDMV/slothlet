@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-02T03:18:21-08:00 (1798888701)
+ *	@Last modified time: 2027-01-02T05:55:06-08:00 (1798898106)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -573,6 +573,21 @@ function nextEpoch() {
  * @private
  */
 let forkingFrom = null;
+
+/**
+ * The verdict of a call to the caller's own source file, which every same-file allowance answers with.
+ *
+ * @param {string} caller - Caller API path.
+ * @param {string} target - Target API path.
+ * @param {string} filePath - The source file both are from.
+ * @returns {{ allowed: true, event: string, payload: { caller: string, target: string, filePath: string } }} The verdict.
+ * @example
+ * selfBypass("w.start", "w.other", "/api/w.mjs").allowed; // true
+ * @private
+ */
+function selfBypass(caller, target, filePath) {
+	return { allowed: true, event: "permission:self-bypass", payload: { caller, target, filePath } };
+}
 
 /**
  * The path pattern of a rule target: the target with its level suffix (`:call`, `:read`, `:access`, `:write`,
@@ -4589,13 +4604,8 @@ export class PermissionManager extends ComponentBase {
 		// Self-call bypass: same source file always allowed. A private target never gets here: privacy decided it.
 		// The every-module hold's members (#1726) are asked without it at the file check; the rules decide, and the
 		// allowance below keeps them their own file unless a matching deny names its callers (#2744).
-		if (!noSelfBypass && callerFilePath && targetFilePath && callerFilePath === targetFilePath) {
-			return {
-				allowed: true,
-				event: "permission:self-bypass",
-				payload: { caller: callerPath, target: targetPath, filePath: callerFilePath }
-			};
-		}
+		const ownFile = Boolean(callerFilePath) && callerFilePath === targetFilePath;
+		if (ownFile && !noSelfBypass) return selfBypass(callerPath, targetPath, callerFilePath);
 
 		// The object members above a data target that a deny rule names exactly: the rule covers what they hold.
 		let inherited = NO_PREFIXES;
@@ -4620,16 +4630,10 @@ export class PermissionManager extends ComponentBase {
 			}
 		}
 
-		// Held members (#1726) keep an allowance for their own file (#2744): refused only where a matching deny
-		// names its callers, so the default policy and a blanket deny for everyone (`**`, `!x.**`) never refuse
-		// a module code of the target's file, while a naming deny (`px.**`) still does. The rules decided above;
-		// the record carries `named` for exactly this read. Applied after the cache, never stored in it.
-		if (noSelfBypass && !entry.allowed && entry.named !== true && callerFilePath && callerFilePath === targetFilePath)
-			return {
-				allowed: true,
-				event: "permission:self-bypass",
-				payload: { caller: callerPath, target: targetPath, filePath: callerFilePath }
-			};
+		// A member of the every-module hold (#1726) is refused its own file only where a matching deny names it
+		// (#2744): the default policy and a deny for everyone (`**`, `!x.**`) do not, a naming deny (`px.**`) does.
+		// Applied after the cache, never stored in it: the cached record stays the rules-only verdict.
+		if (ownFile && noSelfBypass && !entry.allowed && entry.named !== true) return selfBypass(callerPath, targetPath, callerFilePath);
 
 		// Owner grant (#509): an implicit allow that stands in for the DEFAULT policy only — a matching
 		// explicit rule (allow or deny) has already decided, so a deny rule always wins over it. Applied
@@ -5025,7 +5029,7 @@ export class PermissionManager extends ComponentBase {
 		return {
 			// Any matching deny names its callers (#2744), not only the winner: a blanket deny for everyone
 			// (`**`, `!x.**`) does not refuse a held module its own file, one that names callers (`px.**`) does.
-			named: ArrayMethods.some(conditioned, (match) => match.effect === "deny" && this.#namesCaller(match.caller)),
+			named: ArrayMethods.some(conditioned, (match) => match.effect === "deny" && this.#namesCaller(match.caller, callerPath)),
 			allowed,
 			event: allowed ? "permission:allowed" : "permission:denied",
 			payload: {
@@ -5304,18 +5308,26 @@ export class PermissionManager extends ComponentBase {
 	}
 
 	/**
-	 * Whether a caller pattern names someone. Negated groups (`!(...)`) are dropped first; what remains names
-	 * nobody when it is itself a negation (`!x.**`) or carries no character outside the glob set (`**`, `*`,
-	 * `*.**`), and names someone otherwise (`px.**`, `p*.**`, `{w,y}.**`). #evaluate marks a refusal with it
-	 * when any matching deny names its callers (#2744): that is what still refuses a held module its own file.
+	 * Whether a caller pattern that matches a caller does so by a name. The alternatives of a brace group are taken
+	 * apart, and only the ones matching the caller count: `{**,x.**}` matches `px` as `**` does, and names nobody by it.
+	 * An alternative names nobody when it is a negation (`!x.**`) or, without its excluded names (`!(...)`), carries no
+	 * character outside the glob set (`**`, `*`, `*.**`), and names someone otherwise (`px.**`, `p*.**`). #evaluate
+	 * marks a refusal with it when any matching deny names its callers (#2744): that is what still refuses a held
+	 * module its own file.
 	 *
 	 * @param {string} pattern - Caller glob pattern.
-	 * @returns {boolean} Whether the pattern names at least one caller.
+	 * @param {string} callerPath - The caller the pattern matched.
+	 * @returns {boolean} Whether the pattern names the caller.
 	 * @private
 	 */
-	#namesCaller(pattern) {
-		const plain = StringMethods.replace(pattern, /!\([^()]*\)/g, "");
-		return !StringMethods.startsWith(plain, "!") && RegExpMethods.test(/[^*?.{},]/, plain);
+	#namesCaller(pattern, callerPath) {
+		return ArrayMethods.some(
+			expandBraces(pattern),
+			(alternative) =>
+				!(StringMethods.startsWith(alternative, "!") && !StringMethods.startsWith(alternative, "!(")) &&
+				RegExpMethods.test(/[^*?.]/, StringMethods.replace(alternative, /!\([^()]*\)/g, "")) &&
+				this.#getCompiledPattern(alternative)(callerPath)
+		);
 	}
 
 	/**

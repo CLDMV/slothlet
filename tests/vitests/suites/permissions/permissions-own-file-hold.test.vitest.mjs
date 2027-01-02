@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-02T00:47:23-08:00 (1798879643)
+ *	@Last modified time: 2027-01-02T05:55:08-08:00 (1798898108)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -26,7 +26,8 @@
  * detached async a module starts; the timer rows run `px`'s `setInterval` over jobs `q` hands it; the handed-over
  * rows run code one module made in a call of another. Every row waits on the write the module itself makes
  * (`globalThis.w`, signalled through `globalThis.done`), never on a fixed sleep; the fixtures' timers retire
- * themselves once the row's generation has moved on.
+ * themselves once the row's generation has moved on. The `#1726` rows and the rows whose title says a refusal stays
+ * are guards: they hold the refusals a deny by name keeps, beside the calls the other rows allow.
  *
  * @module tests/vitests/suites/permissions/permissions-own-file-hold
  */
@@ -617,7 +618,7 @@ describe("permissions-own-file-hold", () => {
 		});
 	});
 
-	it("#2744: a caller allowed by name runs its work with px in a folder", async () => {
+	it("#2744: a caller allowed by name runs its work with w in a folder", async () => {
 		await verify({
 			name: "#2744, folder w/w.mjs",
 			files: { "w/w.mjs": BG_MODULE("w.other"), "x.mjs": X },
@@ -636,6 +637,26 @@ describe("permissions-own-file-hold", () => {
 			load: ["w.other"],
 			acts: [["start", (api) => api.x.start(), "global"]],
 			expect: { "*": { start: "ok" } }
+		});
+	});
+
+	it("#2744: a brace group counts by the alternative that matches the module", async () => {
+		for (const everyone of ["{**,y.**}", "{!x.**,!y.**}"])
+			await verify({
+				name: `#2744 written ${everyone}`,
+				files: { "w.mjs": BG_MODULE("w.other"), "x.mjs": X },
+				rules: [rule(everyone, "w.**"), rule("x.**", "w.**", "allow"), rule("x.start", "w.other", "allow")],
+				load: ["w.other"],
+				acts: [["start", (api) => api.x.start(), "global"]],
+				expect: { "*": { start: "ok" } }
+			});
+		await verify({
+			name: "#2744 written {w,y}.**",
+			files: { "w.mjs": BG_MODULE("w.other"), "x.mjs": X },
+			rules: [rule("{w,y}.**", "w.**")],
+			load: ["w.other"],
+			acts: [["start", (api) => api.x.start(), "global"]],
+			expect: { "*": { start: "ok" }, "eager-live": { start: "PERMISSION_DENIED" }, "lazy-live": { start: "PERMISSION_DENIED" } }
 		});
 	});
 
@@ -759,7 +780,7 @@ export const box = () => ({
 		});
 	});
 
-	it("the handed-over form is refused when the handing module is denied x", async () => {
+	it("the handed-over form is refused when the running module is denied w", async () => {
 		await verify({
 			name: "x denied w, y hands m's function to x",
 			files: {
