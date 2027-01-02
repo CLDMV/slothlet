@@ -252,6 +252,10 @@ let PENDING_INVARIANT_READ = null;
  * @returns {ProxyHandler<object>} The traps.
  * @private
  */
+// #2026 prototype: the shown object of each node per reader (see stableViewShown).
+const D2026_VIEW_SHOWN = new WeakMap();
+const D2026_NO_CALLER = {};
+
 function selfViewWriteTraps(raw, shadow, assertWrite, mirror, mirrorClosed, runServed = null, runSelfDelegated = null) {
 	return {
 		defineProperty(_, prop, descriptor) {
@@ -3531,7 +3535,15 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 				}
 				const member =
 					"value" in descriptor
-						? { __proto__: null, value: view[key], writable: true }
+						? {
+								__proto__: null,
+								// #2026 prototype: a Map, Set or typed array member shows through its inspect form, its
+								// back-references held as this reader's views.
+								value: globalThis.__d2026?.on
+									? globalThis.__d2026.memberForm(shownInner, view[key], (node) => capturedView(node, capturedCaller, gated, ceiling), view)
+									: view[key],
+								writable: true
+							}
 						: { get: descriptor.get && (() => view[key]), set: descriptor.set && ((next) => (view[key] = next)) };
 				Reflect.defineProperty(target, key, { __proto__: null, ...member, enumerable: descriptor.enumerable, configurable: true });
 			} catch (error) {
@@ -3746,6 +3758,32 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		Reflect.setPrototypeOf(out, hookProto);
 		return out;
 	};
+	// #2026 prototype: Node's own ask of the view is answered with one object, the same one while the members stand,
+	// so a render that meets the view again meets the object it is walking (as stableShown does for a node).
+	const stableViewShown = () => {
+		// One shown object per node and reader, whichever of the reader's views of the node asks.
+		let byCaller = WeakMapMethods.get(D2026_VIEW_SHOWN, inner);
+		if (byCaller === undefined) WeakMapMethods.set(D2026_VIEW_SHOWN, inner, (byCaller = new WeakMap()));
+		const callerKey = capturedCaller ?? D2026_NO_CALLER;
+		const record = WeakMapMethods.get(byCaller, callerKey) ?? { shown: null, parts: null };
+		WeakMapMethods.set(byCaller, callerKey, record);
+		let lastShown = record.shown;
+		let lastParts = record.parts;
+		const out = shown();
+		const parts = [Reflect.getPrototypeOf(Reflect.getPrototypeOf(out))];
+		for (let k = 0, keys = Reflect.ownKeys(out); k < keys.length; k++) {
+			const d = Reflect.getOwnPropertyDescriptor(out, keys[k]);
+			listPush(parts, keys[k], "value" in d ? d.value : d.get === undefined ? 0 : 1, d.enumerable);
+		}
+		if (lastShown !== null && lastParts.length === parts.length) {
+			let same = true;
+			for (let at = 0; at < parts.length && same; at++) same = Objects.is(parts[at], lastParts[at]);
+			if (same) return lastShown;
+		}
+		record.shown = out;
+		record.parts = parts;
+		return out;
+	};
 	Reflect.defineProperty(shadow, util.inspect.custom, {
 		__proto__: null,
 		// Called by hand, with none of inspect's arguments, it shows the node as `util.inspect` would. A node
@@ -3753,7 +3791,9 @@ function capturedView(child, capturedCaller, gated = true, ceiling = null) {
 		// reader may read of it, member by member, as before; the child's own shell is not this reader's.
 		value: (depth, options, inspect = util.inspect) =>
 			Reflect.isExtensible(child)
-				? inspect(shown(), depth === undefined ? { ...options } : { ...options, depth })
+				? globalThis.__d2026?.on && options !== undefined && typeof inspect === "function"
+					? stableViewShown()
+					: inspect(shown(), depth === undefined ? { ...options } : { ...options, depth })
 				: inspect(new NativeProxy(shown(true), {}), depth === undefined ? { ...options } : { ...options, depth }),
 		configurable: true
 	});

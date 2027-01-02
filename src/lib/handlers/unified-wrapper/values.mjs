@@ -88,6 +88,7 @@ import {
 	Promise,
 	PrototypeFunctions,
 	TypedArrayPrototype,
+	TypedArrayMethods,
 	RangeError,
 	ReferenceError,
 	Reflect,
@@ -3525,6 +3526,11 @@ function inspectMemberShown(wrapper, value) {
 	// A plain data value only: a class instance's member read is the node it reads as already (#1375), and a Proxy's
 	// display is its own (#1285).
 	if (source === null || typeof source !== "object" || util.types.isProxy(source)) return value;
+	// #2026 prototype: a Map, Set or typed array held as it is shows through its inspect form (see lazyForm).
+	if (D2026_ON && !childWrapper) {
+		const kind = formKind(source);
+		if (kind === "map" || kind === "set" || kind === "typed") return lazyForm(wrapper, source);
+	}
 	if (!Arrays.isArray(source)) {
 		const proto = Objects.getPrototypeOf(source);
 		if (proto !== null && proto !== Objects.prototype) return value;
@@ -3557,6 +3563,257 @@ function inspectMemberShown(wrapper, value) {
 		}
 	}
 	return value;
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// #2026 prototype: inspect forms.
+//
+// Node marks a cycle by the identity of the object it formats. A Map, Set or typed array a node holds is handed to
+// `util.inspect` as it is, so an entry that points back at the plain object a node was built from meets that raw
+// object, which the render never saw: the render saw the node's display. An inspect form fixes the identity, not the
+// data: for one real object (per node that holds it) there is exactly one form, built only when Node formats that
+// level, and an entry that is the node's own value or an ancestor node's is shown as that node. The graph Node walks
+// is then the same shape as the raw graph, so Node's own `seen` stack prints `[Circular *n]` / `<ref *n>` as plain JS.
+// ---------------------------------------------------------------------------------------------------------------
+const D2026_ON = globalThis.process?.env?.D2026 !== "off";
+const D2026_STATS = (globalThis.__d2026Stats = { forms: 0, built: 0, hooks: 0 });
+// Prototype only: how views.mjs reaches the form builder (a real change goes through the method table).
+globalThis.__d2026 = {
+	on: D2026_ON,
+	memberForm(wrapper, value, hold, holder) {
+		if (value !== null && typeof value === "object" && !util.types.isProxy(value) && resolveWrapper(value) === null) {
+			const node = ancestorNodeFor(wrapper, value);
+			if (node !== null) return hold(node);
+		}
+		const kind = formKind(value);
+		return kind === "map" || kind === "set" || kind === "typed" ? lazyForm(wrapper, value, hold, holder) : value;
+	}
+};
+const INSPECT_FORMS = new WeakMap();
+const MAP_PROTO = Reflect.getPrototypeOf(new Map());
+const SET_PROTO = Reflect.getPrototypeOf(new Set());
+const TYPED_TAG = Reflect.getOwnPropertyDescriptor(TypedArrayPrototype, Symbol.toStringTag).get;
+const TYPED_KINDS = {
+	__proto__: null,
+	Int8Array,
+	Uint8Array,
+	Uint8ClampedArray,
+	Int16Array,
+	Uint16Array,
+	Int32Array,
+	Uint32Array,
+	Float32Array,
+	Float64Array,
+	BigInt64Array,
+	BigUint64Array,
+	...(typeof Float16Array === "function" ? { Float16Array } : {})
+};
+const INTRINSIC_LINKS = new WeakSet([MAP_PROTO, SET_PROTO, TypedArrayPrototype, Objects.prototype, Reflect.getPrototypeOf([])]);
+for (const name in TYPED_KINDS) WeakSetMethods.add(INTRINSIC_LINKS, TYPED_KINDS[name].prototype);
+
+/**
+ * The kind of form a raw value takes, or null when it is shown as it is: a Proxy (its traps never run), a value with an
+ * inspect hook or a `Symbol.toStringTag` accessor of a module's own on its chain (plain JS runs those on the real
+ * object, so the real object is what is handed), and anything that is not a Map, Set, typed array, array or plain
+ * object. Reads descriptors only: no getter, no trap, no `constructor`.
+ * @param {*} value - The raw value.
+ * @returns {"map"|"set"|"typed"|"array"|"plain"|null} The kind.
+ * @private
+ */
+function formKind(value) {
+	if (value === null || typeof value !== "object" || util.types.isProxy(value)) return null;
+	if (Reflect.getOwnPropertyDescriptor(value, util.inspect.custom) !== undefined) return null;
+	const proto = Reflect.getPrototypeOf(value);
+	let kind = null;
+	if (util.types.isMap(value)) kind = "map";
+	else if (util.types.isSet(value)) kind = "set";
+	else if (util.types.isTypedArray(value)) kind = "typed";
+	else if (Arrays.isArray(value)) kind = proto === Reflect.getPrototypeOf([]) ? "array" : null;
+	else if (proto === null || proto === Objects.prototype) return "plain";
+	if (kind === null) return null;
+	for (let link = proto; link !== null && !WeakSetMethods.has(INTRINSIC_LINKS, link); link = Reflect.getPrototypeOf(link)) {
+		if (util.types.isProxy(link)) return null;
+		if (Reflect.getOwnPropertyDescriptor(link, util.inspect.custom) !== undefined) return null;
+		const tag = Reflect.getOwnPropertyDescriptor(link, Symbol.toStringTag);
+		if (tag !== undefined && !("value" in tag)) return null;
+	}
+	return kind;
+}
+
+/**
+ * The node a raw value stands for when it is the value `wrapper`'s node or one of its ancestors was built from, else
+ * null (the same test {@link inspectMemberShown} makes for a member).
+ * @param {object} wrapper - The node whose member holds the value.
+ * @param {object} source - The raw value.
+ * @returns {object|null} The node's proxy.
+ * @private
+ */
+function ancestorNodeFor(wrapper, source) {
+	const wrapperInternal = wrapper.____slothletInternal;
+	const wrapperImpl = wrapperInternal.impl;
+	const wrapperOriginal = copySourceOf(wrapperImpl) ?? wrapperImpl;
+	const wrapperUnderlying = wrapperImpl === null || wrapperImpl === undefined ? null : layerUnderlying(wrapperImpl);
+	if (wrapperInternal.sourceValue === source || wrapperOriginal === source || wrapperUnderlying === source) return wrapperInternal.proxy;
+	const path = String(wrapperInternal.apiPath ?? "");
+	if (path === "") return null;
+	const segments = splitText(path, ".");
+	for (let depth = segments.length - 1; depth > 0; depth--) {
+		const node = nodeAtPath(wrapper.____slothlet, ArrayMethods.join(copyList(segments, 0, depth), "."));
+		if (node === null) continue;
+		const ancestorInternal = node.____slothletInternal;
+		const impl = ancestorInternal?.impl;
+		const original = copySourceOf(impl) ?? impl;
+		const underlying = impl === null || impl === undefined ? null : layerUnderlying(impl);
+		if (ancestorInternal?.sourceValue === source || original === source || underlying === source) return ancestorInternal.proxy;
+	}
+	return null;
+}
+
+/**
+ * What a raw value inside a form is shown as: a primitive or a Proxy as it is, the node it was built from when it is
+ * the holding node's or an ancestor's value, its own lazy form when it can take one, and as it is otherwise.
+ * @param {object} wrapper - The node that holds the form.
+ * @param {*} value - The raw value.
+ * @returns {*} What the form holds in its place.
+ * @private
+ */
+function formValue(wrapper, value, hold = null, holder = wrapper) {
+	if (value === null || typeof value !== "object" || util.types.isProxy(value)) return value;
+	const node = ancestorNodeFor(wrapper, value);
+	if (node !== null) return hold === null ? node : hold(node);
+	return formKind(value) === null ? value : lazyForm(wrapper, value, hold, holder);
+}
+
+/**
+ * The one lazy stand-in for `value` as `wrapper`'s node holds it: an object with nothing but an inspect hook, which
+ * Node calls only when it formats that level. It hands back the value's form, or, below the printed depth, the form
+ * built already or the value itself (Node prints only its label there), so nothing below the depth is read.
+ * @param {object} wrapper - The node that holds the value.
+ * @param {object} value - The raw value.
+ * @returns {object} The stand-in.
+ * @private
+ */
+function lazyForm(wrapper, value, hold = null, holder = wrapper) {
+	let perValue = WeakMapMethods.get(INSPECT_FORMS, value);
+	if (perValue === undefined) WeakMapMethods.set(INSPECT_FORMS, value, (perValue = new WeakMap()));
+	let record = WeakMapMethods.get(perValue, holder);
+	if (record !== undefined) return record.lazy;
+	record = { lazy: null, form: null, parts: null, raw: null };
+	const lazy = Objects.create(null);
+	Objects.defineProperty(lazy, util.inspect.custom, {
+		__proto__: null,
+		value: registerInspectHook(function (depth) {
+			D2026_STATS.hooks++;
+			if (depth !== null && depth < 0) return record.form ?? value;
+			return formOf(wrapper, value, record, hold, holder);
+		})
+	});
+	record.lazy = lazy;
+	D2026_STATS.forms++;
+	WeakMapMethods.set(perValue, holder, record);
+	return lazy;
+}
+
+/**
+ * The parts one level of `value` shows, already mapped through {@link formValue}: entries, set members and own
+ * properties (an accessor as its pair of functions). Descriptors only: no getter runs.
+ * @param {object} wrapper - The node that holds the value.
+ * @param {object} value - The raw value.
+ * @param {string} kind - Its kind.
+ * @returns {Array<*>} A flat list, compared item by item to tell whether the form still stands.
+ * @private
+ */
+function formParts(wrapper, value, kind, hold, holder, map = true) {
+	const parts = [];
+	const put = map ? (v) => formValue(wrapper, v, hold, holder) : (v) => v;
+	if (kind === "map") {
+		MapMethods.forEach(value, (entryValue, entryKey) => {
+			listPush(parts, "e", put(entryKey), put(entryValue));
+		});
+	} else if (kind === "set") {
+		SetMethods.forEach(value, (member) => {
+			listPush(parts, "s", put(member));
+		});
+	} else if (kind === "typed") {
+		listPush(parts, "t", TypedArrayMethods.buffer(value), TypedArrayMethods.byteOffset(value), TypedArrayMethods.length(value));
+	}
+	const length = kind === "typed" ? TypedArrayMethods.length(value) : -1;
+	for (let ofIndex = 0, ofList = Reflect.ownKeys(value); ofIndex < ofList.length; ofIndex++) {
+		const key = ofList[ofIndex];
+		if (kind === "array" && key === "length") continue;
+		if (kind === "typed" && typeof key === "string" && Number(key) >= 0 && Number(key) < length && String(Number(key)) === key) continue;
+		const descriptor = Reflect.getOwnPropertyDescriptor(value, key);
+		if ("value" in descriptor) listPush(parts, "v", key, put(descriptor.value), descriptor.enumerable, descriptor.writable);
+		else listPush(parts, "a", key, descriptor.get, descriptor.set, descriptor.enumerable);
+	}
+	return parts;
+}
+
+/**
+ * The form of `value`: an object of the same kind built from the realm's own constructors (never the value's, never by
+ * reading `constructor`), on the value's own prototype, holding the mapped parts. A typed array's form is a view over
+ * the same buffer at the same offset. An accessor is carried as a pair that runs the real accessor with `this` the
+ * real object. Built again only when the parts differ from what it was built from.
+ * @param {object} wrapper - The node that holds the value.
+ * @param {object} value - The raw value.
+ * @param {{form: object|null, parts: Array<*>|null}} record - The value's form record.
+ * @returns {object} The form.
+ * @private
+ */
+function formOf(wrapper, value, record, hold = null, holder = wrapper) {
+	const kind = formKind(value);
+	if (kind === null) return value;
+	// Compared raw: the entries as the value holds them. Only a change maps them again (ancestor test, stand-ins).
+	const raw = formParts(wrapper, value, kind, hold, holder, false);
+	if (record.form !== null && record.raw.length === raw.length) {
+		let same = true;
+		for (let at = 0; at < raw.length && same; at++) same = Objects.is(raw[at], record.raw[at]);
+		if (same) return record.form;
+	}
+	record.raw = raw;
+	const parts = formParts(wrapper, value, kind, hold, holder);
+	D2026_STATS.built++;
+	const proto = Reflect.getPrototypeOf(value);
+	let form;
+	let at = 0;
+	if (kind === "map") {
+		form = new Map();
+		for (; at < parts.length && parts[at] === "e"; at += 3) MapMethods.set(form, parts[at + 1], parts[at + 2]);
+	} else if (kind === "set") {
+		form = new Set();
+		for (; at < parts.length && parts[at] === "s"; at += 2) SetMethods.add(form, parts[at + 1]);
+	} else if (kind === "typed") {
+		const Kind = TYPED_KINDS[Reflect.apply(TYPED_TAG, value, [])];
+		form = new Kind(parts[1], parts[2], parts[3]);
+		at = 4;
+	} else if (kind === "array") {
+		form = [];
+		form.length = value.length;
+	} else {
+		form = Objects.create(proto);
+	}
+	if (kind !== "plain" && kind !== "array" && Reflect.getPrototypeOf(form) !== proto) Reflect.setPrototypeOf(form, proto);
+	for (; at < parts.length; ) {
+		if (parts[at] === "v") {
+			Reflect.defineProperty(form, parts[at + 1], { __proto__: null, value: parts[at + 2], enumerable: parts[at + 3], writable: parts[at + 4], configurable: true });
+			at += 5;
+		} else {
+			const get = parts[at + 2],
+				set = parts[at + 3];
+			Reflect.defineProperty(form, parts[at + 1], {
+				__proto__: null,
+				get: get === undefined ? undefined : () => Reflect.apply(get, value, []),
+				set: set === undefined ? undefined : (next) => Reflect.apply(set, value, [next]),
+				enumerable: parts[at + 4],
+				configurable: true
+			});
+			at += 5;
+		}
+	}
+	record.form = form;
+	record.parts = parts;
+	return form;
 }
 
 /**
