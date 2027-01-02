@@ -40,6 +40,8 @@ const FILES = {
 	"vault/inst.mjs": 'class K { pub = "SHOWN"; fn() { return "CALLED"; } }\nexport default new K();\n',
 	"vault/frozenobj.mjs": 'export default Object.freeze({ pub: "SHOWN", fn() { return "CALLED"; } });\n',
 	"vault/frozeninst.mjs": 'class K { pub = "SHOWN"; fn() { return "CALLED"; } }\nexport default Object.freeze(new K());\n',
+	"vault/arr.mjs": 'export default ["SECRET1", { deep: "SECRET2" }];\n',
+	"vault/frozenarr.mjs": 'export default Object.freeze(["SECRET1", { deep: "SECRET2" }]);\n',
 	"reader.mjs": `import util from "node:util";
 import { self } from "@cldmv/slothlet/runtime";
 
@@ -51,6 +53,19 @@ export function ask(name) {
 		return "CAPTURED";
 	});
 	return { type: typeof answer, given: given.length, answer: String(answer) };
+}
+
+export function printHeld(name) {
+	const held = self.vault[name];
+	return [held, { name: "own", it: held }, [1, held]].map((value) => util.inspect(value));
+}
+
+export function askDirect(name) {
+	try {
+		return self.vault[name][util.inspect.custom](2, {}, util.inspect);
+	} catch (error) {
+		return error.code;
+	}
 }
 
 export function give(name, box) {
@@ -119,6 +134,42 @@ describe.each(CELLS)("the print hook of a closed node $runtime/$mode", ({ runtim
 		it("prints the node's members for the host in a run", async () => {
 			await make(name, close);
 			expect(await api.slothlet.context.run({}, () => util.inspect(api.vault[name]))).toContain("SHOWN");
+		});
+	});
+});
+
+describe.each(CELLS)("the print of a closed array a module is denied $runtime/$mode", ({ runtime, mode }) => {
+	let api;
+
+	afterEach(async () => {
+		await api?.slothlet.shutdown();
+		api = null;
+	});
+
+	async function make(name) {
+		const rules = [{ caller: "reader.**", target: `vault.${name}.**`, effect: "deny" }];
+		api = await slothlet({ base: makeBase(), runtime, mode, silent: true, permissions: { mode: "on", policy: "allow", rules } });
+		await api.vault[name];
+		void api.vault[name][0];
+		await api.vault[name];
+		if (name === "arr") Object.freeze(api.vault[name]);
+	}
+
+	describe.each(["arr", "frozenarr"])("%s", (name) => {
+		it("prints without the elements, alone and inside the module's own values, in a run and outside", async () => {
+			await make(name);
+			// What the module may read of it: the first element is a denied value, the second an object with no readable member.
+			const left = [];
+			left[1] = {};
+			const shown = new Proxy(left, {});
+			const expected = [shown, { name: "own", it: shown }, [1, shown]].map((value) => util.inspect(value));
+			expect(await api.reader.printHeld(name)).toEqual(expected);
+			expect(await api.slothlet.context.run({}, () => api.reader.printHeld(name))).toEqual(expected);
+		});
+
+		it("refuses the module's own call of the print hook", async () => {
+			await make(name);
+			expect(await api.reader.askDirect(name)).toBe("PERMISSION_DENIED");
 		});
 	});
 });

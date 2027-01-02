@@ -3284,8 +3284,9 @@ function enforceArrayHookRead(wrapper) {
  * @private
  */
 function asText(wrapper, args, produce) {
-	enforceArrayHookRead(wrapper);
 	keepSafeArguments(args);
+	// A print (the engine passes `stylize`) is answered with what the reader may read, as a closed object is.
+	if (typeof args[1].stylize !== "function") enforceArrayHookRead(wrapper);
 	try {
 		const shown = produce();
 		if (typeof shown === "string") return shown;
