@@ -80,7 +80,7 @@
 		"PERMISSION_MEMBER_FIXED_OBJECT": "権限が有効な間は、'{path}' をオブジェクトまたは関数を保持する読み取り専用かつ構成不可のメンバーとして一度に定義できません。値をそのまま、検査なしで渡すことになるためです。",
 		"HINT_PERMISSION_MEMBER_FIXED_OBJECT": "まずメンバーを代入してからロックしてください: {path} = value; Object.defineProperty(node, key, { writable: false, configurable: false }).",
 		"PERMISSION_MEMBER_FIXED_ACCESSOR": "'{path}' をゲッターまたはセッター付きかつ構成不可のメンバーとして一度に定義できません。関数をそのまま、検査なしで渡すことになるためです。",
-		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "アクセサは configurable: true を付けて定義してください — まだ存在しないメンバーでは省略した configurable は false になるため、必ず明示してください: 記述はその際セッターを規則に従って決め、書き込めない読み取り側には何も渡しません。 まずアクセサーを定義してからロックしてください: Object.defineProperty(node, key, { get, set }); Object.defineProperty(node, key, { configurable: false }).",
+		"HINT_PERMISSION_MEMBER_FIXED_ACCESSOR": "アクセサは configurable: true を付けて定義してください — まだ存在しないメンバーでは省略した configurable は false になるため、必ず明示してください: 記述はその際セッターを規則に従って決め、書き込めない読み取り側には何も渡しません。 まずアクセサーを定義してからロックしてください: Object.defineProperty(node, key, { get, set, configurable: true }); Object.defineProperty(node, key, { configurable: false }).",
 		"MODULE_RESERVED_EXPORT": "モジュールのエクスポート '{name}' は予約名を使用しているため読み込めません。",
 		"HINT_MODULE_RESERVED_EXPORT": "予約されたエクスポート名は、フレームワーク自身のラッパーハンドル (___materialize、____impl など) で、そのエクスポートは常にそれらに隠されてしまいます。エクスポート名を変更してください。",
 		"MODULE_THENABLE_EXPORT": "'{location}' に呼び出し可能な 'then' があり、その API ノードが await 可能になってしまうため読み込めません。",
