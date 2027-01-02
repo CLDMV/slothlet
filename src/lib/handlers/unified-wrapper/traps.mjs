@@ -2586,6 +2586,13 @@ export function TrapsLayer(Base) {
 						// The snapshot for the given readers (`undefined` for whoever is reading now), read through `node`: a
 						// module's kept node serializes for that module and for the module serializing it.
 						const serialize = (readers, node, kept = null) => {
+							// PROTOTYPE (#1994 design): an object node serializes as itself, read through its own traps.
+							if (process.env.D1994 !== "copy" && process.env.D1994 !== "half" && process.env.D1994 !== "snap" && impl !== null && typeof impl === "object" && !Arrays.isArray(impl) && node) {
+								if (process.env.D1994 !== "nodeview") return node;
+								const pm0 = wrapper.____slothlet.handlers?.permissionManager;
+								if (!pm0 || !pm0.isEnabled() || !pm0.isReadGatingEnabled()) return node;
+								return globalThis[Symbol.for("d1994.nodeView")](wrapper, node, kept);
+							}
 							// A getter is read through its node as whoever serializes now; one that reader may not run is left out,
 							// as a member the reader may not read is.
 							const readMember = (holder, key) => {
@@ -2607,6 +2614,7 @@ export function TrapsLayer(Base) {
 							// gate on getTrap. Strip leaves this caller may not read before handing it over.
 							const pm = wrapper.____slothlet.handlers?.permissionManager;
 							if (pm && pm.isEnabled() && pm.isReadGatingEnabled()) {
+								if (process.env.D1994 === "snap") return globalThis[Symbol.for("d1994.resultView")](wrapper, data, wrapperInternal.apiPath, readers, kept);
 								let redacted = data;
 								for (let r = 0; r < readers.length; r++) {
 									const reader = readers[r];

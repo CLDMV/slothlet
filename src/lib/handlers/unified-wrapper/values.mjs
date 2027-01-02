@@ -175,7 +175,8 @@ let trustedRootOwn,
 	definesOnInstance,
 	liveReceiver,
 	runStoredViewFor,
-	runSelfDelegated;
+	runSelfDelegated,
+	assertOwnedWrite;
 /** The proxy registry's accessors (see `Values.#proxyRegistry`), set when the class is defined. */
 let registeredWrapper, isRegisteredProxy, registerProxy;
 let isClassInstance;
@@ -3735,6 +3736,161 @@ function deniedWithNothingBeneath(wrapper, targetPath, callerOverride, kept) {
 	return !wrapper.____slothlet.handlers.permissionManager.allowsBeneath(beneath.caller, targetPath, probePath);
 }
 
+
+// PROTOTYPE (#1994 design): a toJSON result handed out as a view at the node's path.
+const RESULT_VIEWS = new WeakMap();
+const nodeOfMember = (v) => { const w = resolveWrapper(v) ?? resolveWrapper(SELF_VIEW_NODES.get(v) ?? SELF_MEMBER_VIEWS.get(v)?.value ?? null) ?? (isSlothletProxy(v) ? nodeWrapperOf(v) ?? null : null); if (process.env.D1994DBG && w === null && v && typeof v === "object") console.error("  nonnode", isSlothletProxy(v), Object.keys(v).slice(0,3).join("|")); return w; };
+const behindResultView = (v) => {
+	while (v !== null && (typeof v === "object" || typeof v === "function") && RESULT_VIEWS.has(v)) v = RESULT_VIEWS.get(v).value;
+	return v;
+};
+function resultViewDenied(record, key) {
+	const target = `${record.path}.${key}`;
+	const decision = readGateDecision(record.wrapper, target, record.reader, record.kept);
+	return decision.allowed ? null : { caller: decision.caller, target };
+}
+function resultViewWithheld(record, key, inherited = false) {
+	if (typeof key !== "string") return false;
+	const descriptor = Reflect.getOwnPropertyDescriptor(record.value, key);
+	if (!descriptor) return inherited && Reflect.has(record.value, key) ? resultViewDenied(record, key) !== null : false;
+	if (!("value" in descriptor)) return resultViewDenied(record, key) !== null;
+	const member = descriptor.value;
+	if (member !== null && typeof member === "object" && !isTerminalData(member) && resolveWrapper(member) === null)
+		return deniedWithNothingBeneath(record.wrapper, `${record.path}.${key}`, record.reader, record.kept);
+	if (typeof member === "function") return false;
+	return resultViewDenied(record, key) !== null;
+}
+function resultViewMember(record, key, member) {
+	if (member === null || (typeof member !== "object" && typeof member !== "function")) return member;
+	if (RESULT_VIEWS.has(member)) {
+		// A view nested in this one (a second reader's): a cycle through it closes on this one.
+		const raw = behindResultView(member);
+		for (let up = record; up !== null; up = up.parent) if (behindResultView(up.value) === raw) return up.view;
+		// Otherwise it is viewed again beneath this one (below), so a cycle further down closes on this reader's views.
+	}
+	if (nodeOfMember(member) !== null) {
+		// Beneath a node's serialization, a member node is read through its own view, linked to this one so a cycle closes.
+		if (record.nodeMode && typeof member === "object") return nodeSerialView(nodeOfMember(member), member, record.kept, record);
+		return member;
+	}
+	if (typeof member === "function" && !RESULT_VIEWS.has(member)) {
+		let fn = record.fns.get(member);
+		if (fn === undefined) {
+			const view = record.view;
+			// A method runs on the object itself, so `#private` fields work; it is the module's own code.
+			const mapLike = dataKind(record.value) === "Map" || dataKind(record.value) === "Set" || record.value instanceof Map || record.value instanceof Set;
+			fn = function (...args) {
+				const out = Reflect.apply(member, this === view ? record.value : behindResultView(this), args);
+				// What a Map's or Set's own `get` hands out is read as a member of the view at the entry's key.
+				if (mapLike && key === "get" && this === view) return resultViewMember(record, String(args[0]), out);
+				// A nested `toJSON` (one JSON.stringify reaches in its walk) gives what stands for this object, at its path.
+				if (key === "toJSON" && this === view && out !== null && typeof out === "object" && out !== record.value && resolveWrapper(out) === null)
+					return resultView(record.wrapper, out, record.path, record.reader, record.kept, record.parent);
+				return out;
+			};
+			record.fns.set(member, fn);
+		}
+		return fn;
+	}
+	if (!RESULT_VIEWS.has(member) && !(member instanceof Map || member instanceof Set) && (isTerminalData(member) || dataKind(member) !== null)) return member;
+	// A cycle closes on the view of the ancestor holding the same object.
+	const behind = behindResultView(member);
+	for (let up = record; up !== null; up = up.parent) if (up.value === member || behindResultView(up.value) === behind || up.origin === behind) return up.view;
+	const held = record.members.get(key);
+	if (held !== undefined && held.value === member) return held.view;
+	const view = resultView(record.wrapper, member, `${record.path}.${String(key)}`, record.reader, record.kept, record);
+	record.members.set(key, { value: member, view });
+	return view;
+}
+function resultView(wrapper, value, path, reader, kept, parent = null) {
+	if (process.env.D1994DBG) console.error("view", path, resolveWrapper(value) !== null ? "node" : "raw", parent ? parent.path : "-");
+	const record = { wrapper, value, path, reader, kept, parent, members: new Map(), fns: new WeakMap(), view: null };
+	const shadow = Arrays.isArray(value) ? [] : {};
+	// A Map or Set reads through its own slots: its methods run on it (see resultViewMember).
+	const deny = (key) => {
+		if (typeof key !== "string") return;
+		const denied = resultViewDenied(record, key);
+		if (denied) throw new wrapper.____SlothletError("PERMISSION_DENIED", { caller: denied.caller, target: denied.target.split(".") });
+	};
+	const writeAt = { ____slothlet: wrapper.____slothlet, ____SlothletError: wrapper.____SlothletError, ____slothletInternal: { apiPath: path } };
+	const view = new NativeProxy(shadow, {
+		get: (_, key) => {
+			if (key === "toJSON" && record.nodeMode) return undefined;
+			// A member the reader may not read is absent from the view, as from a copy with it left out.
+			if (typeof key === "string" && Reflect.has(value, key) && resultViewWithheld(record, key, true)) return undefined;
+			return resultViewMember(record, key, Reflect.get(value, key, value));
+		},
+		has: (_, key) => Reflect.has(value, key) && !resultViewWithheld(record, key, true),
+		ownKeys: () => Reflect.ownKeys(value).filter((key) => !resultViewWithheld(record, key)),
+		getOwnPropertyDescriptor: (_, key) => {
+			const descriptor = Reflect.getOwnPropertyDescriptor(value, key);
+			if (!descriptor || resultViewWithheld(record, key)) return undefined;
+			if (Arrays.isArray(value) && key === "length") return descriptor;
+			if ("value" in descriptor) return { ...descriptor, value: resultViewMember(record, key, descriptor.value), configurable: true };
+			return { get: () => view[key], set: descriptor.set ? (v) => { view[key] = v; } : undefined, enumerable: descriptor.enumerable, configurable: true };
+		},
+		getPrototypeOf: () => Reflect.getPrototypeOf(value),
+		set: (_, key, written) => {
+			assertOwnedWrite(writeAt, key);
+			return Reflect.set(value, key, behindResultView(written), value);
+		},
+		defineProperty: (_, key, descriptor) => {
+			assertOwnedWrite(writeAt, key);
+			if (descriptor.configurable !== true) return false;
+			return Reflect.defineProperty(value, key, descriptor);
+		},
+		deleteProperty: (_, key) => {
+			assertOwnedWrite(writeAt, key);
+			return Reflect.deleteProperty(value, key);
+		},
+		preventExtensions: () => false
+	});
+	record.view = view;
+	RESULT_VIEWS.set(view, record);
+	return view;
+}
+const NODE_SERIAL_VIEWS = new WeakMap();
+function nodeSerialView(wrapper, node, kept, parent = null) {
+	let origin = wrapper.____slothletInternal.impl;
+	const sources = wrapper.____slothlet.handlers?.ownership?.cloneSources;
+	for (let i = 0; i < 64 && origin !== null && typeof origin === "object"; i++) {
+		const next = sources?.get(origin) ?? copySourceOf(origin);
+		if (next === undefined || next === null || next === origin) break;
+		origin = next;
+	}
+	if (process.env.D1994DBG) console.error("  origin", wrapper.____slothletInternal.apiPath, origin === wrapper.____slothletInternal.impl ? "impl" : "src", Object.keys(origin ?? {}).join("|"));
+	for (let up = parent; up !== null; up = up.parent) if (up.origin === origin || up.value === node) return up.view;
+	if (parent === null && !kept) {
+		const cached = NODE_SERIAL_VIEWS.get(origin);
+		if (cached !== undefined) return cached;
+	}
+	const view = resultView(wrapper, node, wrapper.____slothletInternal.apiPath, undefined, kept, parent);
+	const record = RESULT_VIEWS.get(view);
+	record.origin = origin;
+	record.nodeMode = true;
+	if (parent === null && !kept) NODE_SERIAL_VIEWS.set(origin, view);
+	return view;
+}
+globalThis[Symbol.for("d1994.resultView")] = (wrapper, data, path, readers, kept) => {
+	let viewed = data;
+	for (const reader of readers) {
+		if (reader === undefined && !wrapper.____slothlet.contextManager?.getCallerIdentity?.(wrapper.____slothlet.instanceID)?.currentWrapper) continue;
+		viewed = resultView(wrapper, viewed, path, reader, kept);
+		// The snapshot's top object stands for the node's own object, so a member holding that object closes on it.
+		let origin = wrapper.____slothletInternal.impl;
+		const sources = wrapper.____slothlet.handlers?.ownership?.cloneSources;
+		for (let i = 0; i < 64 && origin !== null && typeof origin === "object"; i++) {
+			const next = sources?.get(origin) ?? copySourceOf(origin);
+			if (next === undefined || next === null || next === origin) break;
+			origin = next;
+		}
+		RESULT_VIEWS.get(viewed).origin = origin;
+		if (process.env.D1994DBG) console.error("snap", path, data === origin, data?.me === origin, data?.me === wrapper.____slothletInternal.impl, data?.me === data, typeof data?.me, data?.me?.constructor?.name);
+	}
+	return viewed;
+};
+globalThis[Symbol.for("d1994.nodeView")] = (wrapper, node, kept) => nodeSerialView(wrapper, node, kept);
+
 // What `util.inspect` shows for an accessor, as it shows one of a plain object: `[Getter]`, `[Setter]` or
 // `[Getter/Setter]`, without running it. Shared constants, one per form, built on the first ask — the inspect
 // symbol they carry is wired when the layers link, after this module loads — so a member shown by one compares
@@ -3893,6 +4049,7 @@ export function ValuesLayer(Base) {
 					snapshotBarrier = methods.run.snapshotBarrier;
 					runStoredViewFor = methods.run.runStoredViewFor;
 					runSelfDelegated = methods.run.runSelfDelegated;
+					assertOwnedWrite = methods.rules.assertOwnedWrite;
 					realClass = registered;
 					moduleKey = methods.module.key;
 					moduleObjectOf = methods.module.objectOf;
@@ -4228,12 +4385,21 @@ export function ValuesLayer(Base) {
 				const wrapper = this;
 				const pm = wrapper.____slothlet.handlers?.permissionManager;
 				if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return result;
-				let redacted = result;
+				if (process.env.D1994 === "copy") {
+					let redacted = result;
+					for (let ofIndex = 0, ofList = readers; ofIndex < ofList.length; ofIndex++) {
+						redacted = wrapper.___redactSerializedResult(redacted, path, new WeakSet(), ofList[ofIndex], kept);
+					}
+					return redacted;
+				}
+				if (result === null || typeof result !== "object" || isTerminalData(result) || resolveWrapper(result) !== null) return result;
+				let viewed = result;
 				for (let ofIndex = 0, ofList = readers; ofIndex < ofList.length; ofIndex++) {
 					const reader = ofList[ofIndex];
-					redacted = wrapper.___redactSerializedResult(redacted, path, new WeakSet(), reader, kept);
+					if (reader === undefined && !wrapper.____slothlet.contextManager?.getCallerIdentity?.(wrapper.____slothlet.instanceID)?.currentWrapper) continue;
+					viewed = resultView(wrapper, viewed, path, reader, kept);
 				}
-				return redacted;
+				return viewed;
 			}
 
 			/**
