@@ -29,8 +29,11 @@ import { ownThen } from "#helpers/promise-context";
 import { ComponentBase } from "#factories/component-base";
 import { SlothletError } from "#errors";
 import { internals as unifiedWrapperInternals } from "#handlers/unified-wrapper";
-// The bookkeeping walks' member listing is ownership's own (see walkListedMembers): one listing for every walk,
-// gated for none of them (#2688 review). Their member descriptors answer the same way (see walkMemberDescriptor).
+// The bookkeeping walks' member listing is ownership's own (see walkListedMembers), and their member descriptors
+// answer the same way (see walkMemberDescriptor): a walk that can read the module's own value raw lists and
+// describes it with no gate. One walk of this family deliberately stays with the gated listing —
+// ApiManager#invalidateSpeculativeWrappers, whose dataMemberOf falls back to a gated get on withheld keys — so
+// its safety there is its own, not this helper's (#2688 review).
 import { walkListedMembers, walkMemberDescriptor } from "#handlers/ownership";
 import { isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { isFrameworkInternal, internals as frameworkInternalsInternals } from "#handlers/framework-internals";
@@ -1163,15 +1166,20 @@ export class RoutineManager extends ComponentBase {
 		// the rejected candidate's own revert walked them). The eager collision merge branch reads
 		// descriptors for the same reason (see ApiAssignment). An accessor holds no stored member of its own
 		// for the walk to revert, so it is passed by, as ownership's walk passes a getter by. The listing and
-		// the descriptors are read off the node's shell and the module's own value (see ownership's
-		// walkListedMembers), never through the wrapper's gated listing: a closed node's fixed member may
-		// only be described with its value or refused with a throw, and the revert of a rejected candidate
-		// whose module freezes what it exports crashed the composition the same way the open did (#2688 review).
+		// the descriptors are read off the node's shell and the module's own value wherever the walk can read
+		// that value raw (see ownership's walkListedMembers and walkMemberDescriptor): a closed node's fixed
+		// member may only be described with its value or refused with a throw, and the revert of a rejected
+		// candidate whose module freezes what it exports crashed the composition the same way the open did
+		// (#2688 review). A shape with no raw value to read — a lazy folder before its load, a module's own
+		// Proxy front — answers through the wrapper's own traps, as these walks always did.
 		const inner = resolveWrapper(api);
 		for (let ofIndex = 0, ofList = walkListedMembers(api, inner); ofIndex < ofList.length; ofIndex++) {
 			const key = ofList[ofIndex];
+			// Skip the framework's own members, as ownership's registration walk does: the raw listing the
+			// walk now reads surfaces the reserved keys the gated listing withheld, and a revert of one
+			// would land on a path no module owns.
 			const skipProps = ["___materialize", "____impl", "____slothletInternal"];
-			if (ArrayMethods.includes(skipProps, key)) {
+			if (ArrayMethods.includes(skipProps, key) || isFrameworkReservedKey(key)) {
 				continue;
 			}
 			// Object.entries() listed the node's own enumerable members only; the descriptor walk keeps to

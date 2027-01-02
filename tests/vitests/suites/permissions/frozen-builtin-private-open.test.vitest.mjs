@@ -133,11 +133,13 @@ describe.each([
 
 	it("a private member holding an object opens, and the walk runs none of the module's code", async () => {
 		const api = await openApi();
-		// The getter throws if anything runs it, so the open resolving is the pin: the walk read the member's
-		// value from the node without running its accessor, and stopped there — beneath a member whose read it
-		// refused it neither enumerates nor reads. The owner's own read of the object's data member answers
-		// through the module; the api hands the test no value to inspect (a host-side look at the read value
-		// runs the wrapper's gated answering with no caller, which is not this issue's shape).
+		// A guard, not a red-on-base row: this shape opened before #2688 too (the crash was the closed
+		// shapes'). The getter throws if anything runs it, so the open resolving is the pin that the walk
+		// read the member's value from the node without running its accessor, and stopped there — beneath a
+		// member whose read it refused it neither enumerates nor reads. The owner's own read of the object's
+		// data member answers through the module; the api hands the test no value to inspect (a host-side
+		// look at the read value runs the wrapper's gated answering with no caller, which is not this
+		// issue's shape).
 		expect(await api.own.privInner(), "the owner reads the data member the object holds").toBe("V");
 	});
 
