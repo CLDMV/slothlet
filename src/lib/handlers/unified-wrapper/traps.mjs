@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:23-08:00 (1798825343)
+ *	@Last modified time: 2027-01-02T05:43:46-08:00 (1798897426)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -237,6 +237,8 @@ let reservedKeysOwn,
 	hasOwn,
 	reportWalkActive,
 	FRAMEWORK_WRITES,
+	frameworkWriteOpen,
+	storeRawOnlyWhileBuild,
 	SELF_VIEW_NODES,
 	isUnchangingDefinition,
 	SELF_INSTANCE_NODES,
@@ -1263,12 +1265,9 @@ function pinReader(wrapper, access, extract = false) {
  * @private
  */
 function deletedByCode(wrapper, key) {
-	return (
-		typeof key === "string" &&
-		!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
-		!(wrapper.____slothlet.____buildDepth > 0) &&
-		!inRunTree(wrapper)
-	);
+	// A delete made while the tree builds takes the member off only: the build places the file's member anew on the node
+	// that stands, and a node retired here could not take it.
+	return typeof key === "string" && !frameworkWriteOpen(wrapper) && !(wrapper.____slothlet.____buildDepth > 0) && !inRunTree(wrapper);
 }
 
 /**
@@ -1814,7 +1813,7 @@ function givenShellPrototype(wrapper, prototype) {
  * self.secret.holder.late.hidden; // read through the node at secret.holder.late.hidden, gated as any member
  */
 function definedValueNode(wrapper, target, prop, descriptor) {
-	if (!("value" in descriptor) || wrapper.____slothlet.____buildDepth > 0) return null;
+	if (!("value" in descriptor) || storeRawOnlyWhileBuild(wrapper)) return null;
 	const value = descriptor.value;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
 	if (util.types.isProxy(value) || resolveWrapper(value) !== null) return null;
@@ -2050,6 +2049,8 @@ export function TrapsLayer(Base) {
 					enforcePermission = methods.rules.enforcePermission;
 					refuseNodeStructureClose = methods.rules.refuseNodeStructureClose;
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
+					frameworkWriteOpen = methods.rules.frameworkWriteOpen;
+					storeRawOnlyWhileBuild = methods.rules.storeRawOnlyWhileBuild;
 					NO_STORED_VALUE = methods.rules.NO_STORED_VALUE;
 					rulesShared = methods.rules.rulesShared;
 					arrayKeyHolder = methods.rules.arrayKeyHolder;
@@ -5288,7 +5289,7 @@ export function TrapsLayer(Base) {
 					if (receiverIsForeign(wrapper, receiver)) return writeOnReceiver(wrapper, target, prop, value, receiver);
 					// The framework's own writes (the build, a sibling file merged onto the node) change only the node:
 					// composing never changes a module's value (#1394). Decided once, here, for every route below.
-					const ownWrite = wrapper.____slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper);
+					const ownWrite = frameworkWriteOpen(wrapper);
 					// A member written can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
 					wrapper.____slothlet._bumpFrontEpoch();
 					// A view `self` handed out stands for its node: the node is what is stored (#625).
@@ -5697,15 +5698,17 @@ export function TrapsLayer(Base) {
 						// so wrapping is required for permission parity with build-mounted data.
 						//
 						// This trap is shared with the framework's own build (modes-processor scaffolds namespace
-						// containers via `api[categoryName] = {}`), so wrap-on-set applies ONLY to genuine user
-						// assignments made OUTSIDE a build: during a build (____buildDepth > 0) the value is stored
-						// raw, exactly as before, so scaffolding is untouched. A user assignment is additionally
-						// tagged `userAssigned` so a later selective reload preserves it verbatim instead of merging
-						// the reloaded module's content into it. Skipped either way: primitives; opaque built-ins
+						// containers via `api[categoryName] = {}`, each write wrapped in frameworkWrite), so
+						// wrap-on-set applies ONLY to the framework's own writes while it builds: those store the
+						// value raw, so scaffolding is untouched. A write other code makes while a
+						// build is in flight, and the framework's own write outside a build (the carry into a run's
+						// copy, a put-back after a reload), is a user assignment like any other (#1408). A user assignment is
+						// additionally tagged `userAssigned` so a later selective reload preserves it verbatim instead of
+						// merging the reloaded module's content into it. Skipped either way: primitives; opaque built-ins
 						// (___createChildWrapper returns null); native proxies and existing wrappers (never iterate
 						// a version dispatcher's traps — mirrors ___adoptImplChildren's proxy skip).
-						const inBuild = wrapper.____slothlet.____buildDepth > 0;
-						const stored = inBuild ? value : wrapper.___wrapOnSet(prop, value);
+						const storeRaw = storeRawOnlyWhileBuild(wrapper);
+						const stored = storeRaw ? value : wrapper.___wrapOnSet(prop, value);
 						// A member defined `configurable: false` keeps its attributes: a writable one takes the new value where it
 						// stands, a read-only one refuses the write, as on an object (#936).
 						const fixedHere = Objects.getOwnPropertyDescriptor(wrapper, prop);
@@ -5734,7 +5737,7 @@ export function TrapsLayer(Base) {
 						if (runTreeNode) markRunTreeHeld(wrapper, prop);
 						// Remember a genuine user assignment by key, so adopting a (re)materialized impl never mistakes
 						// it for a stale module child and clears it (#543). Build-time scaffolding is not recorded.
-						if (!inBuild) {
+						if (!storeRaw) {
 							if (!wrapper.____slothletInternal.userAssignedKeys) wrapper.____slothletInternal.userAssignedKeys = new Set();
 							SetMethods.add(wrapper.____slothletInternal.userAssignedKeys, prop);
 						}
@@ -6128,9 +6131,8 @@ export function TrapsLayer(Base) {
 					if (
 						(isOwnMember || backingHeld) &&
 						typeof prop === "string" &&
-						wrapper.____slothlet.____buildDepth === 0 &&
-						!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
-						!MapMethods.has(FRAMEWORK_WRITES, wrapper.____slothlet.boundApi) &&
+						!frameworkWriteOpen(wrapper) &&
+						!frameworkWriteOpen(wrapper.____slothlet.boundApi) &&
 						!inRunTree(wrapper)
 					) {
 						const nodePath = String(wrapper.____slothletInternal.apiPath ?? "");
@@ -6633,7 +6635,7 @@ export function TrapsLayer(Base) {
 						(target, prop, descriptor) => {
 							// A definition whose value is a node a delete or a removal took off the tree is refused, as the set
 							// trap refuses it: nothing is defined. The framework's own writes are not a put-back.
-							if (wrapper.____slothlet.____buildDepth === 0 && !MapMethods.has(FRAMEWORK_WRITES, wrapper) && "value" in descriptor)
+							if (!frameworkWriteOpen(wrapper) && "value" in descriptor)
 								wrapper.____slothlet.handlers.apiManager.refuseRetiredPutBack(unwrapSelfView(descriptor.value), wrapper);
 							// A member defined can be one a front's path answers by (see `pathPlace` in run): its cache answers by it.
 							wrapper.____slothlet._bumpFrontEpoch();
@@ -6709,8 +6711,7 @@ export function TrapsLayer(Base) {
 							const definedBeforeLoad = () =>
 								wrapper.____slothletInternal.mode === "lazy" &&
 								!wrapper.____slothletInternal.state.materialized &&
-								wrapper.____slothlet.____buildDepth === 0 &&
-								!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
+								!frameworkWriteOpen(wrapper) &&
 								("value" in raw || "get" in raw || "set" in raw);
 							// A full-isolation run's `self` defining a member of a node of the tree the run does not own yet (see
 							// runWrite): checked as above, and kept in the run's own record instead of on the node.
@@ -6996,10 +6997,7 @@ export function TrapsLayer(Base) {
 						// A node fronting a module's own object closes that object too, as closing the object does (#757): the
 						// object refusing it refuses it here, before the node changes. Composing never changes a module's value, and
 						// neither does a node of a run's own tree, which shares the module's values with the instance: it closes itself.
-						const moduleObject =
-							wrapper.____slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, wrapper) || inRunTree(wrapper)
-								? null
-								: moduleObjectOf(wrapper);
+						const moduleObject = frameworkWriteOpen(wrapper) || inRunTree(wrapper) ? null : moduleObjectOf(wrapper);
 						if (moduleObject !== null && !Reflect.preventExtensions(moduleObject)) return false;
 						// So does a node over a module's own Proxy, which answers every operation on the node with its traps, behind the
 						// layer the build put over it or not: one that refuses to be closed leaves the node open, as it stays open
@@ -7007,8 +7005,7 @@ export function TrapsLayer(Base) {
 						const closedProxy = layerUnderlying(wrapper.____slothletInternal.impl);
 						const closesModuleProxy =
 							moduleObject === null &&
-							!(wrapper.____slothlet.____buildDepth > 0) &&
-							!MapMethods.has(FRAMEWORK_WRITES, wrapper) &&
+							!frameworkWriteOpen(wrapper) &&
 							!inRunTree(wrapper) &&
 							util.types.isProxy(closedProxy) &&
 							!runtime_isWrappedClassInstance(closedProxy) &&

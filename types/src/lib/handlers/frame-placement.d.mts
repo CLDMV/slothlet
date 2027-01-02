@@ -1104,10 +1104,12 @@ declare function runtime_codeWritersOnStack(slothlet: object): Array<object> | n
  *   (`helpers: "module"`) is that file's alone, and a full reload loads every helper again under the instance's new ID:
  *   a file built from another copy, or before the reload, says nothing of this one.
  * @param {object|null} [loader=null] - The loader to ask; null for the one the running code reads through the instance.
+ * @param {boolean} [acting=false] - Count only synchronous frames: an `at async` frame further out names whoever waits
+ *   for the running code, not whoever runs it, so the walk stops at the first one.
  * @returns {{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null.
  * @internal
  */
-declare function runtime_loadingFileRunning(slothlet: object, importer?: string | null, evaluatingHelpers?: boolean, loader?: object | null): {
+declare function runtime_loadingFileRunning(slothlet: object, importer?: string | null, evaluatingHelpers?: boolean, loader?: object | null, acting?: boolean): {
     path: string;
     moduleID: string | null;
     paths: ReadonlyArray<string> | null;

@@ -55,7 +55,7 @@ import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { codeLabel, isLanguageNameDescriptor } from "#helpers/builtin-forms";
 import { anyRunOpen, beforeChange, domainOf, shallowCopy } from "#helpers/run-snapshot";
 import { absorbsFrameworkName } from "#handlers/framework-internals";
-import { HOST_IN_RELOAD } from "#helpers/flow-stores";
+import { IN_RELOAD_BUILD } from "#helpers/flow-stores";
 import { segmentsOf } from "#helpers/segments";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
@@ -75,7 +75,7 @@ const { enrollFront, objectRoute } = brandRecordInternals("lib/handlers/unified-
 let trustedRootOwn,
 	registerLeafFile,
 	hasOwn,
-	FRAMEWORK_WRITES,
+	frameworkWriteOpen,
 	ROOT_PROXIES,
 	isUnchangingDefinition,
 	memberUnchanged,
@@ -441,8 +441,9 @@ const ROOT_ATTRIBUTES = new WeakMap();
  * @private
  */
 function noteRootWrite(slothlet, api, prop, written, attributesOnly = false) {
-	// A change the host makes while a full reload builds the new copy is the host's, not the build's, though the build is running.
-	const own = (slothlet.____buildDepth > 0 && slothlet[HOST_IN_RELOAD]?.() !== true) || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi);
+	// A change the host makes while a full reload builds the new copy is the host's, and is carried. One made in the
+	// build's own flow (a lifecycle handler, a loading file) is made again by the next build, so it is not.
+	const own = isOwnRootWrite(slothlet) || slothlet[IN_RELOAD_BUILD]?.() === true;
 	if (!written) {
 		const keys = WeakMapMethods.get(ROOT_WRITES, api);
 		if (keys !== undefined) SetMethods.delete(keys, prop);
@@ -902,7 +903,7 @@ function rootTakesKey(target, prop) {
  */
 function rootMemberNode(slothlet, prop, value, writer = null) {
 	if (typeof prop !== "string" || SetMethods.has(SELF_FRAMEWORK_ROOTS, prop) || isFrameworkReservedKey(prop)) return null;
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return null;
+	if (frameworkWriteOpen(slothlet.boundApi)) return null;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
 	// A node's own proxy (a slothlet wrapper's) is held as a node fronting it (#1394). Any other proxy, and
 	// a value held as it is (a built-in data object, a node itself), is not held as a node.
@@ -1245,19 +1246,7 @@ function shellHoldingNamed(shell, defined) {
  * @private
  */
 function isOwnRootWrite(slothlet) {
-	return inRootBuild(slothlet) || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi);
-}
-
-/**
- * Whether a change to the api root is made by a build under way: code outside a reload's build (the host, or module code
- * it calls) changes the root as its own while a full reload builds. Only a full reload: during an add or a path,
- * module-id or `"."` reload such a change counts as the build's (#1408).
- * @param {object} slothlet - The instance.
- * @returns {boolean} Whether a build makes the change.
- * @private
- */
-function inRootBuild(slothlet) {
-	return slothlet.____buildDepth > 0 && slothlet[HOST_IN_RELOAD]?.() !== true;
+	return frameworkWriteOpen(slothlet.boundApi);
 }
 
 /**
@@ -1453,8 +1442,7 @@ function placeRootMember(slothlet, target, barrier, prop, change) {
 	// reads the member's absence); the record is made once the change stands.
 	let placed = null;
 	if (writerRead && caller !== null && op === "define") placed = apiManager.writeOwnerOf([prop], caller);
-	else if (writerRead && caller === null && slothlet.____buildDepth === 0 && ownedWrite === null)
-		placed = apiManager.hostWriteOwnerOf([prop]);
+	else if (writerRead && caller === null && !own && ownedWrite === null) placed = apiManager.hostWriteOwnerOf([prop]);
 	// 7. The api object, and the root's target where the invariants bind it (a member made non-configurable, every member
 	// once the root is closed, and the root function's own `prototype`, which stays fixed with its writable state kept).
 	// Both are written before anything records the change.
@@ -1570,8 +1558,7 @@ function deleteRootMember(slothlet, target, api, prop) {
 	// own removal kept its record above and never lands here; a delete the host makes through api inside a run is the
 	// host's own change to the instance, which is recorded like any other. (A delete at a node below the root records
 	// through the node's own deleteProperty trap, which this raw composed tree has none of.)
-	if (held && typeof prop === "string" && slothlet.____buildDepth === 0 && !MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi))
-		slothlet.handlers.ownership?.recordHostDelete?.(prop);
+	if (held && typeof prop === "string" && !own) slothlet.handlers.ownership?.recordHostDelete?.(prop);
 	if (prop === util.inspect.custom) {
 		// A closed target keeps the hook that decides how it prints: the answer is what deleting from the
 		// target gives, never one the target contradicts. preventExtensions leaves the hook configurable,
@@ -2435,7 +2422,7 @@ export function RootLayer(Base) {
 					prototypeForReader = methods.prototype.forReader;
 					enforcePermission = methods.rules.enforcePermission;
 					FRAMEWORK_VIEW_TARGETS = methods.rules.FRAMEWORK_VIEW_TARGETS;
-					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
+					frameworkWriteOpen = methods.rules.frameworkWriteOpen;
 					ROOT_PROXIES = methods.rules.ROOT_PROXIES;
 					assertRootChange = methods.rules.assertRootChange;
 					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;

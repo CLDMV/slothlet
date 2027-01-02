@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:22-08:00 (1798825342)
+ *	@Last modified time: 2027-01-02T05:43:45-08:00 (1798897425)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -100,6 +100,7 @@ let trustedRootOwn,
 	releaseReplacedImplRecords,
 	handedLeafFunctions,
 	frameDefiner,
+	actsAsLoadingFile,
 	calledByHost,
 	hostCodeStart,
 	hostStartedByNames,
@@ -275,6 +276,33 @@ function frameworkWrite(node, write) {
 		if (open > 0) MapMethods.set(FRAMEWORK_WRITES, wrapper, open);
 		else MapMethods.delete(FRAMEWORK_WRITES, wrapper);
 	}
+}
+
+/**
+ * Whether a write to the node is one the framework is making now: inside the synchronous extent of one
+ * {@link frameworkWrite} on it. A build in flight does not open this for the whole of itself — the build's
+ * own writes each carry their window, and a write other code makes while the build is suspended (a module
+ * awaiting at its top level, the host in a job of its own) is checked as any write is (#1408).
+ * @param {object} node - The node written: a wrapper proxy or wrapper, or an instance's api root.
+ * @returns {boolean} Whether the framework's own write is open on it.
+ * @internal
+ */
+function frameworkWriteOpen(node) {
+	const wrapper = resolveWrapper(node) ?? (WeakSetMethods.has(ROOT_PROXIES, node) ? node : null);
+	return wrapper !== null && MapMethods.has(FRAMEWORK_WRITES, wrapper);
+}
+
+/**
+ * Whether a value written to the node is stored raw with no node of it because the framework itself is building:
+ * inside the synchronous extent of one {@link frameworkWrite} on it while a build is in flight. Neither alone opens
+ * it — the framework's own writes outside a build (the carry into a run's copy, a put-back after a reload) and a
+ * write other code makes while a build is suspended store a node the rules are checked on, as any write does (#1408).
+ * @param {object} wrapper - The wrapper written.
+ * @returns {boolean} Whether the value is stored raw.
+ * @internal
+ */
+function storeRawOnlyWhileBuild(wrapper) {
+	return frameworkWriteOpen(wrapper) && (wrapper.____slothlet?.____buildDepth ?? 0) > 0;
 }
 
 /**
@@ -725,12 +753,7 @@ function placingTrapOf(wrapper, trap, valueOf) {
 		if (receiverIsForeign(wrapper, args[3])) return FunctionMethods.apply(trap, undefined, args);
 		const prop = args[1];
 		const slothlet = wrapper.____slothlet;
-		if (
-			typeof prop !== "string" ||
-			isFrameworkReservedKey(prop) ||
-			MapMethods.has(FRAMEWORK_WRITES, wrapper) ||
-			slothlet.____buildDepth > 0
-		)
+		if (typeof prop !== "string" || isFrameworkReservedKey(prop) || frameworkWriteOpen(wrapper))
 			return FunctionMethods.apply(trap, undefined, args);
 		const internal = wrapper.____slothletInternal;
 		const parts = filterList(splitText(String(internal.apiPath), "."), Boolean);
@@ -889,6 +912,10 @@ function enforceUnloadedCall(wrapper, targetPath, args) {
 /**
  * The rule {@link assertOwnedWrite} applies, for a change at a full api path: the one a loaded node applies to
  * a change to its member, and a lazy stand-in to a change at the path it stands for, before the node has loaded (#653).
+ * When no module's call runs and no run of the host carries the write, a write made while a file's top level runs is
+ * refused as unattributed (#2581): the loading file's top level has no owner of its own to check the write against, on
+ * the live runtime as the async one refuses it, and only the instance written on is asked whether one of its files'
+ * top levels is running.
  *
  * @param {object} wrapper - A wrapper of the instance the change is made in.
  * @param {string[]} parts - Segments of the api path changed.
@@ -921,6 +948,11 @@ function assertOwnedWriteAt(wrapper, parts, by = null, on = null, takesOverNode 
 		// No module's call runs: a module's function the host runs writes by its own module's rules (#1979).
 		const writer = hostRunDefiner(slothlet, false, null, { write: true }, identity);
 		if (writer !== null) return slothlet.handlers.apiManager.assertOwnedWrite(parts, writer, null, on, takesOverNode, operation);
+		// A callback the host pinned stays the host's whoever runs it (docs/PERMISSIONS.md, "Runtime choice & the
+		// permission boundary"), so the refusal is asked of it only while the loading file's own code is the nearest on
+		// the stack — the file's own write, not the host's callback's (#1408).
+		if (actsAsLoadingFile(slothlet, identity))
+			throw new wrapper.____SlothletError("LOOSE_SET_UNATTRIBUTED", { path: segmentsOf(ArrayMethods.join(parts, ".")) });
 		return false;
 	}
 	// Code a caller supplied to another module's call writes only where every module it acts for owns (#597).
@@ -2659,7 +2691,7 @@ function selfFormReadable(wrapper, path, value, kept = null, access = null, seen
  * @internal
  */
 function assertRootChange(slothlet, prop) {
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
+	if (frameworkWriteOpen(slothlet.boundApi)) return;
 	assertOwnedWriteAt(rootGate(slothlet), typeof prop === "string" ? [prop] : []);
 	if (!SetMethods.has(SELF_FRAMEWORK_ROOTS, prop)) return;
 	const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
@@ -3250,7 +3282,7 @@ function shellValue(wrapper, prop) {
  */
 function refuseFixedObjectDefinition(slothlet, apiPath, prop, value) {
 	if (!slothlet.handlers?.permissionManager?.isEnabled()) return;
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
+	if (frameworkWriteOpen(slothlet.boundApi)) return;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return;
 	if (resolveWrapper(value) !== null || UnifiedWrapper._staysValue(value)) return;
 	// A definition the object cannot take: thrown as the language's `TypeError`, coded and translated.
@@ -3285,7 +3317,7 @@ function refuseFixedObjectDefinition(slothlet, apiPath, prop, value) {
 function refuseFixedAccessorDefinition(slothlet, prop, descriptor, holder) {
 	if (descriptor.get === undefined && descriptor.set === undefined) return;
 	if (!slothlet.handlers?.permissionManager?.isEnabled()) return;
-	if (slothlet.____buildDepth > 0 || MapMethods.has(FRAMEWORK_WRITES, slothlet.boundApi)) return;
+	if (frameworkWriteOpen(slothlet.boundApi)) return;
 	// A member the invariants already bind is the engine's to judge. Omitted `configurable` is `false` for a member that
 	// does not exist yet, and the held one for one that does.
 	const held = Reflect.getOwnPropertyDescriptor(holder, prop);
@@ -3742,6 +3774,8 @@ export function RulesLayer(Base) {
 				Base.define("rules", {
 					extractChainRead,
 					FRAMEWORK_WRITES,
+					frameworkWriteOpen,
+					storeRawOnlyWhileBuild,
 					ROOT_PROXIES,
 					refuseEndedAccess,
 					registerRunView,
@@ -3895,6 +3929,7 @@ export function RulesLayer(Base) {
 					checkedStandIn = methods.waiting.checkedStandIn;
 					ACTING_FOR = methods.uw.ACTING_FOR;
 					frameDefiner = methods.uw.frameDefiner;
+					actsAsLoadingFile = methods.uw.runtime_actsAsLoadingFile;
 					calledByHost = methods.uw.calledByHost;
 					hostCodeStart = methods.uw.hostCodeStart;
 					hostStartedByNames = methods.uw.hostStartedByNames;

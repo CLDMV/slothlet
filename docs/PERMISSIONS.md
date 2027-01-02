@@ -1946,7 +1946,7 @@ The caller-identity utilities are **the host's**. A callback that `slothlet.pin`
 ```
 
 - **Enforced with the permission system off too.** Like the rules on `slothlet.permissions.control.**` and `.principal.**`, these are evaluated under `"off"` (the default, with no `permissions` config), not only under `"on"` and `"strict"`. Only `"disabled"` lifts them.
-- **The host is not gated.** Host code calls `api.slothlet.pin(fn)` and `api.slothlet.bind(fn)` freely. Host code that runs inside a module's call (a function the host handed a module's `activate`, say) is attributed to that module, though, and is refused like the module's own code: pin from host code with [`pin.as`](HOOKS.md#apislothletpinaspath--a-host-made-pinner) instead.
+- **The host is not gated.** Host code calls `api.slothlet.pin(fn)` and `api.slothlet.bind(fn)` freely. Host code that runs inside a module's call (a function the host handed a module's `activate`, say) is attributed to that module, though, and is refused like the module's own code: pin from host code with [`pin.as`](HOOKS.md#apislothletpinaspath--a-host-made-pinner) instead. While a file loads, a host function the file's top level calls cannot pin or bind, unless the host pinned it with `slothlet.pin.caller()`. With the permission mode `"disabled"` it can, except on the async runtime during a first or full load. On the live runtime that holds up to the function's own first `await`; the async runtime holds it after the `await` too.
 - **Only the host grants them.** An allow counts only from the host's own rules: the `slothlet()` config, a `rules.add` made by host code, or the `permissions` of an `api.add` host code makes. Name the leaf that pins, and the utility it uses:
 
   ```javascript

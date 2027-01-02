@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:18-08:00 (1798825338)
+ *	@Last modified time: 2027-01-02T05:43:44-08:00 (1798897424)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -112,7 +112,7 @@ const {
 	nodeAtPath
 } = unifiedWrapperInternals("lib/builders/api_builder");
 const { markCallerLocked } = callerPinningInternals("lib/builders/api_builder");
-const { runtime_codeWritersOnStack, runtime_resumedCall } = framePlacementInternals("lib/builders/api_builder");
+const { runtime_codeWritersOnStack, runtime_actsAsLoadingFile, runtime_resumedCall } = framePlacementInternals("lib/builders/api_builder");
 const { markSlothletProxy } = frameworkInternalsInternals("lib/builders/api_builder");
 // A run's views of raw objects are slothlet's own, as its views of nodes are: handed on as they are wherever they go.
 setViewMarker(markSlothletProxy);
@@ -123,6 +123,24 @@ const { moduleSelfForm } = instanceImportsInternals("lib/builders/api_builder");
 /** The rule targets of `run` and of its member `run.self`. */
 const RUN_TARGET = "slothlet.context.run";
 const RUN_SELF_TARGET = "slothlet.context.run.self";
+
+/**
+ * Refuse a pin, a `pin.caller`, a `pin.as` or a `bind` the code of a loading top level makes: the file's own writes
+ * and pins would land with the host's standing, since its code makes them under no module call of its own (#1408).
+ * A callback the host pinned is exempt — it stays the host's whoever runs it — unless the nearest code on the stack
+ * is the loading file's own, the file making the pin through it (docs/PERMISSIONS.md, "Runtime choice & the
+ * permission boundary"). Permissions "disabled" asks nothing.
+ * @param {object} slothlet - The instance.
+ * @param {string} name - The api path the refusal names.
+ * @returns {void}
+ * @throws {SlothletError} `PERMISSION_DENIED`.
+ * @private
+ */
+function refusePinAtLoadingTopLevel(slothlet, name) {
+	if (slothlet.handlers?.permissionManager?.mode?.() === "disabled") return;
+	if (runtime_actsAsLoadingFile(slothlet, slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID)))
+		throw new slothlet.SlothletError("PERMISSION_DENIED", { caller: null, target: segmentsOf(name) });
+}
 
 /**
  * The target a check of `target` is decided under for one caller. `run.self` is a path under `run`: a rule written for
@@ -2696,6 +2714,9 @@ export class ApiBuilder extends ComponentBase {
 						received: typeof fn
 					});
 				}
+				// A loading top level is the file's own code under no module call: `pin` returns fn unpinned there, and
+				// a built-in bound this way keeps the host's standing, which the file's own write lands with (#1408).
+				refusePinAtLoadingTopLevel(slothlet, "slothlet.pin");
 				// Capture the registering module's identity now (null when called outside a module).
 				// Resolved per flow: the whole point of pin is to pin *this* module, so reading
 				// the live runtime's shared field could pin whichever module happened to enter last.
@@ -2763,6 +2784,9 @@ export class ApiBuilder extends ComponentBase {
 						received: typeof fn
 					});
 				}
+				// A loading top level is the file's code, with no module call of its own: the bind carries its flow
+				// into the callback, and the file's own write through it lands with the host's standing (#1408).
+				refusePinAtLoadingTopLevel(slothlet, "slothlet.bind");
 				// The live runtime binds through its own manager: the flow and caller bound in are what the callback runs in.
 				if (slothlet.contextManager?.kind === "live") return pinScopeToCurrentCaller(fn);
 				// A host whose node:async_hooks has no AsyncResource has nothing to bind with, so bind is identity (`: fn`).
@@ -4844,6 +4868,9 @@ export class ApiBuilder extends ComponentBase {
 					received: typeof fn
 				});
 			}
+			// A loading top level is the file's own code under no module call: the pin would carry the host's standing,
+			// which the file's own write through the pinned code lands with (#1408).
+			refusePinAtLoadingTopLevel(slothlet, "slothlet.pin.caller");
 			// The identity metadata.caller() reports right now — null when the current leaf was
 			// called from outside any module, which pins "no module caller" (run as the host). A module
 			// that kept this function and calls it later from outside any call has no caller either, but
@@ -4909,16 +4936,17 @@ export class ApiBuilder extends ComponentBase {
 		 * register(pinX(handler)); // handler runs as ext.pkg, whoever calls it
 		 */
 		const pinAs = function slothlet_pin_as(path) {
-			if (slothlet.handlers?.permissionManager?.mode?.() !== "disabled") {
-				const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
-				if (identity?.unresolved || identity?.currentWrapper) {
-					const caller = identity?.currentWrapper?.____slothletInternal?.apiPath;
-					throw new slothlet.SlothletError("PERMISSION_DENIED", {
-						caller: caller == null ? null : String(caller),
-						target: ["slothlet", "pin", "as"]
-					});
-				}
+			const identity = slothlet.contextManager?.getCallerIdentity?.(slothlet.instanceID);
+			if (slothlet.handlers?.permissionManager?.mode?.() !== "disabled" && (identity?.unresolved || identity?.currentWrapper)) {
+				const caller = identity?.currentWrapper?.____slothletInternal?.apiPath;
+				throw new slothlet.SlothletError("PERMISSION_DENIED", {
+					caller: caller == null ? null : String(caller),
+					target: ["slothlet", "pin", "as"]
+				});
 			}
+			// A loading top level is the file's code, with no module call of its own: the pinner would hand the file
+			// any node's standing. The refusal steps aside under "disabled" itself (#1408).
+			refusePinAtLoadingTopLevel(slothlet, "slothlet.pin.as");
 			const segments = typeof path === "string" && path !== "" ? splitText(path, ".") : null;
 			// The node itself, in the tree now: a lazy leaf that has not loaded is not there yet (await it first); its
 			// module's mount, or a folder above it, is.
