@@ -142,6 +142,7 @@ let realClass;
  * defineAdoptedAccessor(wrapper, "total", descriptor);
  */
 function defineAdoptedAccessor(wrapper, key, accessor, enumerable = true) {
+	globalThis.__protoNote?.(wrapper, key, accessor.get);
 	Objects.defineProperty(wrapper, key, {
 		__proto__: null,
 		...adoptAccessor(wrapper, accessor),
@@ -209,6 +210,7 @@ function adoptAccessor(wrapper, { get, set }) {
 			"get",
 			(original) =>
 				function () {
+					globalThis.__protoRan?.(wrapper, original);
 					const receiver = this;
 					return wrapper.___runAccessor(original, runAsReceiver(wrapper, receiver, node), [], false);
 				}

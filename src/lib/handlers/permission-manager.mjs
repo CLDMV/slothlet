@@ -2850,6 +2850,21 @@ export class PermissionManager extends ComponentBase {
 		return verdict;
 	}
 
+	protoAny(path) {
+		if (this.#defaultPolicy !== "allow") return true;
+		const target = splitText(path, ".");
+		for (const entry of mapValues(this.#callRules)) {
+			if (entry.hookType != null || entry.id === this.#reachRuleId || entry.id === this.#globalMetadataRuleId) continue;
+			if (entry.effect !== "deny" && entry.condition == null && entry.requires == null) continue;
+			if (runtime_patternReaches(entry.pathPattern, target)) return true;
+		}
+		return false;
+	}
+
+	defaultPolicyProto() {
+		return this.#defaultPolicy;
+	}
+
 	/**
 	 * Whether the call and read rules could refuse `callerPath` a call or read at `targetPath` or anywhere beneath it,
 	 * read from the rule set alone: a deny `policy`, or a deny or conditional rule for the caller whose target

@@ -3214,6 +3214,12 @@ function crossTo(value, reader, slothlet, from = null) {
 	slothlet ??= reader?.____slothlet ?? from?.____slothlet ?? null;
 	if (!guardOn(slothlet)) return value;
 	const isModule = Boolean(reader.____slothletInternal);
+	if (globalThis.__protoHooks?.mode === "cross" && isModule && typeof value === "function") {
+		const raw = globalThis.__protoRaw(value);
+		const of = from ?? WeakMapMethods.get(STAND_IN_RECORDS, value)?.owner ?? null;
+		if (of !== null && !util.types.isProxy(raw) && makerOf(of) !== makerOf(reader) && trustedRootOwn.implWrapperOf(raw) === undefined)
+			globalThis.__protoHooks.resolve(slothlet, raw, of, [reader], {});
+	}
 	// A class instance a node holds, handed back by one of its own methods, stands for its node (#625): the reader gets
 	// its view of the node, whose own write rule holds.
 	if (isModule && typeof value === "object" && WeakMapMethods.has(SELF_INSTANCE_NODES, runtime_unwrapClassInstance(value)))
@@ -3958,7 +3964,7 @@ const CROSSING_HANDLER = {
 		try {
 			const receiver = crossIn(state, thisArg);
 			// A node's own function, or a module's copy of it, is a call of the node whoever runs it.
-			gateLeafCopy(state.slothlet, state.original, args, receiver, true);
+			gateLeafCopy(state.slothlet, state.original, args, receiver, true, state);
 			// A function of the engine's own the runner gives one that runs for the module that handed it (a scheduler, a
 			// promise's `then`) runs for that module too, whenever it is called back.
 			const forHander = crossRunsForHander(state);
@@ -3976,7 +3982,7 @@ const CROSSING_HANDLER = {
 	},
 	construct(shadow, args, newTarget) {
 		const state = WeakMapMethods.get(CROSSING_STATES, shadow);
-		gateLeafCopy(state.slothlet, state.original, args, undefined, true);
+		gateLeafCopy(state.slothlet, state.original, args, undefined, true, state);
 		let target = state.original;
 		if (newTarget !== state.view) {
 			// A class the reader constructs for is its own: what it makes the instance's prototype is the reader's.
@@ -4052,6 +4058,9 @@ function instanceHoldsReads(wrapper) {
  * @returns {Function} The layer's class.
  * @internal
  */
+globalThis.__protoMade = (value) => madeOriginal(value);
+globalThis.__protoCross = (value) => WeakMapMethods.get(CROSSINGS, value);
+globalThis.__protoRaw = (value) => WeakMapMethods.get(STAND_IN_RECORDS, value)?.original ?? value;
 export function MembraneLayer(Base) {
 	if (built) throw ownBindingsRefusal("lib/handlers/unified-wrapper/membrane", import.meta.url);
 	built = true;

@@ -1580,9 +1580,18 @@ function memberHoldsCode(member, depth, budget) {
  * @throws {SlothletError} `PERMISSION_DENIED` when the node's rules refuse the call.
  * @private
  */
-function gateLeafCopy(slothlet, original, args, thisArg, ownToo = false) {
+function gateLeafCopy(slothlet, original, args, thisArg, ownToo = false, state = null) {
 	if (typeof original !== "function" || !slothlet?.handlers?.permissionManager?.isEnabled?.()) return;
-	const leaf = trustedRootOwn.implWrapperOf(original);
+	let leaf = trustedRootOwn.implWrapperOf(original);
+	if (PROTO && ownToo && state !== null && leaf === undefined) {
+		const raw = globalThis.__protoRaw(original);
+		leaf = trustedRootOwn.implWrapperOf(raw);
+		if (leaf === undefined && (PROTO === "call" || PROTO === "closed") && leafOfCopy(slothlet, raw) === null) {
+			const identity = protoPending(slothlet, state.from) ? slothlet.contextManager.getCallerIdentity?.(slothlet.instanceID) : null;
+			const readers = identity?.currentWrapper ? concatLists([identity.currentWrapper], identityCeilings(identity)) : [];
+			leaf = protoResolve(slothlet, raw, state.from, readers, (state.proto ??= {}));
+		}
+	}
 	if (leaf !== undefined) {
 		if (ownToo && WeakSetMethods.has(trustedRootOwn.genuineWrappers, leaf) && leaf.____slothlet === slothlet)
 			enforcePermission(leaf, args, false, null, null, null, thisArg);
@@ -1592,6 +1601,83 @@ function gateLeafCopy(slothlet, original, args, thisArg, ownToo = false) {
 	if (node === null) return;
 	enforcePermission(node, args, false, null, null, null, thisArg);
 }
+
+
+const PROTO = globalThis.process?.env?.PROTO ?? "";
+const protoLists = new WeakMap();
+let protoAnswerNode;
+export const protoStats = (globalThis.__protoStats = { scans: 0, checks: 0, runs: 0 });
+if (PROTO) {
+	globalThis.__protoNote = (wrapper, key, getter) => {
+		if (typeof getter !== "function" || typeof key !== "string") return;
+		const slothlet = wrapper.____slothlet;
+		let byID = WeakMapMethods.get(protoLists, slothlet);
+		if (!byID) WeakMapMethods.set(protoLists, slothlet, (byID = new Map()));
+		const id = wrapper.____slothletInternal.moduleID;
+		let list = MapMethods.get(byID, id);
+		if (!list) MapMethods.set(byID, id, (list = []));
+		list[list.length] = { wrapper, key, getter, done: false };
+	};
+	globalThis.__protoRan = (wrapper, getter) => {
+		const list = MapMethods.get(WeakMapMethods.get(protoLists, wrapper.____slothlet) ?? new Map(), wrapper.____slothletInternal.moduleID) ?? [];
+		for (let i = 0; i < list.length; i++) if (list[i].wrapper === wrapper && list[i].getter === getter && !list[i].done) { list[i].done = true; protoDone++; }
+	};
+}
+function protoRefuses(pm, readers, path) {
+	for (let i = 0; i < readers.length; i++) {
+		const caller = String(readers[i].____slothletInternal?.apiPath ?? "");
+		protoStats.checks++;
+		if (!pm.checkAccess(caller, path)) return true;
+		if (pm.defaultPolicyProto() === "allow" ? pm.readMayRefuseBeneath(caller, path) : !pm.checkAccess(caller, path + ".\u0000member")) return true;
+	}
+	return false;
+}
+let protoDone = 0;
+/** Whether any rule, for any caller, could refuse an unread getter of `from`'s module. */
+function protoPending(slothlet, from) {
+	const list = MapMethods.get(WeakMapMethods.get(protoLists, slothlet) ?? new Map(), from?.____slothletInternal?.moduleID);
+	if (!list) return false;
+	const pm = slothlet.handlers.permissionManager;
+	if (list.epoch === pm.ruleEpoch && list.seen === list.length && list.doneAt === protoDone) return list.pending;
+	list.epoch = pm.ruleEpoch;
+	list.seen = list.length;
+	list.doneAt = protoDone;
+	list.pending = false;
+	for (let i = 0; i < list.length && !list.pending; i++)
+		if (!list[i].done) list.pending = pm.protoAny(list[i].wrapper.____slothletInternal.apiPath + "." + list[i].key);
+	return list.pending;
+}
+/** Run the unread getters of `from`'s module a rule refuses `readers`, until one answers `raw`. */
+function protoResolve(slothlet, raw, from, readers, memo) {
+	const list = MapMethods.get(WeakMapMethods.get(protoLists, slothlet) ?? new Map(), from?.____slothletInternal?.moduleID);
+	if (!list || readers.length === 0) return undefined;
+	const pm = slothlet.handlers.permissionManager;
+	if (memo.epoch === pm.ruleEpoch && memo.length === list.length && memo.reader === readers[0] && readers.length === 1) return undefined;
+	protoStats.scans++;
+	for (let i = 0; i < list.length; i++) {
+		const rec = list[i];
+		if (rec.done) continue;
+		const path = rec.wrapper.____slothletInternal.apiPath + "." + rec.key;
+		if (!protoRefuses(pm, readers, path)) continue;
+		if (PROTO === "closed") throw new SlothletError("PERMISSION_DENIED", { caller: String(readers[0].____slothletInternal.apiPath), target: segmentsOf(path) });
+		rec.done = true;
+		protoDone++;
+		protoStats.runs++;
+		try {
+			const answer = runAsMaker(rec.wrapper, rec.getter, rec.wrapper.____slothletInternal.proxy, [], false, true);
+			const value = globalThis.__protoMade(answer);
+			if (value !== null && (typeof value === "object" || typeof value === "function") && !isTerminalData(value) && trustedRootOwn.implWrapperOf(value) === undefined && !registeredWrapper(value)) { const made = protoAnswerNode(rec.wrapper, rec.key, value); if (globalThis.process.env.PDEBUG) console.log('PNODE', rec.key, typeof made, trustedRootOwn.implWrapperOf(raw)?.____slothletInternal.apiPath, raw === value); } else if (globalThis.process.env.PDEBUG) console.log('PSKIP', rec.key, typeof value);
+		} catch (error) {
+			if (globalThis.process.env.PDEBUG) console.log('PERR', rec.key, error?.stack?.slice(0, 400));
+			// a getter that throws answered nothing
+		}
+		const leaf = trustedRootOwn.implWrapperOf(raw);
+		if (leaf !== undefined) return leaf;
+	}
+	if (!globalThis.process?.env?.NOMEMO) { memo.epoch = pm.ruleEpoch; memo.length = list.length; memo.reader = readers[0]; }
+	return undefined;
+}
+export const protoHooks = (globalThis.__protoHooks = { resolve: protoResolve, mode: PROTO });
 
 /**
  * Each runtime's own `context`, by its context manager, as {@link RUNTIME_SELVES} holds each runtime's `self`.
@@ -1951,6 +2037,19 @@ function enforcePermission(wrapper, callArgs, promote = false, kept = null, reso
 				const caller = ofList[ofIndex];
 				enforceCallAs(leaf, permissionManager, caller, leafPath, runtimeContext, { args: [], target: leafPath }, false);
 			}
+		}
+	}
+	if (PROTO === "call") {
+		const readers = concatLists([callerWrapper], ceilings);
+		for (let i = -1; i < (callArgs?.length ?? 0); i++) {
+			const arg = i < 0 ? thisArg : callArgs[i];
+			const crossing = typeof arg === "function" ? globalThis.__protoCross(arg) : undefined;
+			if (crossing === undefined) continue;
+			const raw = globalThis.__protoRaw(crossing.original);
+			const leaf = trustedRootOwn.implWrapperOf(raw) ?? (protoPending(wrapper.____slothlet, crossing.from) ? protoResolve(wrapper.____slothlet, raw, crossing.from, readers, {}) : undefined);
+			if (leaf === undefined || leaf.____slothletInternal.moduleID === wrapper.____slothletInternal.moduleID) continue;
+			const leafPath = leaf.____slothletInternal.apiPath;
+			for (let k = 0; k < readers.length; k++) enforceCallAs(leaf, permissionManager, readers[k], leafPath, runtimeContext, { args: [], target: leafPath }, false);
 		}
 	}
 	let gate = enforceCallAs(wrapper, permissionManager, callerWrapper, targetPath, runtimeContext, callMeta, promote);
@@ -2780,6 +2879,7 @@ export function RulesLayer(Base) {
 					isRestartStale = methods.is.restartStale;
 					ownObjectSite = methods.values.ownObjectSite;
 					ownObjectNode = methods.values.ownObjectNode;
+					protoAnswerNode = methods.values.answerNode;
 					isSharedValue = methods.is.sharedValue;
 					isSlothletValue = methods.is.slothletValue;
 					isTerminalData = methods.is.terminalData;
