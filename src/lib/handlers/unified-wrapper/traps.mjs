@@ -4171,6 +4171,7 @@ export function TrapsLayer(Base) {
 					// A module writes only under the subtree it owns, below the top level of `self` as at it (#625). A
 					// framework-reserved key is the framework's own state: the built-in write rules keep modules off it.
 					assertOwnedWrite(wrapper, prop);
+					globalThis.__rvMark(wrapper, value);
 
 					// An array-backed wrapper fronts its array: a write (an index, `length`, or what `push`/`splice`
 					// do through it) lands on the array, exactly as it would on the array (#602). That is the
@@ -5097,6 +5098,7 @@ export function TrapsLayer(Base) {
 							// Defining a member is a write to its path: a module defines only under the subtree it owns (#625),
 							// and never a framework-reserved key (the built-in write rules).
 							assertOwnedWrite(wrapper, prop);
+							globalThis.__rvMark(wrapper, { x: descriptor.value, g: descriptor.get, s: descriptor.set });
 							// A view `self` handed out stands for its node: the node is what is defined (#625).
 							if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
 							// An object defined after the api was built is data, as one assigned is (#826).

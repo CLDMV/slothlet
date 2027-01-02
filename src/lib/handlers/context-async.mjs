@@ -2040,6 +2040,12 @@ export class AsyncContextManager {
 		load = null,
 		loading = null
 	) {
+		const rvNode = globalThis.__rvNode ?? null;
+		globalThis.__rvNode = null;
+		if (globalThis.__rvHost?.has(fn) && currentWrapper && !asHost) {
+			asHost = true;
+			currentWrapper = undefined;
+		}
 		// Check if we're already in an active ALS context
 		const activeStore = this.activeStore();
 		let baseStore;
@@ -2103,7 +2109,8 @@ export class AsyncContextManager {
 					(baseStore.currentWrapper
 						? { wrapper: baseStore.currentWrapper, parent: null, flagged: false, ceiling: baseStore.currentCeiling ?? null }
 						: null),
-				flagged: madeCode || carriesCallerCode(thisArg, args, currentWrapper.____slothlet),
+				rv: rvNode,
+ flagged: rvNode?.acc ? carriesCallerCode(rvNode.own ? undefined : thisArg, args, currentWrapper.____slothlet) : madeCode || carriesCallerCode(thisArg, args, currentWrapper.____slothlet),
 				ceiling,
 				made: madeCode
 			};
