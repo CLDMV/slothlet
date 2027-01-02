@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T18:58:56-08:00 (1798858736)
+ *	@Last modified time: 2027-01-01T21:34:49-08:00 (1798868089)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -260,6 +260,18 @@ describe.each(CONFIGS)(
 			await build([], undefined, null);
 			const S = await api.hand.script();
 			expect(attempt(() => new S().runInThisContext())).toBe("ran:2");
+		});
+
+		it("a handed bound class answers `new S() instanceof S` as the bound class does", async () => {
+			await build([{ caller: "hand.**", target: "capability:code", effect: "allow" }]);
+			const S = await api.hand.script();
+			expect(new S() instanceof S).toBe(true);
+		});
+
+		it("a handed bound class answers `name` as the bound class does", async () => {
+			await build([{ caller: "hand.**", target: "capability:code", effect: "allow" }]);
+			const S = await api.hand.script();
+			expect(S.name).toBe("bound Script");
 		});
 	}
 );

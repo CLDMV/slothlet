@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T18:55:23-08:00 (1798858523)
+ *	@Last modified time: 2027-01-01T21:30:12-08:00 (1798867812)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -146,9 +146,10 @@ function runtime_callerOf(slothlet, identity) {
 
 /**
  * The caller each instance whose capability check is up would judge the code binding a guarded built-in by, read now
- * (#1954): the maker of the bind — the code the frames place nearest it — for its own instance, and null for every
- * other's — that instance is not the binding one, and its check is never handed the hand-off. Null when no instance's
- * code is binding (the host's, a package's).
+ * (#1954): what the makers test answers for its own instance — the one module whose code is on the stack, or
+ * unattributed when the test cannot tell one maker from another — and null for every other's — that instance is not
+ * the binding one, and its check is never handed the hand-off. Null when no instance's code is binding (the host's,
+ * a package's).
  * @returns {WeakMap<object, object>|null} The callers, by instance, or null.
  * @private
  */
@@ -652,11 +653,13 @@ function runtime_guarded(target, layer, check, constructorOfFunctions = false) {
 				if (this !== receiver) return bound;
 				const callers = runtime_handoffCallers();
 				if (callers === null) return bound;
-				// The hand-off stays a plain function — everything a node hands out of it reads it as it read the old
-				// one — and constructs like the bound class does: constructed, it constructs the bound one with the
-				// same callers around it, the construct's own `new.target` kept (the wrapper's only when the wrapper
-				// is what was constructed, as the guarded copy's own construct passes its function's).
-				return function handedCall() {
+				// The hand-off stays a plain function and constructs like the bound class does: constructed, it constructs
+				// the bound one with the same callers around it, the construct's own `new.target` kept (the wrapper's
+				// only when the wrapper is what was constructed, as the guarded copy's own construct passes its
+				// function's). It answers `name` and `length` as the bound one answers them, and carries a
+				// `Symbol.hasInstance` that asks the bound one, so a node reading it or asking `new S() instanceof S`
+				// reads what the bound function it replaced would have answered (#1954).
+				const handed = function handedCall() {
 					const args = copyList(arguments);
 					const saved = HANDED_CALLERS;
 					HANDED_CALLERS = callers;
@@ -667,6 +670,28 @@ function runtime_guarded(target, layer, check, constructorOfFunctions = false) {
 						HANDED_CALLERS = saved;
 					}
 				};
+				Objects.defineProperty(handed, "name", {
+					__proto__: null,
+					value: bound.name,
+					writable: false,
+					enumerable: false,
+					configurable: true
+				});
+				Objects.defineProperty(handed, "length", {
+					__proto__: null,
+					value: bound.length,
+					writable: false,
+					enumerable: false,
+					configurable: true
+				});
+				Objects.defineProperty(handed, Symbol.hasInstance, {
+					__proto__: null,
+					value: (instance) => instance instanceof bound,
+					writable: false,
+					enumerable: false,
+					configurable: false
+				});
+				return handed;
 			};
 		}
 	};
