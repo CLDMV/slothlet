@@ -165,6 +165,8 @@ let trustedRootOwn,
 	inherits,
 	isPrivateFunctionMember,
 	hostOnInstance,
+	answersInstanceTree,
+	hostChangeKind,
 	runShared,
 	hostChange,
 	asHostInstanceChange,
@@ -3338,7 +3340,12 @@ function hostChangeNode(wrapper) {
 	const instanceEpoch = slothlet[INSTANCE_FIELD]("_treeEpoch");
 	if (epoch !== instanceEpoch && epoch !== slothlet._treeEpoch) return 0;
 	if (!hostOnInstance(slothlet, wrapper)) return 0;
-	return epoch === instanceEpoch ? 1 : 2;
+	if (epoch !== instanceEpoch) return 2;
+	// A run that answers the instance's tree as it is holds nodes of the instance's tree. A run that answers a tree it
+	// kept (a reload's swap, a mount outside the run) can hold one whose epochs coincide with the instance's: the node
+	// is the instance's only when the instance's own walk holds it at its path (see hostChangeKind, #1423).
+	if (answersInstanceTree(slothlet)) return 1;
+	return hostChangeKind(slothlet, wrapper);
 }
 
 /**
@@ -3622,7 +3629,12 @@ function withRestartForwarding(handler, wrapper, propChain = []) {
 			// The host's change through `api` in a run that has a tree of its own reaches the instance and is made in the
 			// run's tree too, at the node's path (see hostChange): the host reads what it changed in the run as well.
 			const slothlet = wrapper.____slothlet;
-			if (slothlet._treeCopies === 0) return changed(a, b, c, d);
+			// A write while no tree copy is open and the instance's tree is what answers keeps the kept-change route (see
+			// changed): the run reads the instance as it is, and the host's change reaches it through the host's own
+			// access. When a run answers a tree of its own — a copy it owns, or one it kept when the instance changed its
+			// tree (a reload's swap, a mount outside the run, #1423) — the host's change through `api` is classified (see
+			// hostChangeNode) so it reaches the instance as well.
+			if (slothlet._treeCopies === 0 && answersInstanceTree(slothlet)) return changed(a, b, c, d);
 			const kind = hostChangeNode(wrapper);
 			if (kind === 0) {
 				// Code the host's change ran (a trap of a module's Proxy) wrote a node a run borrows: the run keeps it (#936).
@@ -3852,6 +3864,8 @@ export function RulesLayer(Base) {
 					prototypeGiven = methods.prototype.given;
 					runAsMaker = methods.run.asMaker;
 					hostOnInstance = methods.run.hostOnInstance;
+					answersInstanceTree = methods.run.answersInstanceTree;
+					hostChangeKind = methods.run.hostChangeKind;
 					runShared = methods.run.shared;
 					hostChange = methods.run.hostChange;
 					asHostInstanceChange = methods.run.asHostInstanceChange;
