@@ -6987,6 +6987,43 @@ function runtime_isLeafFile(path) {
 }
 
 /**
+ * The load whose file's top level is running now (#1716): the innermost code that is not slothlet's or Node's is that
+ * top level, or functions of the file it is in the middle of calling. Everything else has none: a call slothlet entered,
+ * code of any other file between, and code resumed or started later, which the top level is not running. Neither has a
+ * function that can be a leaf's own: any while leaves of the file stand (a reload), and any of a CommonJS file, whose
+ * copies share one location.
+ * @param {object} slothlet - The instance.
+ * @param {boolean} [any=false] - Count such a function as the top level's too.
+ * @returns {{path: string, moduleID: string|null, paths: ReadonlyArray<string>|null}|null} The load, or null.
+ * @internal
+ */
+function runtime_loadingTopLevel(slothlet, any = false) {
+	let own = null;
+	for (const frame of framesOf(runtime_captureFrames(48))) {
+		if (isFrameworkPath(frame.path)) {
+			if (frame.enter) return null;
+			continue;
+		}
+		if (StringMethods.startsWith(frame.path, "node:")) continue;
+		if (frame.async || frame.evaluated || isForeignScript(frame)) return null;
+		if (own !== null && (own.path !== frame.path || own.location !== frame.location)) return null;
+		own = frame;
+		// V8 gives a file's top level no name and starts it at the file's first position. An engine read as text gives none.
+		const topLevel =
+			RegExpMethods.exec(/^(?:at )?(?:module code)?$/, frame.head) !== null &&
+			(!frame.enclosingLine || (frame.enclosingLine === 1 && (frame.enclosingColumn ?? 1) <= 1));
+		const tag = runtime_frameInstanceTag(frame.line);
+		if (!topLevel) {
+			if (!any && (tag === null || runtime_leavesAt(slothlet, frame).length !== 0)) return null;
+			continue;
+		}
+		if (tag !== null && tag !== slothlet.instanceID) return null;
+		return slothlet.processors.loader.loadingFile(frame.path, runtime_frameModuleTag(frame.line), true);
+	}
+	return null;
+}
+
+/**
  * A helper file of an instance's being evaluated for the first time, during the load of a file that imports it: the
  * paths of every api file importing it, directly or through other helpers, as the import record has them (#742). An
  * importing file still loading answers its load's paths (see `Loader#loadingFile`), one already built its module path.
@@ -9030,6 +9067,7 @@ export function internals(consumer) {
 		runtime_loadingFileRunning,
 		runtime_loadingHelper,
 		runtime_readAtLoadingTopLevel,
+		runtime_loadingTopLevel,
 		setApiValueCheck,
 		setHandedOutCheck,
 		setHandedArguments,
@@ -9143,6 +9181,8 @@ const guarded_dropLeafFileReferences = guardInternal(dropLeafFileReferences, "dr
 const guarded_releaseLeafFileRefs = guardInternal(releaseLeafFileRefs, "releaseLeafFileRefs", import.meta.url);
 /** @type {typeof runtime_loadingFileRunning} */
 const guarded_runtime_loadingFileRunning = guardInternal(runtime_loadingFileRunning, "runtime_loadingFileRunning", import.meta.url);
+/** @type {typeof runtime_loadingTopLevel} */
+const guarded_runtime_loadingTopLevel = guardInternal(runtime_loadingTopLevel, "runtime_loadingTopLevel", import.meta.url);
 /** @type {typeof runtime_acceptedRegistryPath} */
 const guarded_runtime_acceptedRegistryPath = guardInternal(runtime_acceptedRegistryPath, "runtime_acceptedRegistryPath", import.meta.url);
 /** @type {typeof runtime_codeWritersOnStack} */
@@ -9185,5 +9225,6 @@ export {
 	guarded_releaseLeafFileRefs as releaseLeafFileRefs,
 	guarded_runtime_acceptedRegistryPath as runtime_acceptedRegistryPath,
 	guarded_runtime_codeWritersOnStack as runtime_codeWritersOnStack,
-	guarded_runtime_loadingFileRunning as runtime_loadingFileRunning
+	guarded_runtime_loadingFileRunning as runtime_loadingFileRunning,
+	guarded_runtime_loadingTopLevel as runtime_loadingTopLevel
 };

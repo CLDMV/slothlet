@@ -340,30 +340,27 @@ describe.each(rows)(
 			expect(await api.mnt.q.w.f()).toBe(true);
 		}
 
-		// #1716: on the async runtime with the permission system on, the top level's own call is refused before the leaf
-		// runs: while the file first loads its module's node does not exist yet, and the load's store runs as no one
-		// (PERMISSION_DENIED, caller null), where the file's module path is the caller the docs name. Once #1716 is fixed
-		// these rows flip from `it.fails` to a plain `it`.
-		const leafCall = runtime === "async" && permissions.mode === "on" ? it.fails : it;
+		// On the async runtime with the permission system on, these two rows are still refused once after the reload by path.
+		const reloadCall = runtime === "async" && permissions.mode === "on" ? it.fails : it;
 
-		leafCall("a leaf of a file not loaded yet, called through the host's api, reads its own self", async () => {
+		it("a leaf of a file not loaded yet, called through the host's api, reads its own self", async () => {
 			await build(topLevel([`answer = await globalThis.${HOST}.viaself.read();`]));
 			expect(globalThis[LOG]).toEqual(["S"]);
 		});
 
-		leafCall("a leaf of a file already loaded, called through the host's api, reads its own self", async () => {
+		it("a leaf of a file already loaded, called through the host's api, reads its own self", async () => {
 			await build(topLevel([`answer = await globalThis.${HOST}.viaself.read();`]), {
 				before: async (host) => expect(await host.viaself.read()).toBe("S")
 			});
 			expect(globalThis[LOG]).toEqual(["S"]);
 		});
 
-		leafCall("a leaf that awaits before it reads self keeps its own self", async () => {
+		it("a leaf that awaits before it reads self keeps its own self", async () => {
 			await build(topLevel([`answer = await globalThis.${HOST}.viaself.later();`]));
 			expect(globalThis[LOG]).toEqual(["S"]);
 		});
 
-		leafCall("a leaf that awaits before it reads self keeps its own self, its file already loaded", async () => {
+		it("a leaf that awaits before it reads self keeps its own self, its file already loaded", async () => {
 			await build(topLevel([`answer = await globalThis.${HOST}.viaself.later();`]), {
 				before: async (host) => expect(await host.viaself.later()).toBe("S")
 			});
@@ -395,7 +392,7 @@ describe.each(rows)(
 			expect(await finished).toBe(call);
 		});
 
-		leafCall("a leaf of a file already loaded, called while the file reloads, reads its own self", async () => {
+		reloadCall("a leaf of a file already loaded, called while the file reloads, reads its own self", async () => {
 			await build(topLevel([`answer = await globalThis.${HOST}.viaself.read();`]));
 			await api.slothlet.api.reload("mnt.q.w");
 			expect(await api.mnt.q.w.f()).toBe(true);
@@ -443,12 +440,12 @@ describe.each(rows)(
 
 		// A closure the top level hands a leaf is the top level's code: it runs as the top level (#717), so it reads no
 		// `self`, while the leaf's own code keeps its own (the rows above).
-		leafCall("a closure the top level hands a leaf is refused on the first load", async () => {
+		it("a closure the top level hands a leaf is refused on the first load", async () => {
 			await build(topLevel([`answer = await globalThis.${HOST}.viaself.run(() => self.secret.get());`]));
 			expect(globalThis[LOG]).toEqual(["CONTEXT_NOT_ACTIVE_SELF"]);
 		});
 
-		leafCall("a closure the top level hands a leaf is refused on a reload", async () => {
+		reloadCall("a closure the top level hands a leaf is refused on a reload", async () => {
 			await build(topLevel([`answer = await globalThis.${HOST}.viaself.run(() => self.secret.get());`]));
 			await api.slothlet.api.reload("mnt.q.w");
 			expect(await api.mnt.q.w.f()).toBe(true);
@@ -504,11 +501,7 @@ describe.each(LEAF_DENY_ROWS)(
 			rmSync(ROOT, { recursive: true, force: true });
 		});
 
-		// #1716: on the async runtime the top level's own call is refused before the leaf runs (caller null), so the
-		// leaf's deny is never what decides it. Once #1716 is fixed this row flips from `it.fails` to a plain `it`.
-		const row = runtime === "async" ? it.fails : it;
-
-		row("the leaf's read is refused by the deny on its own path", async () => {
+		it("the leaf's read is refused by the deny on its own path", async () => {
 			api = await slothlet({ base: BASE, runtime, mode, silent: true, permissions: LEAF_DENY });
 			globalThis[HOST] = api;
 			await api.slothlet.api.add("mnt", MOUNT, { id: "mnt-mod" });
@@ -629,12 +622,8 @@ describe.each(rows)(
 			rmSync(HELPER_ROOT, { recursive: true, force: true });
 		});
 
-		// #1716: on the async runtime with the permission system on, the top level's own call is refused before the leaf
-		// runs. Once #1716 is fixed this row flips from `it.fails` to a plain `it`.
-		const leafCall = runtime === "async" && permissions.mode === "on" ? it.fails : it;
-
 		// The deny rule is on `mnt.**`: the leaf's path is `viahelper.read`, so its read is allowed under every config.
-		leafCall("a leaf the top level calls reads its own self through the helper the file also imports", () => {
+		it("a leaf the top level calls reads its own self through the helper the file also imports", () => {
 			expect(result.leaf).toEqual(["S"]);
 		});
 
