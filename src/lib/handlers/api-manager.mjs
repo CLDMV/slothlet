@@ -7130,7 +7130,7 @@ export class ApiManager extends ComponentBase {
 	 * @returns {Promise<void>}
 	 * @private
 	 */
-	async _reloadByModuleID(moduleID, { forceReplace = true, reloadGroup = null } = {}) {
+	async _reloadByModuleID(moduleID, { forceReplace = true, reloadGroup = null, path = null } = {}) {
 		// The reload starts a new generation for this module's loads: they are told apart from the loads this build
 		// makes, by the count this bump starts (#1041).
 		this.slothlet[GENERATION_EPOCH] = (this.slothlet[GENERATION_EPOCH] ?? 0) + 1;
@@ -7213,13 +7213,18 @@ export class ApiManager extends ComponentBase {
 			freshApiKeys: Objects.keys(freshApi || {})
 		});
 
+		// A run's own tree is a copy whose nodes are new to the run in either mode: there a reload by path stays as it was.
+		const above = this.slothlet._treeEpoch < 0 ? null : path;
+		await this.#loadAbove(freshMounted, atRoot ? "" : oldEntry.endpoint, above);
+
 		// Traverse fresh API and update/create wrappers
 		await this._restoreApiTree(freshMounted, oldEntry.endpoint, moduleID, oldEntry.collisionMode, forceReplace, {
 			reloadGroup: cycle,
 			previousApi: inlineAtRoot ? oldEntry.api : mounted(oldEntry.api),
 			previousKeys: oldEntry.builtKeys ?? null,
 			ownershipBefore,
-			placement
+			placement,
+			path: above
 		});
 
 		// DEBUG: Check if freshApi was mutated
@@ -7248,6 +7253,49 @@ export class ApiManager extends ComponentBase {
 		// Notify VersionManager so its dispatcher reflects the latest state
 		if (this.slothlet.handlers.versionManager) {
 			await this.slothlet.handlers.versionManager.onVersionedModuleReload(moduleID);
+		}
+	}
+
+	/**
+	 * The member of a node that stands above the path a reload was asked for: a folder the reload only passes through, which
+	 * keeps its node (#1449).
+	 * @param {string} at - The node's api path; "" is the api root.
+	 * @param {?string} path - The path the reload was asked for.
+	 * @returns {string|false} The member's name; false where the path is not below one of the node's members.
+	 * @private
+	 */
+	#memberAbove(at, path) {
+		const inside = at === "" ? "" : `${at}.`;
+		if (path === null || !StringMethods.startsWith(path, inside)) return false;
+		const rest = splitText(StringMethods.slice(path, inside.length), ".");
+		return rest.length > 1 && rest[0];
+	}
+
+	/**
+	 * Load the rebuilt folders above the path a reload was asked for where the standing ones are loaded, so each standing
+	 * node takes the fresh content in place, as an eager one does (#1449). A folder that does not load is left unloaded: the
+	 * standing one is reset to it, and its next use reports the failure.
+	 * @param {*} fresh - The rebuilt module.
+	 * @param {string} at - Its endpoint; "" is the api root.
+	 * @param {?string} path - The path the reload was asked for.
+	 * @returns {Promise<void>}
+	 * @private
+	 */
+	async #loadAbove(fresh, at, path) {
+		let standing = at === "" ? this.slothlet.api : this.getValueAtPath(this.slothlet.api, splitText(at, "."));
+		for (let key = this.#memberAbove(at, path); key !== false; key = this.#memberAbove(at, path)) {
+			standing = this.#rawMember(standing, key).value;
+			fresh = this.#rawMember(fresh, key).value;
+			const freshNode = resolveWrapper(fresh);
+			if (freshNode === null || resolveWrapper(standing)?.____slothletInternal.state.materialized !== true) return;
+			if (freshNode.____slothletInternal.mode === "lazy" && !freshNode.____slothletInternal.state.materialized) {
+				try {
+					await freshNode.___materialize();
+				} catch {
+					return;
+				}
+			}
+			at = at === "" ? key : `${at}.${key}`;
 		}
 	}
 
@@ -7339,7 +7387,7 @@ export class ApiManager extends ComponentBase {
 			const layered = ArrayMethods.some(moduleIDs, (id, i) => i > 0 && cacheManager.get(id)?.collisionMode !== "merge-replace");
 			const reloadGroup = setFrom(moduleIDs);
 			for (let i = 0; i < moduleIDs.length; i++) {
-				await this._reloadByModuleID(moduleIDs[i], layered ? undefined : { forceReplace: i === 0, reloadGroup });
+				await this._reloadByModuleID(moduleIDs[i], layered ? { path: apiPath } : { forceReplace: i === 0, reloadGroup, path: apiPath });
 			}
 		}
 
@@ -8303,6 +8351,7 @@ export class ApiManager extends ComponentBase {
 	 *   stacks from before the rebuild (null when ownership tracking is off).
 	 * @param {{ held: Set<string>, mounts: string[] }} [scope.placement] - Other modules' mounts, and the ones that replaced what was there
 	 *   (from `_foreignPlacement`).
+	 * @param {?string} [scope.path=null] - The path the reload was asked for (see `#memberAbove`).
 	 * @returns {Promise<void>}
 	 * @private
 	 */
@@ -8311,7 +8360,7 @@ export class ApiManager extends ComponentBase {
 		apiPath,
 		implForReload,
 		moduleID,
-		{ forceReplace, reloadGroup, previousApi, ownershipBefore, placement }
+		{ forceReplace, reloadGroup, previousApi, ownershipBefore, placement, path = null }
 	) {
 		// Another module replaced this whole namespace (forceOverwrite / a "replace" add) and still holds it:
 		// the reloaded module's content here stays shadowed, exactly as that add left it (#530).
@@ -8390,7 +8439,7 @@ export class ApiManager extends ComponentBase {
 		// reload's set drops it and restored with the impl (the set's own clear drops what the node held, #1159).
 		const adoptedCallableBefore = wrapper.____slothletInternal.adoptedCallableFrom;
 
-		wrapper.___setImpl(implForReload, moduleID, false, true, forceReplace);
+		wrapper.___setImpl(implForReload, moduleID, forceReplace && this.#memberAbove(apiPath, path), true, forceReplace);
 
 		if (split && MapMethods.size(split.foreign) + MapMethods.size(split.shared) > 0) this._reattachSetAsideChildren(wrapper, split);
 		if (keepForeignCallable) {
@@ -8414,7 +8463,8 @@ export class ApiManager extends ComponentBase {
 				reloadGroup,
 				previousApi: previousChild,
 				ownershipBefore,
-				placement
+				placement,
+				path
 			});
 			// The members the carry took by descriptor go back after the rebuild: a merged member the
 			// rebuilding module's own files never held survives the reload this way, unread (#2138).
@@ -8781,6 +8831,7 @@ export class ApiManager extends ComponentBase {
 	 *   Ownership stacks from before the rebuild, which decide what the reload keeps.
 	 * @param {{ held: Set<string>, mounts: string[] }} [scope.placement=null] - Other modules' mounts, and the ones that replaced what was
 	 *   there (#530).
+	 * @param {?string} [scope.path=null] - The path the reload was asked for; the folders above it keep their nodes (#1449).
 	 * @returns {Promise<void>}
 	 * @private
 	 */
@@ -8790,7 +8841,14 @@ export class ApiManager extends ComponentBase {
 		moduleID,
 		collisionMode,
 		forceReplace = true,
-		{ reloadGroup = setFrom([moduleID]), previousApi = null, previousKeys = null, ownershipBefore = null, placement = null } = {}
+		{
+			reloadGroup = setFrom([moduleID]),
+			previousApi = null,
+			previousKeys = null,
+			ownershipBefore = null,
+			placement = null,
+			path = null
+		} = {}
 	) {
 		// A null or primitive fresh api (a build that produced nothing to restore) leaves the tree as it is.
 		if (!freshApi || (typeof freshApi !== "object" && typeof freshApi !== "function")) {
@@ -8864,7 +8922,8 @@ export class ApiManager extends ComponentBase {
 						reloadGroup,
 						previousApi: previousChild,
 						ownershipBefore,
-						placement
+						placement,
+						path
 					});
 					// The carry's members go back after the rebuild (#2138).
 					this._restoreCustomProperties(existingAtKey, customProps);
@@ -8964,7 +9023,13 @@ export class ApiManager extends ComponentBase {
 						// fresh impl but never applied it — a silent no-op that left old code running (#91).
 						// (___setImpl replaces unconditionally, so the prior collision-mode toggle here
 						// was a no-op and was removed.)
-						resolveWrapper(existingAtKey).___setImpl(implForReload, moduleID, false, false, forceReplace);
+						resolveWrapper(existingAtKey).___setImpl(
+							implForReload,
+							moduleID,
+							forceReplace && this.#memberAbove(key, path),
+							false,
+							forceReplace
+						);
 
 						this.slothlet.debug("reload", {
 							key: "DEBUG_MODE_ROOT_KEY_UPDATED_SETIMPL",
@@ -9157,7 +9222,8 @@ export class ApiManager extends ComponentBase {
 					reloadGroup,
 					previousApi,
 					ownershipBefore,
-					placement
+					placement,
+					path
 				});
 
 				// Restore original collision mode
