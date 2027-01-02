@@ -3228,7 +3228,7 @@ function bindCapturedIdentity(wrapper, prop, value, access = null) {
 	const capturedIdentity = accessIdentity(access, wrapper.____slothlet.contextManager);
 	const loading = loadingCallers(wrapper.____slothlet);
 	// What a file's top level takes as it loads is the file's, as what a leaf takes is the leaf's (#1716).
-	if (loading !== null) return capturedView(value, loading[0], true, loading.length > 1 ? loading : null);
+	if (loading !== null) return capturedView(value, loading[0], true, Reflect.apply(combineCeilings, undefined, copyList(loading, 1)));
 	const capturedCaller = capturedIdentity?.currentWrapper;
 	if (!capturedCaller) return value;
 	// A reader that is code supplied to another call keeps that call as its ceiling, so the reference cannot
