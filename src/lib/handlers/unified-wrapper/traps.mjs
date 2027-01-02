@@ -1727,11 +1727,13 @@ function givenShellPrototype(wrapper, prototype) {
  * the node is held (wrap-on-set): `null` for a value held as it is (a primitive, a built-in data object, a proxy, a
  * node), for any definition during a build, and for a member the definition leaves fixed (read-only and
  * non-configurable), which JavaScript requires the node to report and hand out as the value defined. A definition of
- * a member with the value it holds already keeps that member's node.
+ * a member with the value it holds already keeps that member's node. A node made for a value a definition names is
+ * held as one the user assigned.
  * @param {object} wrapper - The node's wrapper.
  * @param {object} target - The node's proxy target.
  * @param {string|symbol} prop - The member.
  * @param {PropertyDescriptor} descriptor - The definition.
+ * @param {boolean} [assigned=true] - False for the value the member already has, which the user did not assign.
  * @returns {object|null} The node to hold, or `null`.
  * @private
  *
@@ -1739,7 +1741,7 @@ function givenShellPrototype(wrapper, prototype) {
  * Object.defineProperty(self.secret.holder, "late", { value: { hidden: "H" }, writable: true });
  * self.secret.holder.late.hidden; // read through the node at secret.holder.late.hidden, gated as any member
  */
-function definedValueNode(wrapper, target, prop, descriptor) {
+function definedValueNode(wrapper, target, prop, descriptor, assigned = true) {
 	if (!("value" in descriptor) || wrapper.____slothlet.____buildDepth > 0) return null;
 	const value = descriptor.value;
 	if (value === null || (typeof value !== "object" && typeof value !== "function")) return null;
@@ -1752,7 +1754,7 @@ function definedValueNode(wrapper, target, prop, descriptor) {
 	const wrapped = wrapper.___createChildWrapper(prop, value, null, true);
 	const wrappedInternal = wrapped === null || wrapped === undefined ? null : resolveWrapper(wrapped);
 	if (!wrappedInternal) return null;
-	wrappedInternal.____slothletInternal.userAssigned = true;
+	if (assigned) wrappedInternal.____slothletInternal.userAssigned = true;
 	return wrapped;
 }
 
@@ -6239,8 +6241,16 @@ export function TrapsLayer(Base) {
 								}
 								// Completed while the member is as it was, a definition the framework carries into the tree as well. A closed
 								// node and an array take the definition as it was given (a value in it is a write there).
-								if (Reflect.isExtensible(target) && !Arrays.isArray(target))
+								if (Reflect.isExtensible(target) && !Arrays.isArray(target)) {
 									descriptor = completeDefinition(descriptor, memberNow(target, prop));
+									// A value the completion took from the member is held as the node a read of the member makes: a member
+									// not read yet holds the value itself, which the tree shares with the instance.
+									if (!("value" in raw) && "value" in descriptor) {
+										const current = { __proto__: null, value: descriptor.value, writable: true, configurable: true };
+										const node = definedValueNode(wrapper, target, prop, current, false);
+										if (node !== null) descriptor = { __proto__: null, ...descriptor, value: node };
+									}
+								}
 								ownRunTreeArray(wrapper);
 								holdOnRunTree(wrapper, prop);
 							}
