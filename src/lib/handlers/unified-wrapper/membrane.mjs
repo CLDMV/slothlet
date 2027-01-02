@@ -2039,6 +2039,14 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 		}
 		if (!descriptor.configurable || !Reflect.isExtensible(shadow) || held) Reflect.defineProperty(shadow, prop, descriptor);
 	};
+	/** Take off the shadow what the original no longer holds, by the keys the original lists. */
+	const prune = (keys) => {
+		for (let ofIndex = 0, ofList = Reflect.ownKeys(shadow); ofIndex < ofList.length; ofIndex++) {
+			const key = ofList[ofIndex];
+			if (!(typeof keys === "string" ? StringMethods.includes(keys, key) : ArrayMethods.includes(keys, key)))
+				Reflect.deleteProperty(shadow, key);
+		}
+	};
 	/** Make the shadow match an original that cannot be extended, member for member. */
 	const settle = () => {
 		const keys = exec(() => Reflect.ownKeys(original));
@@ -2047,11 +2055,7 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 			const descriptor = reported(exec(() => Reflect.getOwnPropertyDescriptor(original, key)));
 			if (descriptor) Reflect.defineProperty(shadow, key, descriptor);
 		}
-		for (let ofIndex = 0, ofList = Reflect.ownKeys(shadow); ofIndex < ofList.length; ofIndex++) {
-			const key = ofList[ofIndex];
-			if (!(typeof keys === "string" ? StringMethods.includes(keys, key) : ArrayMethods.includes(keys, key)))
-				Reflect.deleteProperty(shadow, key);
-		}
+		prune(keys);
 		if (!Reflect.isExtensible(shadow)) return;
 		Reflect.setPrototypeOf(shadow, prototypeOut(exec(() => Reflect.getPrototypeOf(original))));
 		Reflect.preventExtensions(shadow);
@@ -2201,7 +2205,10 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 			if (inheritedPrivate(owner.____slothlet, original, prop)?.privateHidden(prop)) return false;
 			const snap = runSnap();
 			if (snap !== null) return Reflect.has(rawContent(snap, original), prop);
-			return exec(() => Reflect.has(original, prop));
+			const held = exec(() => Reflect.has(original, prop));
+			// The language checks the answer against a closed shadow, which still holds a member the original has since lost.
+			if (!held && !Reflect.isExtensible(shadow)) sync(prop, undefined);
+			return held;
 		},
 		deleteProperty: (_shadow, prop) => {
 			const snap = runSnap();
@@ -2211,14 +2218,15 @@ function membrane(maker, owner, original, asNode = false, made = maker.made, inR
 			return done;
 		},
 		ownKeys: () => {
-			// The original is never asked whether it is extensible here (S1, #2104): the shadow settles only when the
-			// original itself answers an isExtensible or preventExtensions ask, which is the answer of the reader's own
-			// operation, and a listed key of a since-sealed original is still the original's to list.
+			// The original is not asked whether it is extensible (#2104): the shadow is closed only once the original has
+			// answered that ask, or one to close it, made by the reader. The language checks the listing against a closed
+			// shadow, so what the original has lost since goes from it first.
 			const snap = Reflect.isExtensible(shadow) ? runSnap() : null;
 			const keys = snap !== null ? Reflect.ownKeys(rawContent(snap, original)) : exec(() => Reflect.ownKeys(original));
-			// The shadow was just settled to hold exactly these keys; they are listed in the original's order, as the
-			// original lists them, not in the order the shadow came to hold them.
-			if (!Reflect.isExtensible(shadow)) return keys;
+			if (!Reflect.isExtensible(shadow)) {
+				prune(keys);
+				return keys;
+			}
 			// Every member the shadow holds fixed is still the original's; the language requires it be listed.
 			for (let ofIndex = 0, ofList = Reflect.ownKeys(shadow); ofIndex < ofList.length; ofIndex++) {
 				const key = ofList[ofIndex];

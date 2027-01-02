@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:41:25-08:00 (1797666085)
+ *	@Last modified time: 2026-12-25T08:43:31-08:00 (1798217011)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -60,6 +60,14 @@ import { internals as instanceImportsInternals } from "#helpers/instance-imports
 // only inside the functions below, so the import order between them and this file does not matter.
 import * as asyncRuntimeModule from "#runtime/async";
 import * as liveRuntimeModule from "#runtime/live";
+import {
+	describeFixedPrototype,
+	holdsPrototypeFixed,
+	holdsSelfPrototypeFixed,
+	isFixedPrototype,
+	refusesPrototypeDefinition,
+	selfFormTarget
+} from "#helpers/fixed-prototype";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -171,8 +179,7 @@ const selfTraps = {
 		const runtime = getCurrentRuntime();
 		const keys = Reflect.ownKeys(selfFor(target, runtime));
 		// A `prototype` the target holds fixed is listed whatever the root is now (proxy invariant).
-		if (Reflect.getOwnPropertyDescriptor(target, "prototype")?.configurable === false && !ArrayMethods.includes(keys, "prototype"))
-			listPush(keys, "prototype");
+		if (holdsPrototypeFixed(target) && !ArrayMethods.includes(keys, "prototype")) listPush(keys, "prototype");
 		return keys;
 	},
 	has(target, prop) {
@@ -185,26 +192,9 @@ const selfTraps = {
 		// A function root's `prototype` (writable, not configurable) is held fixed by the target of a form made for one
 		// instance, from the first description, and is described so (#1656). Its value is never read from the target. The
 		// form the host's code shares is never given one, and a class root's `prototype` is described as a class node's is.
-		if (prop === "prototype") {
-			const held = Reflect.getOwnPropertyDescriptor(target, prop);
-			if (
-				desc &&
-				"value" in desc &&
-				desc.configurable === false &&
-				desc.writable === true &&
-				WeakMapMethods.has(OWN_RUNTIME_SELVES, target)
-			) {
-				if (!held && Reflect.isExtensible(target)) {
-					Reflect.defineProperty(target, prop, {
-						__proto__: null,
-						value: undefined,
-						writable: true,
-						enumerable: false,
-						configurable: false
-					});
-				}
-				if (Reflect.getOwnPropertyDescriptor(target, prop)?.configurable === false) return desc;
-			} else if (!desc && held && held.configurable === false) return held;
+		if (prop === "prototype" && holdsSelfPrototypeFixed(target)) {
+			const described = describeFixedPrototype(target, isFixedPrototype(desc), () => desc?.value);
+			if (described !== null) return described;
 		}
 		// If the property exists, return a descriptor that's always configurable
 		// to avoid proxy invariant violations (since the proxy target is an empty object)
@@ -219,7 +209,9 @@ const selfTraps = {
 		return Reflect.deleteProperty(selfFor(target, getCurrentRuntime()), prop);
 	},
 	defineProperty(target, prop, descriptor) {
-		return Reflect.defineProperty(selfFor(target, getCurrentRuntime()), prop, descriptor);
+		// The runtime's `self` decides, its write check first; what this form's own target can't stand for stays refused.
+		const made = Reflect.defineProperty(selfFor(target, getCurrentRuntime()), prop, descriptor);
+		return made && !refusesPrototypeDefinition(target, prop, descriptor);
 	},
 	setPrototypeOf(target, proto) {
 		return Reflect.setPrototypeOf(selfFor(target, getCurrentRuntime()), proto);
@@ -318,7 +310,10 @@ const callableSelfTraps = {
  */
 function makeCallableSelf(own = true) {
 	const target = runtime_selfShell(FunctionMethods.bind(function () {}));
-	if (own) WeakMapMethods.set(OWN_RUNTIME_SELVES, target, new Map());
+	if (own) {
+		WeakMapMethods.set(OWN_RUNTIME_SELVES, target, new Map());
+		selfFormTarget(target);
+	}
 	return markSlothletProxy(delegateFront(target, callableSelfTraps, activeSelf));
 }
 

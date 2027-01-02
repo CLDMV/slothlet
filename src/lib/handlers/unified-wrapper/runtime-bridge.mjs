@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-18T23:41:02-08:00 (1797666062)
+ *	@Last modified time: 2026-12-25T10:01:03-08:00 (1798221663)
  *	-----
  *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -37,7 +37,6 @@ import {
 	SetMethods,
 	String,
 	concatLists,
-	WeakSet,
 	WeakSetMethods,
 	WeakMapMethods,
 	ArrayMethods,
@@ -49,6 +48,16 @@ import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { segmentsOf } from "#helpers/segments";
 import { identityCeilings } from "#handlers/trusted-root";
 import { isBoxedPrimitive } from "#helpers/clone-context";
+import { tryRead } from "#helpers/described-member";
+import {
+	describeFixedPrototype,
+	holdsOwnPrototypeFixed,
+	holdsPrototypeFixed,
+	holdsSelfPrototypeFixed,
+	isFixedPrototype,
+	refusesPrototypeDefinition,
+	selfFormTarget
+} from "#helpers/fixed-prototype";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -290,13 +299,6 @@ function assertFrameworkRootChange(slothlet, prop) {
 }
 
 /**
- * The targets of the callable `self` forms made for one instance's files: only these hold a function root's `prototype` fixed.
- * @type {WeakSet<Function>}
- * @private
- */
-const OWN_TARGETS = new WeakSet();
-
-/**
  * Build a runtime's `self` (both forms) and `context`, and register them for reads made while no call runs (#726).
  * @param {object} contextManager - The runtime's context manager.
  * @param {RuntimeAccess} runtime - How the runtime reads its stores.
@@ -357,9 +359,7 @@ function runtimeTraps(contextManager, runtime) {
 		if (!root) return [];
 		const keys = Reflect.ownKeys(root);
 		// A `prototype` the target holds fixed is listed whatever the root is now (proxy invariant).
-		if (Reflect.getOwnPropertyDescriptor(target, "prototype")?.configurable === false && !ArrayMethods.includes(keys, "prototype")) {
-			listPush(keys, "prototype");
-		}
+		if (holdsPrototypeFixed(target) && !ArrayMethods.includes(keys, "prototype")) listPush(keys, "prototype");
 		return keys;
 	};
 
@@ -368,39 +368,30 @@ function runtimeTraps(contextManager, runtime) {
 	 * @param {*} root - The api root the reader reads, or nothing.
 	 * @param {object} target - The target of the trap.
 	 * @param {PropertyKey} prop - The member.
+	 * @param {{value: *, refusal: Error|null}|null} [taken=null] - The reader's read of the `prototype`, where this `self`
+	 *   describes it from that read.
+	 * @param {*} [own] - The reader's own root, which says whether it holds the `prototype` fixed.
 	 * @returns {PropertyDescriptor|undefined} The description.
 	 */
-	const describeOwn = (root, target, prop) => {
+	const describeOwn = (root, target, prop, taken = null, own = undefined) => {
 		if (!root) return undefined;
+		const answer = () => {
+			if (taken.refusal !== null) throw taken.refusal;
+			return taken.value;
+		};
+		// Once the target holds the `prototype` fixed, the root is not asked how it holds it: only the reader's read counts.
+		if (taken !== null && holdsPrototypeFixed(target)) return describeFixedPrototype(target, true, answer);
 		const desc = Reflect.getOwnPropertyDescriptor(root, prop);
 		// A function root's `prototype` (writable, not configurable) is described so through a `self` made for one instance:
 		// its target holds it fixed from the first description, as the root's own does (#1656). The value is never read from
-		// the target. The `self` the host and other code share is never given one, and a class root's `prototype`, which is
-		// one value for no two readers, is described as a class node describes it.
-		if (
-			prop === "prototype" &&
-			desc &&
-			"value" in desc &&
-			desc.configurable === false &&
-			desc.writable === true &&
-			WeakSetMethods.has(OWN_TARGETS, target)
-		) {
-			const value = selfMember(prop, desc.value);
-			if (!Reflect.getOwnPropertyDescriptor(target, prop) && Reflect.isExtensible(target)) {
-				Reflect.defineProperty(target, prop, {
-					__proto__: null,
-					value: undefined,
-					writable: true,
-					enumerable: false,
-					configurable: false
-				});
-			}
-			if (Reflect.getOwnPropertyDescriptor(target, prop)?.configurable === false) return { __proto__: null, ...desc, value };
-		}
-		// A fixed `prototype` the target holds stays described when the root is another kind after a reload.
-		if (!desc && prop === "prototype") {
-			const held = Reflect.getOwnPropertyDescriptor(target, prop);
-			if (held && held.configurable === false) return held;
+		// the target: it is the one the reader's `get` of the member reads, from the same read (`taken`). The `self` the host
+		// and other code share is never given one, and a class root's `prototype`, which is one value for no two readers, is
+		// described as a class node describes it.
+		if (taken !== null) {
+			// Code a file started while it loaded has no instance on its store: the root it reads is the instance's own.
+			const fixed = own === undefined || own === root ? isFixedPrototype(desc) : holdsOwnPrototypeFixed(own);
+			const described = describeFixedPrototype(target, fixed, answer);
+			if (described !== null) return described;
 		}
 		// If the property exists on root, return a descriptor that's always configurable
 		// to avoid proxy invariant violations (since the proxy target is an empty object)
@@ -412,21 +403,70 @@ function runtimeTraps(contextManager, runtime) {
 		return undefined;
 	};
 
+	// The read of a member of `self` for whoever reads it: what the `get` trap answers, and the value a description
+	// of the member holds, so the two are one read for the same reader (#1739) - in a run the description is the
+	// run's own, as the reader's `get` of the member is. Null when no reader stands for the read.
+	const memberRead = (prop) => {
+		const { ctx, resolved, read } = asDefiner(prop);
+		if (read) return { value: read.value, ctx };
+		if (!ctx) return null;
+		return { value: selfMember(prop, ctx.self[prop], resolved), ctx };
+	};
+
+	/**
+	 * The one reader of the root's fixed `prototype` (#1739): the reader is worked out once and the value is read
+	 * once, and the value and the description both come from that one read. The `get` trap answers the value - a
+	 * refusal by the read is the read's own; the `getOwnPropertyDescriptor` trap answers the description - a refusal
+	 * by that one read is the withheld form, never a throw (docs/PERMISSIONS.md line 322). Nothing is kept between
+	 * two reads. A read that needs no description builds none: only the caller that answers with one asks for it.
+	 * @param {object} target - The target of the trap.
+	 * @param {boolean} describe - Whether the description is built from the read.
+	 * @returns {{value: *, refusal: Error|null, described: *}|null} What the one read answered, or its refusal, and the
+	 *   description. Null when no reader stands for the read.
+	 */
+	const prototypeMember = (target, describe) => {
+		let taken = null;
+		// A read made as the definer's (a module running as its definer in a flow, or outside any): the value is read
+		// here, in that execution, and the description is built from it in the same one.
+		const { ctx, resolved, read } = asDefiner(
+			"prototype",
+			describe
+				? (definerSelf) => {
+						taken = tryRead(() => definerSelf["prototype"]);
+						return describeOwn(current(null)?.self, target, "prototype", taken, current(null)?.slothlet?.boundApi);
+					}
+				: null
+		);
+		if (read) return describe ? { ...taken, described: read.value } : { value: read.value, refusal: null, described: undefined };
+		if (!ctx) return null;
+		taken = tryRead(() => selfMember("prototype", ctx.self["prototype"], resolved));
+		return { ...taken, described: describe ? describeOwn(ctx.self, target, "prototype", taken, ctx.slothlet?.boundApi) : undefined };
+	};
+
 	const selfTraps = {
 		get(_, prop) {
 			// The binder an instance's file is given its own `self` through (#803), answered whoever reads it.
 			if (prop === bindKey) return bind;
-			const { ctx, resolved, read } = asDefiner(prop);
-			if (read) return read.value;
-			if (!ctx) {
+			// The root's fixed `prototype` is read through the one reader, so the value and the description are one
+			// read for the same reader (#1739). A read needs no description: none is built for it.
+			if (prop === "prototype" && holdsSelfPrototypeFixed(_)) {
+				const held = prototypeMember(_, false);
+				if (held === null) {
+					refuseUnknown(prop);
+					throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
+				}
+				if (held.refusal !== null) throw held.refusal;
+				return held.value;
+			}
+			const got = memberRead(prop);
+			if (got === null) {
 				refuseUnknown(prop);
 				throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 			}
-			const value = ctx.self[prop];
 			// An object root with no `toJSON` of its own serializes as `api` does for the host, less what the reader is
 			// refused, which is left out rather than thrown for (#803).
-			if (prop === "toJSON" && value === undefined && typeof ctx.self !== "function") return selfToJSON;
-			return selfMember(prop, value, resolved);
+			if (prop === "toJSON" && got.value === undefined && typeof got.ctx.self !== "function") return selfToJSON;
+			return got.value;
 		},
 		ownKeys(target) {
 			// Read as its definer, the keys are made of the definer's own `self` the same way: `target` is this trap's.
@@ -441,6 +481,15 @@ function runtimeTraps(contextManager, runtime) {
 			return prop in ctx.self;
 		},
 		getOwnPropertyDescriptor(target, prop) {
+			// The description of the root's fixed `prototype` and the `get` trap's value are one read for the same
+			// reader (#1739): the one reader works the reader out once and reads the value once, and both come from it.
+			// A refusal by that one read is the withheld form here, never a throw (docs/PERMISSIONS.md line 322). No
+			// other member is read here: describing one reads nothing, as describing an accessor of a plain object runs nothing - a listing never runs a root getter,
+			// and a denied member is listed, not thrown for.
+			if (prop === "prototype" && holdsSelfPrototypeFixed(target)) {
+				const held = prototypeMember(target, true);
+				return held === null ? undefined : held.described;
+			}
 			const { ctx, read } = asDefiner(prop, () => describeOwn(current(null)?.self, target, prop));
 			if (read) return read.value;
 			return describeOwn(ctx?.self, target, prop);
@@ -455,13 +504,24 @@ function runtimeTraps(contextManager, runtime) {
 			}
 			return Reflect.deleteProperty(selfChangeTarget(ctx, prop), prop);
 		},
-		defineProperty(_, prop, descriptor) {
-			const { ctx, read } = asDefiner(prop, (self) => Reflect.defineProperty(self, prop, descriptor), false);
+		defineProperty(own, prop, descriptor) {
+			// A definition the fixed form can't stand for is refused after the write check, which answers a denied writer first (#1739).
+			const refused = refusesPrototypeDefinition(own, prop, descriptor);
+			const { ctx, read } = asDefiner(
+				prop,
+				(self) => {
+					if (!refused) return Reflect.defineProperty(self, prop, descriptor);
+					selfChangeTarget(current(null), prop);
+					return false;
+				},
+				false
+			);
 			if (read) return read.value;
 			if (!ctx) {
 				throw new SlothletError("CONTEXT_NOT_ACTIVE_SELF", {});
 			}
 			const target = selfChangeTarget(ctx, prop);
+			if (refused) return false;
 			// A member `self` reported fixed would have to be fixed on that shared object: such a definition is refused.
 			if (descriptor.configurable === false) return false;
 			if ("value" in descriptor) descriptor = { __proto__: null, ...descriptor, value: unwrapSelfView(descriptor.value) };
@@ -597,7 +657,7 @@ function runtimeTraps(contextManager, runtime) {
 	// their own, so a `prototype` pinned on one target never reaches the `self` of another instance.
 	const makeCallable = () => {
 		const target = FunctionMethods.bind(function () {});
-		WeakSetMethods.add(OWN_TARGETS, target);
+		selfFormTarget(target);
 		return delegateFront(target, callableTraps, runningSelf);
 	};
 	// The one the host's code and every file no instance owns is given: it holds nothing fixed.

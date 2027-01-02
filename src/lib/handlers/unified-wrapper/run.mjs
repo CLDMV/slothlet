@@ -30,6 +30,8 @@ import { handOn, markPromiseView, ownReaction, ownThen } from "#helpers/promise-
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 import { isCompositionLayer, layerMethodOriginal, layerUnderlying } from "#helpers/composition";
+import { describeForReader } from "#helpers/described-member";
+import { describeFixedPrototype, holdsOwnPrototypeFixed, refusesPrototypeDefinition } from "#helpers/fixed-prototype";
 import { isFrameworkMemberName, isFrameworkReservedKey } from "#helpers/reserved-keys";
 import { absorbsFrameworkName, internals as frameworkInternalsInternals, isFrameworkInternal } from "#handlers/framework-internals";
 import { failureRecord, rememberFailure, rememberedFailure, unwrapThrown } from "#handlers/hook-manager";
@@ -156,7 +158,8 @@ let trustedRootOwn,
 	holdsDataKind,
 	assertOwnedWrite,
 	assertOwnedWriteAt,
-	rulesShared,
+	askProxyOnce,
+	isProxyMember,
 	enforceCallAtPath,
 	nodeWrapperOf,
 	nodeOpen,
@@ -192,6 +195,8 @@ let trustedRootOwn,
 	isModuleProxy,
 	isModuleStandIn,
 	rootGate,
+	rootFunctionAnswer,
+	isRootFunctionAnswer,
 	sameLookup,
 	FRAMEWORK_MEMBERS,
 	registerFrameworkMember,
@@ -667,10 +672,12 @@ function ambientRecord(slothlet) {
  * @param {object} slothlet - The instance.
  * @param {string[]} parts - The api path the view stands at.
  * @param {*} [standsFor] - The value the view stands for, when the path alone does not name it.
+ * @param {boolean} [half=false] - Whether that value is the getter or setter of the member at the path, taken from its
+ *   description: only reading the member tells whether the reader may have what it answers.
  * @returns {object|null} The run's `self` view at the path, or null.
  * @internal
  */
-function runSelfAt(slothlet, parts, standsFor = undefined) {
+function runSelfAt(slothlet, parts, standsFor = undefined, half = false) {
 	// A view the run's `self` itself reads through answers as it reads: its own access decides for its run, and an
 	// access one of these delegations is making answers plainly, as the run's views answer for their run (see
 	// {@link runSelfDelegated}).
@@ -707,12 +714,11 @@ function runSelfAt(slothlet, parts, standsFor = undefined) {
 			// A member of a module's own Proxy is read live from the Proxy and keeps nothing of a run's (#2093): the run's `self`
 			// answers it as the node does, and resolving the path here would read the member once more. A member the node holds
 			// itself (an `api.add()` mount, a named export beside a Proxy default) is the run's as on any node.
-			const fronting = nodeWrapperOf(unwrapSelfView(at));
-			const impl = fronting?.____slothletInternal?.impl;
-			if (moduleProxyRoute(impl, null) !== null && moduleProxyRoute(impl, parts[index]) !== null && !hasOwn(fronting, parts[index])) {
-				// The gate a read of the member passes there (#632), without the read: what the rules refuse of the node is
-				// refused through a member captured before the run as well.
-				fronting.___runAccessor(() => undefined, undefined, [], true);
+			// A getter or setter in hand says nothing of what the member answers, so there the member is read.
+			const fronting = half ? null : nodeWrapperOf(unwrapSelfView(at));
+			if (fronting !== null && isProxyMember(fronting, parts[index])) {
+				// What the rules refuse of the node is refused through a member captured before the run as well (#632).
+				fronting.___assertProxyCall({ __proto__: null, member: parts[index] });
 				return null;
 			}
 			at = at[parts[index]];
@@ -4759,6 +4765,17 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		};
 		let syncing = false;
 		/**
+		 * Put a member on the shell a closing closes: one the shell holds fixed already (a function root's `prototype`, a
+		 * member the run fixed) stays fixed, and takes the value and the attributes a fixed member can take.
+		 * @param {string|symbol} prop - The member.
+		 * @param {object} described - Its descriptor.
+		 * @returns {void}
+		 */
+		const holdOnShell = (prop, described) => {
+			const fixed = Reflect.getOwnPropertyDescriptor(shell, prop)?.configurable === false;
+			Reflect.defineProperty(shell, prop, fixed ? { __proto__: null, ...described, configurable: false } : described);
+		};
+		/**
 		 * Give this view what the view that closed the node holds (see closedAt): its members, prototype and closing.
 		 * @param {object|Function} other - The view that closed the node.
 		 * @returns {void}
@@ -4772,7 +4789,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (!SetMethods.has(held, mine[index])) Reflect.deleteProperty(shell, mine[index]);
 				for (let index = 0; index < keys.length; index++) {
 					const described = Reflect.getOwnPropertyDescriptor(other, keys[index]);
-					if (described !== undefined) Reflect.defineProperty(shell, keys[index], { __proto__: null, ...described });
+					if (described !== undefined) holdOnShell(keys[index], described);
 				}
 				if (Reflect.isExtensible(shell)) Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(other));
 				Reflect.preventExtensions(shell);
@@ -4798,7 +4815,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					if (described === undefined) continue;
 					const given = { __proto__: null, ...described };
 					if ("value" in given) given.value = forkedHandOut(keys[index], given.value);
-					Reflect.defineProperty(shell, keys[index], given);
+					holdOnShell(keys[index], given);
 				}
 				if (Reflect.isExtensible(shell)) {
 					Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(view));
@@ -4916,7 +4933,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				for (let index = 0; index < keys.length; index++) {
 					const held = memberForShell(keys[index]);
 					if (held !== undefined) {
-						Reflect.defineProperty(shell, keys[index], held);
+						holdOnShell(keys[index], held);
 						continue;
 					}
 					// A member neither the content's sources nor the run's answer is none of the value's when it is the
@@ -4924,7 +4941,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					// does not (#1166).
 					if (!runHeld(keys[index]) && (keys[index] === INSPECT_KEY || isFrameworkReservedKey(keys[index]))) continue;
 					const described = Reflect.getOwnPropertyDescriptor(view, keys[index]);
-					if (described !== undefined) Reflect.defineProperty(shell, keys[index], described);
+					if (described !== undefined) holdOnShell(keys[index], described);
 				}
 				Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(view));
 			} finally {
@@ -5657,6 +5674,8 @@ function makeRunSelf(slothlet, parentSelf, record) {
 						return handOut(prop, value, local);
 					}
 				} else if ("value" in held && held.value !== Reflect.getOwnPropertyDescriptor(slothlet.api, prop)?.value) {
+					// The function's own `prototype`, held when the run started, is checked and handed out as the root does it.
+					if (isRootFunctionAnswer(slothlet, prop, held)) return handOut(prop, rootFunctionAnswer(slothlet, prop, held.value, held), local);
 					enforceRead(rootGate(slothlet), prop, unwrapSelfView(held.value));
 					const saved = savedMember(prop, held.value);
 					return handOut(prop, saved !== held.value ? saved : selfView(held.value), local);
@@ -5809,6 +5828,20 @@ function makeRunSelf(slothlet, parentSelf, record) {
 			return handOut(prop, value, local);
 		};
 		/**
+		 * Read a member as the view's `get` hands it out now: through the run's own tree once it has one.
+		 * @param {string|symbol} prop - The member.
+		 * @returns {*} The value.
+		 */
+		const readNow = (prop) => (forked() ? Reflect.get(view, prop) : readMember(prop, view));
+		/**
+		 * Describe a data member by the reader's own read of it (see {@link describeForReader}).
+		 * @param {string|symbol} prop - The member.
+		 * @param {PropertyDescriptor} shape - Its attributes, for a member the shell does not hold fixed.
+		 * @param {function(): *} [read] - The read, where the value is already in hand.
+		 * @returns {PropertyDescriptor|undefined} The description.
+		 */
+		const describeRead = (prop, shape, read = () => readNow(prop)) => describeForReader(shell, prop, shape, read);
+		/**
 		 * Bring a change the run made through a view the content's closing closed onto the shell, whose members the view
 		 * answers (see `change`): the value a write or a definition left, a member a deletion removed. A member the content
 		 * holds fixed takes the value the change left, its attributes staying the content's; one the run holds takes the
@@ -5864,7 +5897,12 @@ function makeRunSelf(slothlet, parentSelf, record) {
 		 */
 		const fixOnShell = (prop, descriptor, before) => {
 			const have = Reflect.getOwnPropertyDescriptor(shell, prop);
-			if (have !== undefined && !have.configurable) return;
+			if (have !== undefined && !have.configurable) {
+				// One held writable takes a definition that makes it read-only, with the value the definition left it.
+				if (have.writable === true && descriptor.writable === false)
+					Reflect.defineProperty(shell, prop, { __proto__: null, value: readNow(prop), writable: false });
+				return;
+			}
 			const enumerable = "enumerable" in descriptor ? descriptor.enumerable === true : (before?.enumerable ?? false);
 			if ("get" in descriptor || "set" in descriptor) {
 				Reflect.defineProperty(shell, prop, {
@@ -6921,15 +6959,26 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							// A member the run fixed (`configurable: false`, held on the shell) takes only a definition an object would take
 							// there: a refused one changes nothing, so the view and what it reports stay as they were (#936).
 							if (!closed() && !fixedTakes(prop, descriptor)) return false;
+							// The root's `prototype`, fixed on the shell, also refuses what that fixed form can't stand for, as the other
+							// forms of `self` do (#1739). In a tree of the run's own it is that tree's, which takes what a function takes.
+							if (!closed() && atRoot && !forked() && refusesPrototypeDefinition(shell, prop, descriptor)) return false;
 							// A value the run holds as its own (the run's copy of a built-in) is defined as it is: the definition
 							// is the run's own, and nothing of it reaches the instance — a member the node holds fixed with a
 							// value that stands for what it holds is answered by the first block above.
 							const fixing = descriptor !== null && typeof descriptor === "object" && descriptor.configurable === false && !closed();
 							const before = fixing ? shownBefore(prop) : undefined;
+							// One a tree of the run's own holds fixed is made read-only with the value it has: a definer that may not read it
+							// is refused, before anything changes.
+							const readOnly =
+								!closed() &&
+								forked() &&
+								descriptor?.writable === false &&
+								Reflect.getOwnPropertyDescriptor(shell, prop)?.configurable === false;
+							if (readOnly && !("value" in descriptor)) descriptor = { __proto__: null, ...descriptor, value: readNow(prop) };
 							const made = change("define", prop, descriptor);
 							// A definition that fixes the member (`configurable: false`) is on the shell too, the target the proxy's
 							// invariants are checked against: the view reports a fixed member only when its target holds it (#936).
-							if (made && fixing) fixOnShell(prop, descriptor, before);
+							if (made && (fixing || readOnly)) fixOnShell(prop, descriptor, before);
 							return made;
 						},
 						deleteProperty(_t, prop) {
@@ -7039,10 +7088,23 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							const fixed = Reflect.getOwnPropertyDescriptor(shell, prop);
 							// An array's `length` is fixed on the shell (an array's own is never configurable) and holds the length read.
 							if (arrayView && prop === "length" && fixed) return { __proto__: null, ...fixed, value: Reflect.get(view, "length") };
-							// A member the run fixed writable holds its value as the view reads it now (see fixOnShell).
-							if (fixed && !fixed.configurable && fixed.writable === true && "value" in fixed && !arrayView)
-								return { __proto__: null, ...fixed, value: readMember(prop, view) };
-							if (fixed && !fixed.configurable) return fixed;
+							// A member the shell holds fixed is every reader's: each is answered by its own read of it (see fixOnShell).
+							if (fixed && !fixed.configurable) return describeRead(prop, fixed);
+							// The function root's own `prototype` is described as the plain function's, through the run's `self` as through the
+							// api: fixed on the shell, its value the one the run reads, withheld from a reader refused it (#1739). One the run
+							// made read-only before anything described it is described as the run holds it.
+							if (
+								atRoot &&
+								prop === "prototype" &&
+								holdsOwnPrototypeFixed(slothlet.boundApi) &&
+								own(prop)?.descriptor?.writable !== false
+							) {
+								const began = rootVersion();
+								if (began === null || Objects.hasOwn(began, prop)) {
+									const described = describeFixedPrototype(shell, true, () => readNow(prop));
+									if (described !== null) return described;
+								}
+							}
 							if (!forked()) {
 								const copy = arrayCopy();
 								if (copyAnswers(copy, prop)) {
@@ -7068,13 +7130,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									if (held === undefined) {
 										if (Objects.hasOwn(slothlet.api, prop)) return undefined;
 									} else if ("value" in held) {
-										return {
-											__proto__: null,
-											value: readMember(prop, view),
-											writable: held.writable !== false,
-											enumerable: held.enumerable === true,
-											configurable: true
-										};
+										return describeRead(prop, { __proto__: null, writable: held.writable !== false, enumerable: held.enumerable === true });
 									} else return { __proto__: null, ...held, configurable: true };
 								}
 								const version = snapshotOf();
@@ -7086,21 +7142,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 										const { get, set, enumerable } = held.accessor;
 										return { __proto__: null, get, set, enumerable, configurable: true };
 									} else if (!held.live) {
-										// A member the reader may not read is not described, as the node does not describe it.
-										let read;
-										try {
-											read = readMember(prop, view);
-										} catch (error) {
-											if (error?.code === "PERMISSION_DENIED") return undefined;
-											throw error;
-										}
-										return {
-											__proto__: null,
-											value: read,
-											writable: held.writable,
-											enumerable: held.enumerable,
-											configurable: true
-										};
+										return describeRead(prop, { __proto__: null, writable: held.writable, enumerable: held.enumerable });
 									}
 								}
 							}
@@ -7114,35 +7156,28 @@ function makeRunSelf(slothlet, parentSelf, record) {
 							const forward = nodeWrapperOf(instanceNodeOf(node));
 							let desc;
 							if (WeakMapMethods.has(RUN_OF_VIEW, node)) desc = readThroughOuter(() => Reflect.getOwnPropertyDescriptor(node, prop));
-							else if (forward === null) desc = Reflect.getOwnPropertyDescriptor(node, prop);
-							else {
-								const previous = rulesShared.proxyAsk;
-								rulesShared.proxyAsk = { key: forward, prop };
-								try {
-									desc = Reflect.getOwnPropertyDescriptor(node, prop);
-								} finally {
-									rulesShared.proxyAsk = previous;
-								}
-							}
+							else desc = askProxyOnce(forward, prop, () => Reflect.getOwnPropertyDescriptor(node, prop));
 							if (!desc) {
 								// A namespace only the run wrote below the node (`self["ns.child"] = …`) is a member it lists, as it reads it.
 								if (!forked() && below(prop))
 									return { __proto__: null, value: readMember(prop, view), writable: true, enumerable: true, configurable: true };
 								return undefined;
 							}
-							// What the ask hands out as the member's value: for a node fronting a module's own Proxy, the value the
-							// descriptor answered, handed out as a read hands it, after the call gate a read of the member passes
-							// (#632) - the member is read through no trap again (#2093); for any other node, the member as a read
-							// of the view answers it.
-							const descriptorValue = () =>
+							// What the ask hands out as the member's value. A member a module's own Proxy answers is not read again
+							// (#2093): the value it described is handed out as a read hands it, once the reader may call the node, which
+							// a read of the member asks (#632) and a description answers for the whole of. A member that is the node itself
+							// is this view, as reading it gives. Any other member (one the node holds itself, any other node's) is
+							// described by the reader's read of it.
+							const nested = WeakMapMethods.has(RUN_OF_VIEW, node);
+							const inHand =
 								forward !== null &&
-								!hasOwn(forward, prop) &&
-								!Arrays.isArray(forward.____slothletInternal?.impl) &&
-								moduleProxyRoute(forward.____slothletInternal?.impl, null) !== null
-									? (forward.___runAccessor(() => undefined, undefined, [], true), handMember(prop, desc.value))
-									: WeakMapMethods.has(RUN_OF_VIEW, node)
-										? handMember(prop, desc.value)
-										: readMember(prop, view);
+								(nested
+									? moduleProxyRoute(forward.____slothletInternal.impl, null) !== null
+									: isProxyMember(forward, prop) && !Arrays.isArray(forward.____slothletInternal.impl));
+							if (inHand && !nested) forward.___assertProxyCall({ __proto__: null, member: prop });
+							const described = inHand
+								? () => (nodeWrapperOf(instanceNodeOf(desc.value)) === forward ? view : handMember(prop, desc.value))
+								: undefined;
 							// A member the node holds non-configurable is described so by the view too: the view's shell holds it fixed, the
 							// target the proxy's invariants are checked against.
 							if (
@@ -7153,39 +7188,13 @@ function makeRunSelf(slothlet, parentSelf, record) {
 								// could not take it back off the shell).
 								!("value" in desc && desc.value !== null && (typeof desc.value === "object" || typeof desc.value === "function"))
 							) {
-								const present = Reflect.getOwnPropertyDescriptor(shell, prop);
-								if (present === undefined || present.configurable) {
-									Reflect.defineProperty(
-										shell,
-										prop,
-										"value" in desc
-											? {
-													__proto__: null,
-													value: descriptorValue(),
-													writable: desc.writable,
-													enumerable: desc.enumerable,
-													configurable: false
-												}
-											: { __proto__: null, get: desc.get, set: desc.set, enumerable: desc.enumerable, configurable: false }
-									);
-								}
-								const heldFixed = Reflect.getOwnPropertyDescriptor(shell, prop);
-								if (heldFixed !== undefined && !heldFixed.configurable)
-									return heldFixed.writable === true && "value" in heldFixed
-										? {
-												__proto__: null,
-												...heldFixed,
-												value: descriptorValue()
-											}
-										: heldFixed;
+								if ("value" in desc) return describeRead(prop, desc, described);
+								const accessor = { __proto__: null, get: desc.get, set: desc.set, enumerable: desc.enumerable, configurable: false };
+								if (Reflect.defineProperty(shell, prop, accessor)) return accessor;
 							}
 							if (!("value" in desc)) return { __proto__: null, ...desc, configurable: true };
-							return {
-								__proto__: null,
-								...desc,
-								value: forked() ? forkedHandOut(prop, desc.value) : descriptorValue(),
-								configurable: true
-							};
+							if (forked()) return { __proto__: null, ...desc, value: forkedHandOut(prop, desc.value), configurable: true };
+							return describeRead(prop, { __proto__: null, writable: desc.writable, enumerable: desc.enumerable }, described);
 						},
 						getPrototypeOf() {
 							if (closed()) return Reflect.getPrototypeOf(shell);
@@ -7248,7 +7257,7 @@ function makeRunSelf(slothlet, parentSelf, record) {
 									(keys[index] === INSPECT_KEY || isFrameworkReservedKey(keys[index]))
 								)
 									continue;
-								if (described) Reflect.defineProperty(shell, keys[index], held ?? { __proto__: null, ...described, configurable: true });
+								if (described) holdOnShell(keys[index], held ?? { __proto__: null, ...described, configurable: true });
 							}
 							Reflect.setPrototypeOf(shell, Reflect.getPrototypeOf(view));
 							dropInspectKey();
@@ -8334,7 +8343,8 @@ export function RunLayer(Base) {
 					FRAMEWORK_WRITES = methods.rules.FRAMEWORK_WRITES;
 					assertOwnedWrite = methods.rules.assertOwnedWrite;
 					assertOwnedWriteAt = methods.rules.assertOwnedWriteAt;
-					rulesShared = methods.rules.rulesShared;
+					askProxyOnce = methods.rules.askProxyOnce;
+					isProxyMember = methods.rules.isProxyMember;
 					enforceCallAtPath = methods.rules.enforceCallAtPath;
 					readOnBehalf = methods.read.onBehalf;
 					gateDecision = methods.read.gateDecision;
@@ -8370,6 +8380,8 @@ export function RunLayer(Base) {
 					isModuleProxy = methods.is.moduleProxy;
 					isModuleStandIn = methods.is.moduleStandIn;
 					rootGate = methods.root.gate;
+					rootFunctionAnswer = methods.root.functionAnswer;
+					isRootFunctionAnswer = methods.is.rootFunctionAnswer;
 					sameLookup = methods.nodes.sameLookup;
 					FRAMEWORK_MEMBERS = methods.views.FRAMEWORK_MEMBERS;
 					registerFrameworkMember = methods.rules.registerFrameworkMember;

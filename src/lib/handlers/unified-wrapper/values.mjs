@@ -138,6 +138,7 @@ const { recordSharedExports } = sharedValuesInternals("lib/handlers/unified-wrap
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { codeLabel, dataName, isLanguageNameDescriptor } from "#helpers/builtin-forms";
+import { NO_OPTIONS } from "#helpers/described-member";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -2934,16 +2935,16 @@ function answersWithModuleCode(value) {
  * @param {{wrapper: object, reader: object}|null} [kept] - The access a node a module kept is making (see
  *   {@link resolveEnforcedCaller}).
  * @param {object|null} [access=null] - The access the read is part of (see {@link beginAccess}).
- * @param {boolean} [listing=false] - Whether the key is being listed (`ownKeys`): a getter is withheld from a listing
+ * @param {object} [asked] - What is asked of the key.
+ * @param {boolean} [asked.listing=false] - Whether it is being listed (`ownKeys`): a getter is withheld from a listing
  *   too, while its description is still given.
- * @param {PropertyDescriptor|null|undefined} [descriptor] - The descriptor the caller already asked the impl for, when
- *   it did (the node's descriptor trap shares its one ask with this check, #2093): taken instead of asking the impl
- *   again. `null` is an answer of the impl's (it holds no descriptor of its own there) and falls through to the
- *   wrapper's, as an undefined one does.
+ * @param {PropertyDescriptor|null} [asked.descriptor] - The impl's descriptor of it where the caller has asked for it
+ *   already (#2093), so the impl is not asked again: null where the impl holds none.
+ * @param {string} [asked.path] - The path the rules are asked about, where it is not the node's own path of the key.
  * @returns {boolean} True when the key must be withheld.
  * @private
  */
-function isReadRedacted(wrapper, prop, kept = null, access = null, listing = false, descriptor) {
+function isReadRedacted(wrapper, prop, kept = null, access = null, { listing = false, descriptor, path } = NO_OPTIONS) {
 	const pm = wrapper.____slothlet.handlers?.permissionManager;
 	if (!pm || !pm.isEnabled() || !pm.isReadGatingEnabled()) return false;
 	// A function's own `name` and `length` are never withheld (see isBuiltinFunctionMember).
@@ -2967,7 +2968,7 @@ function isReadRedacted(wrapper, prop, kept = null, access = null, listing = fal
 	// A lazy folder that has not loaded holds nothing yet, and is no data: it is listed and described as the folder it
 	// is once loaded, whatever the rules on its path say. What it holds is gated when it is read.
 	if ("value" in desc && isUnloadedLazyNode(desc.value)) return false;
-	const targetPath = memberPathOf(wrapper, prop);
+	const targetPath = path ?? memberPathOf(wrapper, prop);
 	// An object member the rules leave the reader nothing of is listed no more than a value it may not read is.
 	if (listing && "value" in desc && typeof prop === "string") {
 		const member = unwrapLeafValue(desc.value);
@@ -3015,12 +3016,16 @@ const ROOT_FUNCTION_ANSWERS = setFrom(["prototype", "toString", "name", "length"
  * function, and holds no api member by that name (a member the root's file exports under it is an ordinary member).
  * @param {object} slothlet - The instance.
  * @param {string|symbol} prop - The key.
+ * @param {PropertyDescriptor} [held] - What the root held there when a run started; what it holds now when left out.
  * @returns {boolean} True when it is.
  * @private
  */
-function isRootFunctionAnswer(slothlet, prop) {
+function isRootFunctionAnswer(slothlet, prop, held) {
 	if (typeof slothlet.api !== "function" || !SetMethods.has(ROOT_FUNCTION_ANSWERS, prop)) return false;
-	return !Objects.getOwnPropertyDescriptor(slothlet.api, prop)?.enumerable;
+	if (held === undefined) held = Objects.getOwnPropertyDescriptor(slothlet.api, prop);
+	// An object the host put there is held as an api node, which is a member, though the key stays non-enumerable: a
+	// description must not record it as the function's own `prototype` (#1739).
+	return !held?.enumerable && resolveWrapper(held?.value) === null;
 }
 
 /**

@@ -75,6 +75,7 @@ import { INSTANCE_FIELD } from "#helpers/flow-stores";
 import { anyRunOpen, isRawRunView } from "#helpers/run-snapshot";
 import { inheritsBuiltin } from "#helpers/builtin-forms";
 import { internals as capabilityContextInternals } from "#helpers/capability-context";
+import { NO_OPTIONS } from "#helpers/described-member";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
 // stands the pinned comparison down for the whole run (#1756).
@@ -125,6 +126,7 @@ let trustedRootOwn,
 	isSlothletValue,
 	isModuleProxy,
 	moduleProxyRoute,
+	NODE_TARGETS,
 	isBuiltinFunction,
 	makerOf,
 	runAsMaker,
@@ -933,6 +935,44 @@ function takeProxyAsk(wrapper, prop) {
 }
 
 /**
+ * Make a view's own descriptor ask of a node, marked so the node forwards it to a module's own Proxy once (see
+ * `rulesShared.proxyAsk`).
+ * @template T
+ * @param {object|null} key - The wrapper of the node asked, or null for an ask that needs no mark.
+ * @param {string|symbol} prop - The member described.
+ * @param {function(): T} ask - The ask.
+ * @returns {T} What it answered.
+ * @private
+ */
+function askProxyOnce(key, prop, ask) {
+	if (key === null) return ask();
+	const previous = rulesShared.proxyAsk;
+	rulesShared.proxyAsk = { key, prop };
+	try {
+		return ask();
+	} finally {
+		rulesShared.proxyAsk = previous;
+	}
+}
+
+/**
+ * Whether a node answers a member by asking a module's own Proxy for it, rather than from what the node holds itself: a
+ * mount or a named export on it, a member the host fixed on it, a function's own `name`, `length` and `prototype`.
+ * @param {object} wrapper - The node's wrapper.
+ * @param {string|symbol} prop - The member.
+ * @returns {boolean} True for a member of the Proxy's.
+ * @private
+ */
+function isProxyMember(wrapper, prop) {
+	const impl = wrapper.____slothletInternal?.impl;
+	if (moduleProxyRoute(impl, null) === null || moduleProxyRoute(impl, prop) === null || hasOwn(wrapper, prop)) return false;
+	if ((prop === "name" || prop === "length" || prop === "prototype") && functionOf(impl) !== null) return false;
+	const target = WeakMapMethods.get(NODE_TARGETS, wrapper);
+	const held = target === undefined ? undefined : Reflect.getOwnPropertyDescriptor(target, prop);
+	return held === undefined || held.configurable;
+}
+
+/**
  * Take the engine's check of a view's answer when it is this node's and member's (see `rulesShared.viewCheckKey`). Every
  * descriptor ask of a node takes it, so a check the language did not make leaves nothing behind.
  * @param {object} wrapper - The node's wrapper whose descriptor is read.
@@ -1549,6 +1589,28 @@ function enforceCodeMember(wrapper, value, kept = null) {
 	if (!memberHoldsCode(value, searchDepth(wrapper.____slothlet) + 1, searchBudget(wrapper.____slothlet))) return;
 	if (accessorReader === undefined) enforcePermission(wrapper, [], false, kept);
 	else if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, []);
+}
+
+/**
+ * Refuse a reader a member's value it may not read: the one check of a value about to be handed out under a name. Data is
+ * decided as a read of the member's path, the module's code as a call of the node holding it; a value that is both (a
+ * `Map` holding functions) is decided as both, and one that is neither is handed out.
+ * @param {object} gate - The node's wrapper, or the api root's stand-in for the gate (see {@link rootGate}).
+ * @param {string|symbol} prop - The member's key.
+ * @param {*} value - The value about to be handed out.
+ * @param {object} [options] - What the caller knows of the member.
+ * @param {{wrapper: object, reader: object}|null} [options.kept=null] - The access a node a module kept is making (see
+ *   {@link resolveEnforcedCaller}).
+ * @param {boolean} [options.data=true] - Whether the holder holds the value as a member of its own, which data is
+ *   decided for: one it inherits is the language's.
+ * @param {boolean} [options.code=true] - Whether the holder is a function, whose members hold its code.
+ * @returns {void}
+ * @throws {SlothletError} PERMISSION_DENIED when the reader may not read the value.
+ * @private
+ */
+function enforceMemberRead(gate, prop, value, { kept = null, data = true, code = true } = NO_OPTIONS) {
+	if (data) enforceRead(gate, prop, value, undefined, kept);
+	if (code) enforceCodeMember(gate, behindPinnedCode(value), kept);
 }
 
 /**
@@ -3283,6 +3345,8 @@ export function RulesLayer(Base) {
 					takeCapturedAccess,
 					takeProxyAsk,
 					takeViewCheck,
+					askProxyOnce,
+					isProxyMember,
 					withKeptAccessorRead,
 					beginAccess,
 					endAccess,
@@ -3293,6 +3357,7 @@ export function RulesLayer(Base) {
 					enforceNodeReportRead,
 					enforceRead,
 					enforceCodeMember,
+					enforceMemberRead,
 					pinnedCodeMember,
 					onImpl,
 					noteInstanceSource,
@@ -3348,6 +3413,7 @@ export function RulesLayer(Base) {
 					isDataMemberNode = methods.is.dataMemberNode;
 					isModuleProxy = methods.is.moduleProxy;
 					moduleProxyRoute = methods.is.moduleProxyRoute;
+					NODE_TARGETS = methods.nodes.NODE_TARGETS;
 					isRestartStale = methods.is.restartStale;
 					ownObjectSite = methods.values.ownObjectSite;
 					ownObjectNode = methods.values.ownObjectNode;
@@ -3503,6 +3569,48 @@ export function RulesLayer(Base) {
 				// A view's trap in a borrowing run reached this code: it is the module's, not the view reading through a node (#936).
 				if (wrapper.____slothlet._borrowers !== 0) return treeBorrow.outside(runAsMaker, wrapper, accessor, thisArg, args, attribute, true);
 				return runAsMaker(wrapper, accessor, thisArg, args, attribute, true);
+			}
+
+			/**
+			 * Check that whoever is reading may call a node holding a module's own Proxy, whose traps are the module's code,
+			 * before an answer of the Proxy's already in hand is given: the check a read of it makes (see {@link runAccessor}),
+			 * running nothing. Nothing is checked of any other node, of an array's Proxy (its elements are read as an array's),
+			 * or of a member the node answers itself (see {@link isProxyMember}).
+			 * @param {object} [options] - What is answered.
+			 * @param {string|symbol} [options.member] - The member. Without one, the node's whole content is given, as JSON gives
+			 *   it, which leaves a function out.
+			 * @param {{wrapper: object, reader: object}|null} [options.kept] - The access a node a module kept is making.
+			 * @returns {void}
+			 * @throws {SlothletError} PERMISSION_DENIED when it may not.
+			 * @private
+			 *
+			 * @example
+			 * // rules: caller "**", target "store:call", effect "deny"
+			 * storeWrapper.___assertProxyCall({ __proto__: null, member: "count" }); // throws PERMISSION_DENIED
+			 */
+			___assertProxyCall({ member, kept = null } = NO_OPTIONS) {
+				if (!isWrapper(this)) throw ownBindingsRefusal("lib/handlers/unified-wrapper/rules", import.meta.url);
+				const wrapper = this;
+				const { impl } = wrapper.____slothletInternal;
+				if (!wrapper.____slothlet.handlers?.permissionManager?.isEnabled() || Arrays.isArray(impl)) return;
+				if (member === undefined ? moduleProxyRoute(impl, null) === null || functionOf(impl) !== null : !isProxyMember(wrapper, member))
+					return;
+				if (bookReadDepth > 0) {
+					wrapper.___runAccessor(() => undefined, undefined, [], true);
+					return;
+				}
+				if (accessorReader !== undefined) {
+					if (accessorReader?.currentWrapper) wrapper.___enforceAccessorReader(accessorReader, []);
+					return;
+				}
+				const access =
+					kept ??
+					(keptAccessorRead?.wrapper === wrapper
+						? keptAccessorRead
+						: rulesShared.capturedAccess?.wrapper === wrapper
+							? rulesShared.capturedAccess
+							: null);
+				enforcePermission(wrapper, [], false, access);
 			}
 
 			/**
@@ -3720,10 +3828,9 @@ export function RulesLayer(Base) {
 				const wrapper = this;
 				const impl = wrapper.____slothletInternal.impl;
 				const isMember = Arrays.isArray(impl) ? isArrayMember(impl, prop) : hasOwnMember(wrapper, prop);
-				if (isMember) enforceRead(wrapper, prop, value, undefined, kept);
 				// A frozen function node holds its function's own members on its shell — a static method, its `prototype` — and
 				// hands them out from there: the module's code among them is checked as a call of the node, as when unfrozen (#632).
-				if (functionOf(impl) !== null) enforceCodeMember(wrapper, behindPinnedCode(value), kept);
+				enforceMemberRead(wrapper, prop, value, { __proto__: null, kept, data: isMember, code: functionOf(impl) !== null });
 			}
 
 			/**

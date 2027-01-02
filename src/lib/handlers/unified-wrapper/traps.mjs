@@ -87,6 +87,7 @@ import {
 	Map
 } from "#helpers/intrinsics";
 import { anyRunOpen, runsOpen, domainOf, isRawRunView } from "#helpers/run-snapshot";
+import { describeForReader, refusedDescription } from "#helpers/described-member";
 import { internals as brandRecordInternals } from "#handlers/unified-wrapper/brand-record";
 
 import { ownBindingsRefusal } from "#helpers/instance-imports";
@@ -4038,6 +4039,22 @@ export function TrapsLayer(Base) {
 
 					if (prop === "____slothletInternal") return undefined;
 
+					// A member the caller may not read, as the node describes it: left out, or with its value withheld where the
+					// target has to keep reporting it.
+					const withheld = () => {
+						const held = Reflect.getOwnPropertyDescriptor(target, prop);
+						return held !== undefined && "value" in held && (held.writable || held.configurable)
+							? refusedDescription(target, prop, null)
+							: undefined;
+					};
+
+					// The engine's check of a view's answer (#2093): answered from what the node holds itself, which is all the
+					// language binds the view to. The module's Proxy was asked for the answer already, and the reader checked.
+					if (viewCheck && !proxyAskForward && moduleProxyRoute(wrapper.____slothletInternal.impl, null) !== null) {
+						const held = Reflect.getOwnPropertyDescriptor(target, prop);
+						return held !== undefined && held.configurable && Reflect.isExtensible(target) ? undefined : held;
+					}
+
 					// The hook that shows the node to `util.inspect` is described to a module as a function that completes what it
 					// shows under that module's identity, so a copy it keeps and calls later, with no caller of its own, still reads as it.
 					if (prop === util.inspect.custom) {
@@ -4086,15 +4103,14 @@ export function TrapsLayer(Base) {
 						if (sealed && "value" in sealed && sealed.writable && prop !== "length") {
 							// A value the caller may not read is withheld, as the invariants allow for a writable member: the key
 							// must still be described, and sealing or freezing the node needs only its attributes.
-							if (redact && isReadRedacted(wrapper, prop, kept, access)) return { __proto__: null, ...sealed, value: undefined };
+							if (redact && isReadRedacted(wrapper, prop, kept, access)) return withheld();
 							// So is a member of the function's own holding the module's code, to a caller that may not call the node
 							// (#825): an open node leaves it out of its description, which a sealed node may not.
 							// A view mirroring the member asks for it as held: a writable member's value is not pinned, so it is withheld
 							// there too.
 							if (redact && !hasOwn(wrapper, prop) && functionOf(wrapper.____slothletInternal.impl) !== null) {
 								const implDescriptor = onImpl(wrapper, (impl) => (prop in impl ? Objects.getOwnPropertyDescriptor(impl, prop) : null));
-								if (implDescriptor !== null && isCodeMemberWithheld(wrapper, implDescriptor, kept))
-									return { __proto__: null, ...sealed, value: undefined };
+								if (implDescriptor !== null && isCodeMemberWithheld(wrapper, implDescriptor, kept)) return withheld();
 							}
 							return { __proto__: null, ...sealed, value: readNode() };
 						}
@@ -4115,7 +4131,8 @@ export function TrapsLayer(Base) {
 						// fixed on the shell must still be described, with its value withheld.
 						// Asked once: the check below decides on the description the reader is given (#2093).
 						const current = Reflect.getOwnPropertyDescriptor(arrayImpl, prop);
-						const withheld = redact && prop !== "length" && isReadRedacted(wrapper, prop, kept, access, false, current ?? null);
+						const hidden =
+							redact && prop !== "length" && isReadRedacted(wrapper, prop, kept, access, { __proto__: null, descriptor: current ?? null });
 						const fixed = Reflect.getOwnPropertyDescriptor(target, prop);
 						// An object element is described by its api node, not the module's object: reading the node is the read
 						// the permission rules see, where the raw object would hand every leaf under it to any caller.
@@ -4123,9 +4140,9 @@ export function TrapsLayer(Base) {
 							value !== null && (typeof value === "object" || typeof value === "function") ? readNode() : value;
 						if (fixed && !fixed.configurable) {
 							if (!fixed.writable) return engineCheck ? fixed : fixedDescriptor(wrapper, prop, fixed, asHeld, kept);
-							return { __proto__: null, ...fixed, value: withheld ? undefined : readThroughNode(arrayImpl[prop]) };
+							if (!hidden) return { __proto__: null, ...fixed, value: readThroughNode(arrayImpl[prop]) };
 						}
-						if (withheld) return undefined;
+						if (hidden) return withheld();
 						if (current && "value" in current) current.value = readThroughNode(current.value);
 						// An accessor element is described by accessors that go through the node, not the array's own
 						// getter and setter, which would run for any caller without the read gate.
@@ -4217,7 +4234,7 @@ export function TrapsLayer(Base) {
 						}
 					}
 					const isInternal = isFrameworkReservedKey(prop);
-					// The impl's descriptor of the member, asked once and shared (32, 36, #2093): the redaction check and
+					// The impl's descriptor of the member, asked once and shared (#2093): the redaction check and
 					// the description both need it, and asking twice runs a module's own Proxy's descriptor trap twice.
 					// `redact` asks it where the redaction check runs; the description reuses what was asked, and asks
 					// here only when the redaction check did not.
@@ -4229,7 +4246,7 @@ export function TrapsLayer(Base) {
 					const implDescriptorOf = () => {
 						if (implDescriptorAsked) return implDescriptor;
 						implDescriptorAsked = true;
-						if (moduleProxyNode && !proxyAskForward && (engineCheck || viewCheck)) {
+						if (moduleProxyNode && !proxyAskForward && engineCheck) {
 							// The engine's check of an answer: answered from the node's own state, never from the module's Proxy
 							// (#2093), which the reader's own ask already asked once. A member the node holds fixed (the shell was
 							// closed over it) is that state: the invariants require the node to keep reporting it, whoever asks.
@@ -4264,8 +4281,12 @@ export function TrapsLayer(Base) {
 						(wrapper.___loadedAsNamespace() || wrapper.____slothletInternal.invalid || (!engineCheck && unlistedByQueue(prop)))
 					)
 						ownDesc = undefined;
-					if (redact && (!ownDesc || ownDesc.configurable) && isReadRedacted(wrapper, prop, kept, access, false, implDescriptorOf())) {
-						return undefined;
+					if (
+						redact &&
+						(!ownDesc || ownDesc.configurable) &&
+						isReadRedacted(wrapper, prop, kept, access, { __proto__: null, descriptor: implDescriptorOf() })
+					) {
+						return withheld();
 					}
 
 					// The function target's own `name` / `length` are configurable, so a member by that name
@@ -4302,10 +4323,12 @@ export function TrapsLayer(Base) {
 							ownDesc.writable &&
 							prop !== "prototype" &&
 							!isFrameworkReservedKey(prop) &&
-							!engineCheck &&
-							!(redact && isReadRedacted(wrapper, prop, kept, access, false, implDescriptorOf()))
-						)
+							!engineCheck
+						) {
+							if (redact && isReadRedacted(wrapper, prop, kept, access, { __proto__: null, descriptor: implDescriptorOf() }))
+								return withheld();
 							return { __proto__: null, ...ownDesc, value: readNode() };
+						}
 						return ownDesc;
 					}
 
@@ -4406,62 +4429,39 @@ export function TrapsLayer(Base) {
 									implDescriptor = { __proto__: null, ...implDescriptor, configurable: false };
 							}
 						}
-						// A member holding the module's code is described only to a caller that may call the node, as reading it
-						// is checked (#632).
-						if (implDescriptor !== null && redact && !asHeld && isCodeMemberWithheld(wrapper, implDescriptor, kept)) {
-							// A function's own `prototype`, writable and not configurable, is still described to that caller, with its
-							// value withheld: the shell takes it fixed, as a description to a caller that may call the node fixes it, so
-							// the node describes it the same way whoever asked first. Reading or deleting it stays refused.
-							if (
-								prop === "prototype" &&
-								implDescriptor.configurable === false &&
-								implDescriptor.writable === true &&
-								typeof target === "function" &&
-								functionOf(wrapper.____slothletInternal.impl) !== null &&
-								Reflect.isExtensible(target) &&
-								!hasOwn(target, "prototype") &&
-								Reflect.defineProperty(target, "prototype", {
-									__proto__: null,
-									value: undefined,
-									writable: true,
-									enumerable: false,
-									configurable: false
-								})
-							)
-								return { __proto__: null, value: undefined, writable: true, enumerable: false, configurable: false };
-							return undefined;
-						}
-						// A function's own `prototype` is described as a read answers it: the prototype's handle (#667).
-						if (
-							implDescriptor !== null &&
+						// A function's own `prototype` is described as a read answers it: the prototype's handle (#667), its value
+						// withheld from a caller that may not call the node (#632). Writable and not configurable on the function, it is
+						// fixed so on the shell for every reader (#972); a class's read-only one is described per reader and stays
+						// configurable.
+						const prototypeHeld =
 							prop === "prototype" &&
+							implDescriptor !== null &&
 							"value" in implDescriptor &&
 							implDescriptor.value !== null &&
 							typeof implDescriptor.value === "object" &&
-							functionOf(wrapper.____slothletInternal.impl) !== null
-						) {
-							const value = prototypeForReader(wrapper, wrapper.___exposePrototype(implDescriptor.value), "prototype");
-							// A function's `prototype` is writable and non-configurable, as on any function (#972): the shell takes it so,
-							// which lets the node report it as it is. The shell's own value is never read: the member is described and
-							// read through the node, as the invariants allow for a writable member. A class's read-only `prototype`
-							// is described per reader, which a fixed member could not be, and stays configurable.
-							if (
-								implDescriptor.configurable === false &&
-								implDescriptor.writable === true &&
-								typeof target === "function" &&
-								Reflect.isExtensible(target) &&
-								!hasOwn(target, "prototype") &&
-								Reflect.defineProperty(target, "prototype", {
-									__proto__: null,
-									value: undefined,
-									writable: true,
-									enumerable: false,
-									configurable: false
-								})
-							)
-								return { __proto__: null, ...implDescriptor, value };
-							return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value });
-						}
+							functionOf(wrapper.____slothletInternal.impl) !== null;
+						const shownPrototype = () => prototypeForReader(wrapper, wrapper.___exposePrototype(implDescriptor.value), "prototype");
+						if (
+							prototypeHeld &&
+							!implDescriptor.configurable &&
+							implDescriptor.writable &&
+							typeof target === "function" &&
+							Reflect.isExtensible(target) &&
+							!hasOwn(target, "prototype")
+						)
+							return describeForReader(
+								target,
+								prop,
+								{ __proto__: null, writable: true, enumerable: implDescriptor.enumerable, configurable: false },
+								() => {
+									if (redact && !asHeld) enforceCodeMember(wrapper, implDescriptor.value, kept);
+									return shownPrototype();
+								}
+							);
+						// A member holding the module's code is described only to a caller that may call the node, as reading it
+						// is checked (#632).
+						if (implDescriptor !== null && redact && !asHeld && isCodeMemberWithheld(wrapper, implDescriptor, kept)) return withheld();
+						if (prototypeHeld) return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: shownPrototype() });
 						// A member that is the node's own function, or an ancestor's, is described holding that node, as reading it gives.
 						const cycle = implDescriptor && "value" in implDescriptor ? nodeInCycle(wrapper, implDescriptor.value) : null;
 						if (cycle !== null) return virtualizeDescriptor({ __proto__: null, ...implDescriptor, value: cycle.___createProxy() });
@@ -4725,7 +4725,7 @@ export function TrapsLayer(Base) {
 						for (const key of setValues(keys)) {
 							const targetDesc = Objects.getOwnPropertyDescriptor(target, key);
 							if (targetDesc && !targetDesc.configurable) continue;
-							if (isReadRedacted(wrapper, key, kept, access, true)) SetMethods.delete(keys, key);
+							if (isReadRedacted(wrapper, key, kept, access, { __proto__: null, listing: true })) SetMethods.delete(keys, key);
 						}
 					}
 
