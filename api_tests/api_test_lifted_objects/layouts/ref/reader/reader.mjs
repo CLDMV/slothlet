@@ -19,7 +19,7 @@
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { probe, attempt } from "../../../lib/probe.mjs";
+import { probe } from "../../../lib/probe.mjs";
 
 /**
  * Probe a node of the api.

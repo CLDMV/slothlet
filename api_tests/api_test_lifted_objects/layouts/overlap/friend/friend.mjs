@@ -19,7 +19,7 @@
  */
 
 import { self } from "@cldmv/slothlet/runtime";
-import { probe, attempt } from "../../../lib/probe.mjs";
+import { probe } from "../../../lib/probe.mjs";
 import { touch as touchLifted } from "../../../lib/overlap-lifted.mjs";
 import { touch as touchOrdinary } from "../../../lib/overlap-ordinary.mjs";
 
