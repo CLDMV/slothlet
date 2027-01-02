@@ -134,6 +134,8 @@ let runtime_unwrapClassInstance,
 	holdsDataKind,
 	snapshotBarrier,
 	runSelfAt,
+	runReceiver,
+	ADOPTED_ACCESSORS,
 	runSelfDelegated,
 	FRAMEWORK_MEMBER_NAMES,
 	frameworkViewOf,
@@ -1646,7 +1648,9 @@ function selfMemberView(value, reader, slothlet, parts, through) {
 	// built-in handed out does not sit at, so only where the run's `self` there reads this very value (see runSelfAt).
 	// Null for every other access, which keeps the view's own answer; null for a handle's, which decides each access for
 	// whoever makes it at the time.
-	const runServed = () => (handle || parts === null ? null : runSelfAt(slothlet, parts, raw));
+	// A getter or setter taken from a member's description is no member at the path: reading the path would run it (14.3).
+	const ___half = typeof raw === "function" && WeakMapMethods.has(ADOPTED_ACCESSORS, WeakMapMethods.get(CROSSINGS, raw)?.original ?? raw);
+	const runServed = () => (handle || parts === null || ___half ? null : runSelfAt(slothlet, parts, raw));
 	const viewHandler = {
 		__proto__: null,
 		get(_, prop, receiver) {
@@ -1723,7 +1727,10 @@ function selfMemberView(value, reader, slothlet, parts, through) {
 					(behind !== record.value && method !== raw && holdsMember(behind, method)))
 					? record.value
 					: thisArg;
-			const result = Reflect.apply(raw, receiver, args);
+			// In a full run a getter or setter taken from a description runs on the run's view, as the member's own read does.
+			const ___node = ___half && anyRunOpen() ? resolveWrapper(unwrapSelfView(thisArg)) : null;
+			const ___on = ___node ? runReceiver(___node, ___node.____slothletInternal.impl, thisArg) : null;
+			const result = ___on === null ? Reflect.apply(raw, receiver, args) : Reflect.apply(raw, ___on, args);
 			// A method returning `this` returns what it was called on: the reader's view of it (#1122).
 			if (
 				receiver !== thisArg &&
@@ -2164,7 +2171,7 @@ function selfView(node, reader, from = null, access = null) {
 			get(_, prop, receiver) {
 				refuseEnded();
 				const at = runServed();
-				if (at !== null) return runSelfDelegated(() => Reflect.get(at, prop, at));
+				if (at !== null) return runSelfDelegated(() => Reflect.get(at, prop, receiver === view ? at : receiver));
 				// The read, and the description of the member that follows it, are one access by the same code.
 				const access = WeakMapMethods.has(capturedViewShadows, node) ? beginAccess() : null;
 				try {
@@ -2172,6 +2179,13 @@ function selfView(node, reader, from = null, access = null) {
 				} finally {
 					endAccess(access);
 				}
+			},
+			has(target, prop) {
+				refuseEnded();
+				const at = Reflect.isExtensible(target) ? runServed() : null;
+				if (at === null) return Reflect.has(node, prop);
+				const fixed = Reflect.getOwnPropertyDescriptor(target, prop);
+				return (fixed !== undefined && !fixed.configurable) || runSelfDelegated(() => Reflect.has(at, prop));
 			},
 			getOwnPropertyDescriptor(_, prop) {
 				refuseEnded();
@@ -4061,6 +4075,8 @@ export function ViewsLayer(Base) {
 					holdsDataKind = methods.holds.dataKind;
 					snapshotBarrier = methods.run.snapshotBarrier;
 					runSelfAt = methods.run.runSelfAt;
+					runReceiver = methods.run.runReceiver;
+					ADOPTED_ACCESSORS = methods.nodes.ADOPTED_ACCESSORS;
 					runSelfDelegated = methods.run.runSelfDelegated;
 					inherits = methods.values.inherits;
 					isArrayMember = methods.is.arrayMember;

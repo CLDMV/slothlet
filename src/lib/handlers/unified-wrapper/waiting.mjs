@@ -91,6 +91,7 @@ let trustedRootOwn,
 	unwrapSelfView,
 	assertOwnedWriteAt,
 	takeRunWrite,
+	runReceiver,
 	runningRecord,
 	checkpointHandout,
 	STAND_INS,
@@ -755,6 +756,7 @@ export function WaitingLayer(Base) {
 					checkpointHandout = methods.checkpoint.handout;
 					runningRecord = methods.run.runningRecord;
 					takeRunWrite = methods.run.takeRunWrite;
+					runReceiver = methods.run.runReceiver;
 					hasOwn = methods.has.own;
 					PINNED_CODE_MEMBERS = methods.views.PINNED_CODE_MEMBERS;
 					capturedView = methods.captured.view;
@@ -2360,7 +2362,7 @@ export function WaitingLayer(Base) {
 								((EventEmitter && inherits(lastObject, EventEmitter)) ||
 									isClassInstance(lastObject) ||
 									(lastImplNode !== null && lastImplNode.____slothletInternal.deferChildAdopt === true));
-							const ___receiver =
+							const ___ordinaryReceiver =
 								lastImplNode !== null &&
 								lastObject !== null &&
 								!util.types.isProxy(lastObject) &&
@@ -2368,6 +2370,18 @@ export function WaitingLayer(Base) {
 								(!___thisIsLiveIdentity || ___thisRunHeld)
 									? (lastImplNode.____slothletInternal.proxy ?? lastWrapper)
 									: lastObject;
+							// In a full run the call runs on the run's view of what it was read from, as a call of a loaded node does.
+							const ___receiverNode = anyRunOpen() && lastObject !== null ? (lastImplNode ?? resolveWrapper(lastObject)) : null;
+							const ___receiver =
+								(___receiverNode === null || ___receiverNode === undefined
+									? null
+									: ___underCaller(() =>
+											runReceiver(
+												___receiverNode,
+												___receiverNode.____slothletInternal.impl,
+												___receiverNode.____slothletInternal.proxy ?? ___ordinaryReceiver
+											)
+										)) ?? ___ordinaryReceiver;
 							// The view's reader, checked against what the chain reached now that it has loaded, as the view checks a call of
 							// a loaded node before it runs. Checked whatever the chain reached, so a reader denied it learns nothing of it.
 							if (___viewCall) {
