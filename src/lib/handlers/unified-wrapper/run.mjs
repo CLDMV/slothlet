@@ -5136,8 +5136,9 @@ function makeRunSelf(slothlet, parentSelf, record) {
 				const inherited = inheritedAtStart(real, null, snap, prop, false);
 				if (inherited !== undefined && !inherited.same) return inheritedRead(prop, inherited.from, receiver);
 			}
+			// Read through an outer run's view, a getter runs with this view as `this`, so it reads what this run wrote.
 			let value = WeakMapMethods.has(RUN_OF_VIEW, real)
-				? readThroughOuter(() => Reflect.get(real, prop))
+				? readThroughOuter(() => Reflect.get(real, prop, receiver))
 				: throughRunView(() => Reflect.get(real, prop));
 			// A member of the instance's root is handed to a reader as `self` hands it: a view keeping who read it.
 			if (atInstanceRoot && typeof prop === "string" && !SetMethods.has(RUN_FRAMEWORK_ROOTS, prop)) value = selfView(value);
@@ -5349,6 +5350,11 @@ function makeRunSelf(slothlet, parentSelf, record) {
 					mayWriteSetter(prop, payload);
 					runViewAccessor(accessor, accessor.set, view, [payload]);
 					return true;
+				}
+				// The same setter, held by the node an outer run's view reads through: it runs with this view as `this`.
+				if (WeakMapMethods.has(RUN_OF_VIEW, real) && own(prop) === undefined) {
+					const held = readThroughOuter(() => Reflect.getOwnPropertyDescriptor(real, prop));
+					if (held !== undefined && !("value" in held)) return receiverSet(prop, payload, view);
 				}
 			}
 			let sink = delegatedRunSink ?? ((made) => keep(parts, prop, made));
