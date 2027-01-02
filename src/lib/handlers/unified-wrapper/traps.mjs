@@ -332,6 +332,10 @@ let reservedKeysOwn,
 	refuseFixedObjectDefinition,
 	syncArrayIntegrity,
 	standInMember,
+	standInNode,
+	STAND_INS,
+	WAITING_CHAINS,
+	STAND_IN_UNLOADED,
 	withRestartForwarding,
 	inspectShown,
 	inspectReceiver,
@@ -630,6 +634,11 @@ function standsForInheritedMember(array, key, cached) {
  * @private
  */
 function liveReceiver(thisArg, methodNode) {
+	// A reference read before the node loaded stands for the node it has reached since.
+	if (WeakSetMethods.has(STAND_INS, thisArg)) {
+		const reached = standInNode(resolveWrapper(thisArg), WeakMapMethods.get(WAITING_CHAINS, thisArg));
+		if (reached !== STAND_IN_UNLOADED && reached !== null && reached !== undefined) thisArg = reached;
+	}
 	const thisArgWrapper = resolveWrapper(thisArg);
 	const thisArgImpl = thisArgWrapper?.____slothletInternal?.impl;
 	// `impl` is nulled by ___invalidate() on removal while `deferChildAdopt` is left
@@ -1856,6 +1865,10 @@ export function TrapsLayer(Base) {
 					runStoredSelfAt = methods.run.runStoredSelfAt;
 					runAsMaker = methods.run.asMaker;
 					viewsShared = methods.views.viewsShared;
+					STAND_INS = methods.views.STAND_INS;
+					WAITING_CHAINS = methods.nodes.WAITING_CHAINS;
+					STAND_IN_UNLOADED = methods.nodes.STAND_IN_UNLOADED;
+					standInNode = methods.stand.inNode;
 					HOST_READER = methods.views.HOST_READER;
 					UNATTRIBUTED_READER = methods.views.UNATTRIBUTED_READER;
 					checkpointHandout = methods.checkpoint.handout;

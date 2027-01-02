@@ -396,12 +396,15 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 	/** What a `data:` module hands back: code nothing can be told for. */
 	const dataModule = async (source) => import(/* @vite-ignore */ `data:text/javascript,${source}`);
 
-	/** The errors `run` throws, and those thrown where nothing catches them while it and its jobs settle. */
+	/** The errors `run` throws, and those thrown or rejected where nothing catches them while it and its jobs settle. */
 	const uncaught = async (run) => {
-		const listeners = process.listeners("uncaughtException");
+		const events = ["uncaughtException", "unhandledRejection"];
+		const listeners = events.map((event) => process.listeners(event));
 		const thrown = [];
-		process.removeAllListeners("uncaughtException");
-		process.on("uncaughtException", (error) => thrown.push(error?.code ?? String(error)));
+		for (const event of events) {
+			process.removeAllListeners(event);
+			process.on(event, (error) => thrown.push(error?.code ?? String(error)));
+		}
 		try {
 			try {
 				await run();
@@ -410,8 +413,10 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 			}
 			await settle();
 		} finally {
-			process.removeAllListeners("uncaughtException");
-			for (const listener of listeners) process.on("uncaughtException", listener);
+			events.forEach((event, index) => {
+				process.removeAllListeners(event);
+				for (const listener of listeners[index]) process.on(event, listener);
+			});
 		}
 		return thrown;
 	};
@@ -461,16 +466,12 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 	it.each(SHAPES)("a node a module registers as the listener stays the module's: %s", async (shape) => {
 		await on(GUEST_DENIED);
 		const thrown = await uncaught(async () => {
-			try {
-				await api.guest.g.regNode(shape);
-				out().length = 0;
-				await api.bus[shape].emit("evt");
-			} catch (error) {
-				expect(error?.code).toBe(DENIED);
-			}
+			await api.guest.g.regNode(shape);
+			out().length = 0;
+			await api.bus[shape].emit("evt");
 		});
 		expect(out()).toEqual([]);
-		expect(thrown.filter((code) => code !== DENIED)).toEqual([]);
+		expect(thrown).toEqual([DENIED]);
 	});
 
 	it("a node a module's code queues from the host's listener is refused", async () => {
@@ -614,7 +615,7 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 			out().length = 0;
 			const thrown = await uncaught(() => api.bus[shape].emit("evt"));
 			expect(out()).toEqual([]);
-			expect(thrown.filter((code) => code !== DENIED)).toEqual([]);
+			expect(thrown).toEqual([DENIED]);
 			await api.shutdown();
 			api = null;
 		}
@@ -648,7 +649,7 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 			await api.bus.plain.emit("evt");
 			await new Promise((resolve) => setTimeout(resolve, 20));
 		});
-		return { ran: out().splice(0), thrown: thrown.filter((code) => code !== DENIED) };
+		return { ran: out().splice(0), thrown };
 	};
 
 	it.each(WAYS)("guest code called from the host's listener gets no standing through %s", async (how) => {
@@ -656,7 +657,7 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 			const schedule = await api.guest.g.giveScheduler();
 			return () => schedule(how);
 		});
-		expect(got).toEqual({ ran: [], thrown: [] });
+		expect(got).toEqual({ ran: [], thrown: [DENIED] });
 	});
 
 	it("data: code called from the host's listener gets no standing through queueMicrotask", async () => {
@@ -666,7 +667,7 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 			const { queue } = await dataModule("export const queue=(a)=>queueMicrotask(a.vault.box.record)");
 			return () => queue(api);
 		});
-		expect(got).toEqual({ ran: [], thrown: [] });
+		expect(got).toEqual({ ran: [], thrown: [DENIED] });
 	});
 
 	it.each(["thenable", "getter", "proxy"])("a %s the guest emits runs as the guest's when the host's listener touches it", async (kind) => {
@@ -674,19 +675,21 @@ describe.each(getMatrixConfigs())("Permissions > who registered through an emitt
 		await api.vault.box.get();
 		const [value] = await api.guest.g.giveValue(kind);
 		const events = eventsOn(api.bus.plain, "evt");
+		const caught = [];
 		await api.bus.plain.on("evt", async (sent) => {
 			try {
 				if (kind === "thenable") await sent;
 				else void sent.field;
 			} catch (error) {
-				expect(error?.code).toBe(DENIED);
+				caught.push(error?.code ?? String(error));
 			}
 		});
 		out().length = 0;
 		const thrown = await uncaught(() => api.guest.g.emitValue("plain", value));
 		await events.return();
 		expect(out()).toEqual([]);
-		expect(thrown.filter((code) => code !== DENIED)).toEqual([]);
+		expect(caught).toEqual([DENIED]);
+		expect(thrown).toEqual([]);
 	});
 
 	it.each(SHAPES)("events.once by the host is rejected by the error event: %s", async (shape) => {
