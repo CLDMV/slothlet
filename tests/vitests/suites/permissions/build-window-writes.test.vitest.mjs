@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-02T01:57:34-08:00 (1798883854)
+ *	@Last modified time: 2027-01-02T05:43:47-08:00 (1798897427)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1373,7 +1373,7 @@ describe.each(CONFIGS)("what a loading top level's own code and its helpers answ
 		expect(await reads(api, "store")).toEqual([undefined, undefined]);
 	});
 
-	it.skipIf(runtime !== "live")("a mounted module's function that writes after its own await lands", { timeout: 60_000 }, async () => {
+	it.skipIf(runtime !== "live")("another file's function that writes after its own await lands", { timeout: 60_000 }, async () => {
 		api = await slothlet({ base: BASE, silent: true, mode, runtime, permissions: { mode: "on", policy: "allow", rules: [] } });
 		await api.tools.fill;
 		expect(await bootKind("mounted")).toEqual(["set:true"]);
@@ -1381,7 +1381,7 @@ describe.each(CONFIGS)("what a loading top level's own code and its helpers answ
 	});
 
 	it.skipIf(runtime !== "live")(
-		"a mounted module's function that writes after its own await is refused by a deny on that module",
+		"another file's function that writes after its own await is refused by a deny on that file",
 		{ timeout: 60_000 },
 		async () => {
 			api = await slothlet({

@@ -55,6 +55,7 @@ import { ownBindingsRefusal } from "#helpers/instance-imports";
 import { codeLabel, isLanguageNameDescriptor } from "#helpers/builtin-forms";
 import { anyRunOpen, beforeChange, domainOf, shallowCopy } from "#helpers/run-snapshot";
 import { absorbsFrameworkName } from "#handlers/framework-internals";
+import { IN_RELOAD_BUILD } from "#helpers/flow-stores";
 import { segmentsOf } from "#helpers/segments";
 import { checkFrameworkScript } from "#helpers/framework-hashes";
 // This file's own load, checked like every file of slothlet's own: a loader transformed this file's source
@@ -440,8 +441,9 @@ const ROOT_ATTRIBUTES = new WeakMap();
  * @private
  */
 function noteRootWrite(slothlet, api, prop, written, attributesOnly = false) {
-	// A change the host makes while a full reload builds the new copy is the host's, not the build's, though the build is running.
-	const own = isOwnRootWrite(slothlet);
+	// A change the host makes while a full reload builds the new copy is the host's, and is carried. One made in the
+	// build's own flow (a lifecycle handler, a loading file) is made again by the next build, so it is not.
+	const own = isOwnRootWrite(slothlet) || slothlet[IN_RELOAD_BUILD]?.() === true;
 	if (!written) {
 		const keys = WeakMapMethods.get(ROOT_WRITES, api);
 		if (keys !== undefined) SetMethods.delete(keys, prop);

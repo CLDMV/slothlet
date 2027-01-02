@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-02T01:57:33-08:00 (1798883853)
+ *	@Last modified time: 2027-01-02T05:43:44-08:00 (1798897424)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -129,8 +129,7 @@ const RUN_SELF_TARGET = "slothlet.context.run.self";
  * and pins would land with the host's standing, since its code makes them under no module call of its own (#1408).
  * A callback the host pinned is exempt — it stays the host's whoever runs it — unless the nearest code on the stack
  * is the loading file's own, the file making the pin through it (docs/PERMISSIONS.md, "Runtime choice & the
- * permission boundary"). Permissions "disabled"
- * asks nothing.
+ * permission boundary"). Permissions "disabled" asks nothing.
  * @param {object} slothlet - The instance.
  * @param {string} name - The api path the refusal names.
  * @returns {void}

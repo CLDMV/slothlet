@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-02T01:57:33-08:00 (1798883853)
+ *	@Last modified time: 2027-01-02T05:43:46-08:00 (1798897426)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -1265,7 +1265,9 @@ function pinReader(wrapper, access, extract = false) {
  * @private
  */
 function deletedByCode(wrapper, key) {
-	return typeof key === "string" && !frameworkWriteOpen(wrapper) && !inRunTree(wrapper);
+	// A delete made while the tree builds takes the member off only: the build places the file's member anew on the node
+	// that stands, and a node retired here could not take it.
+	return typeof key === "string" && !frameworkWriteOpen(wrapper) && !(wrapper.____slothlet.____buildDepth > 0) && !inRunTree(wrapper);
 }
 
 /**

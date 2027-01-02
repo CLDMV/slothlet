@@ -217,6 +217,14 @@ export const SILENT_BUILD = Symbol("slothlet.silentBuild");
 export const IN_BUILD = Symbol("slothlet.inBuild");
 
 /**
+ * The key of the instance's method that says whether the calling code runs in the build of a full reload under way: a
+ * change it makes to the api root belongs to the copy being built, so the reload does not carry it as the host's.
+ * @type {symbol}
+ * @internal
+ */
+export const IN_RELOAD_BUILD = Symbol("slothlet.inReloadBuild");
+
+/**
  * The key of the instance's method that hands a copy build the URL the copied tree imported a file from, so the copy
  * uses the very module the tree it copies uses.
  * @type {symbol}
