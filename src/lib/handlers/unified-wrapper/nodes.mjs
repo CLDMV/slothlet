@@ -2070,12 +2070,22 @@ function prototypeSiteOf(wrapper, prop) {
  * @returns {void}
  * @private
  */
+function prototypeRecordOf(slothlet, prototype) {
+	const first = WeakMapMethods.get(PROTOTYPE_PATHS, prototype);
+	if (first === undefined || !slothlet || first.slothlet === slothlet) return first;
+	return first.others === null ? undefined : WeakMapMethods.get(first.others, slothlet);
+}
 function recordPrototypePath(slothlet, prototype, site) {
 	if (!slothlet || prototype === null || typeof prototype !== "object") return;
-	let record = WeakMapMethods.get(PROTOTYPE_PATHS, prototype);
+	let record = prototypeRecordOf(slothlet, prototype);
 	if (record == null ? undefined : MapMethods.has(record.sites, site.key)) return;
 	if (WeakSetMethods.has(INTRINSICS, engineOf(prototype)) || isSharedValue(prototype)) return;
-	if (record === undefined) WeakMapMethods.set(PROTOTYPE_PATHS, prototype, (record = { slothlet, sites: new Map() }));
+	if (record === undefined) {
+		record = { slothlet, sites: new Map(), others: null };
+		const first = WeakMapMethods.get(PROTOTYPE_PATHS, prototype);
+		if (first === undefined) WeakMapMethods.set(PROTOTYPE_PATHS, prototype, record);
+		else WeakMapMethods.set((first.others ??= new WeakMap()), slothlet, record);
+	}
 	MapMethods.set(record.sites, site.key, site);
 }
 
@@ -2653,6 +2663,7 @@ export function NodesLayer(Base) {
 					STAND_IN_UNLOADED,
 					constructorReadMayRefuse,
 					CLASS_INSTANCES,
+					prototypeRecordOf,
 					FUNCTION_NODE_SETS,
 					recordPrototypePath,
 					WITHHELD_PROTOTYPES,

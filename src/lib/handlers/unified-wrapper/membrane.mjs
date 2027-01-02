@@ -113,8 +113,10 @@ let runtime_unwrapClassInstance,
 	trustedRootOwn,
 	isLeafFileFunction,
 	SELF_VIEW_NODES,
-	SELF_INSTANCE_NODES,
+	instanceNodeOf,
+	noteInstanceNode,
 	HOST_READER,
+	viewKey,
 	PROTOTYPE_HANDLE_READER,
 	isPrototypeHandle,
 	unwrapSelfView,
@@ -180,7 +182,6 @@ let runtime_unwrapClassInstance,
 	classPrototypeSites,
 	prototypeForHolder,
 	atClassSite,
-	PROTOTYPE_PATHS,
 	prototypeHandedTo,
 	isCarrier,
 	moduleKey,
@@ -196,6 +197,7 @@ let runtime_unwrapClassInstance,
 	leafOfCopy,
 	constructorReadMayRefuse,
 	CLASS_INSTANCES,
+	prototypeRecordOf,
 	WELL_KNOWN_SYMBOLS,
 	TYPED_ARRAY_BYTE_LENGTH,
 	TYPED_ARRAY_LENGTH,
@@ -298,7 +300,7 @@ function handedView(fn, reader, slothlet, from) {
 	if (!byFrom) WeakMapMethods.set(HANDED_VIEWS, fn, (byFrom = new WeakMap()));
 	let byReader = WeakMapMethods.get(byFrom, from);
 	if (!byReader) WeakMapMethods.set(byFrom, from, (byReader = new Map()));
-	const key = crossKey(reader);
+	const key = crossKey(reader, slothlet);
 	const held = MapMethods.get(byReader, key);
 	if (held) return held;
 	const view = crossView(fn, reader, slothlet, from, true);
@@ -2585,7 +2587,7 @@ function handOutValue(maker, owner, value) {
 	if (WeakSetMethods.has(maker.exposed, value)) return value;
 	// A class instance a method got as its receiver stands for its node (#625): it comes back as it is, so a view
 	// hands it to the reader as the node, whose own write rule holds.
-	if (WeakMapMethods.has(SELF_INSTANCE_NODES, value)) return value;
+	if (instanceNodeOf(owner.____slothlet, value) !== undefined) return value;
 	const made = WeakMapMethods.get(maker.made, value);
 	// A function a leaf hands out records that leaf (#726): when another leaf of the module hands the same function out,
 	// it gets a stand-in of its own, so code the stack cannot place on a leaf (a helper file's own function) runs as
@@ -2923,7 +2925,7 @@ function classOwnerInstance(slothlet, value, wrapper) {
 		if (internal.runHeldKeys !== undefined || internal.runHiddenKeys !== undefined) return null;
 		if (!ownsClassOf(slothlet, impl, wrapper)) return null;
 		if (anyRunOpen()) snapshotBarrier(nodeWrapper);
-		WeakMapMethods.set(SELF_INSTANCE_NODES, impl, unwrapSelfView(value));
+		noteInstanceNode(slothlet, impl, unwrapSelfView(value));
 		return impl;
 	}
 	if (typeof value !== "object") return null;
@@ -3906,7 +3908,7 @@ function classInstanceOf(prototype) {
  */
 function knownPrototype(slothlet, value) {
 	if (value === null || typeof value !== "object") return undefined;
-	const record = WeakMapMethods.get(PROTOTYPE_PATHS, value);
+	const record = prototypeRecordOf(slothlet, value);
 	const instance = record?.slothlet ?? slothlet ?? classInstanceOf(value);
 	if (!instance) return undefined;
 	const classSites = classPrototypeSites(instance, value);
@@ -3939,7 +3941,7 @@ const CARRIER_VIEWS = new WeakMap();
  */
 function carrierView(value, reader, slothlet) {
 	let byReader = WeakMapMethods.get(CARRIER_VIEWS, value);
-	const existing = byReader == null ? undefined : WeakMapMethods.get(byReader, reader);
+	const existing = byReader == null ? undefined : WeakMapMethods.get(byReader, viewKey(slothlet, reader));
 	if (existing) return existing;
 	const carry = (member) => carryTo(member, reader, slothlet);
 	let view;
@@ -3978,7 +3980,7 @@ function carrierView(value, reader, slothlet) {
 			: enrollFront(value, carrierHandler, () => objectRoute({ raw: () => value, hold: carry }));
 	}
 	if (!byReader) WeakMapMethods.set(CARRIER_VIEWS, value, (byReader = new WeakMap()));
-	WeakMapMethods.set(byReader, reader, view);
+	WeakMapMethods.set(byReader, viewKey(slothlet, reader), view);
 	return view;
 }
 
@@ -4059,7 +4061,12 @@ function sameCrossing(a, b) {
 	if (a === b) return true;
 	const left = WeakMapMethods.get(CROSSINGS, a);
 	const right = WeakMapMethods.get(CROSSINGS, b);
-	return left !== undefined && right !== undefined && left.original === right.original && crossKey(left.reader) === crossKey(right.reader);
+	return (
+		left !== undefined &&
+		right !== undefined &&
+		left.original === right.original &&
+		crossKey(left.reader, left.slothlet) === crossKey(right.reader, right.slothlet)
+	);
 }
 
 /**
@@ -4218,8 +4225,8 @@ function hasMaker(wrapper) {
  * @returns {object} The key.
  * @private
  */
-function crossKey(reader) {
-	if (!reader?.____slothletInternal || !reader.____slothlet) return reader;
+function crossKey(reader, slothlet) {
+	if (!reader?.____slothletInternal || !reader.____slothlet) return viewKey(slothlet, reader);
 	if (!hasMaker(reader) && reader.____slothlet.handlers?.apiManager?.isRemovedCaller?.(reader) === true) return reader;
 	return viewGroup(reader);
 }
@@ -4298,10 +4305,12 @@ function writtenPrototypeFor(prototype, reader, slothlet, from) {
 	let standing = reader?.____slothletInternal && reader.____slothlet ? viewGroup(reader).owner : reader;
 	if (standing !== reader && !asOneModule(slothlet, standing, reader)) standing = reader;
 	if (knownPrototype(slothlet, prototype) !== undefined) return prototypeHandedTo(prototype, reader, slothlet);
-	let site = WeakMapMethods.get(CROSSED_PROTOTYPE_PATHS, prototype);
+	let sites = WeakMapMethods.get(CROSSED_PROTOTYPE_PATHS, prototype);
+	if (sites === undefined) WeakMapMethods.set(CROSSED_PROTOTYPE_PATHS, prototype, (sites = new WeakMap()));
+	let site = WeakMapMethods.get(sites, slothlet);
 	if (site === undefined || (!site.known && from?.____slothletInternal)) {
 		site = { parts: crossFromParts(from), known: Boolean(from?.____slothletInternal) };
-		WeakMapMethods.set(CROSSED_PROTOTYPE_PATHS, prototype, site);
+		WeakMapMethods.set(sites, slothlet, site);
 	}
 	WeakSetMethods.add(MODULE_PROTOTYPES, prototype);
 	if (site.known && mayWritePath(slothlet, reader, site.parts)) return prototype;
@@ -4309,7 +4318,7 @@ function writtenPrototypeFor(prototype, reader, slothlet, from) {
 	// is the object the module knows: it refuses the same writes ({@link crossAssertWrite}).
 	const views = WeakMapMethods.get(CROSSING_VIEWS, prototype);
 	if (views !== undefined) {
-		const key = crossKey(reader);
+		const key = crossKey(reader, slothlet);
 		const held = views.key === key ? views.view : views.others == null ? undefined : MapMethods.get(views.others, key);
 		if (held) return held;
 	}
@@ -4609,7 +4618,7 @@ function isWrittenClassPrototype(value) {
  * @private
  */
 function crossPromise(promise, reader, slothlet, from) {
-	const key = crossKey(reader);
+	const key = crossKey(reader, slothlet);
 	let byKey = WeakMapMethods.get(CROSSED_PROMISES, promise);
 	const existing = byKey == null ? undefined : MapMethods.get(byKey, key);
 	if (existing) return existing;
@@ -4695,7 +4704,7 @@ function crossTo(value, reader, slothlet, from = null) {
 	const isModule = Boolean(reader.____slothletInternal);
 	// A class instance a node holds, handed back by one of its own methods, stands for its node (#625): the reader gets
 	// its view of the node, whose own write rule holds.
-	if (isModule && typeof value === "object" && WeakMapMethods.has(SELF_INSTANCE_NODES, runtime_unwrapClassInstance(value)))
+	if (isModule && typeof value === "object" && instanceNodeOf(reader.____slothlet, runtime_unwrapClassInstance(value)) !== undefined)
 		return selfView(value, reader);
 	// A stand-in comes from the module that made it. One of the reader's own module stays the stand-in here, as it is
 	// between two functions of one module; handed in as an argument it becomes the value again (see handIn).
@@ -4718,7 +4727,7 @@ function crossTo(value, reader, slothlet, from = null) {
 	// functions, and this one gets the value itself, as it would have had it read the value first.
 	const views = WeakMapMethods.get(CROSSING_VIEWS, value);
 	if (views !== undefined) {
-		const key = crossKey(reader);
+		const key = crossKey(reader, slothlet);
 		const held = views.key === key ? views.view : views.others == null ? undefined : MapMethods.get(views.others, key);
 		if (held) {
 			if (!isModule) return held;
@@ -4819,7 +4828,7 @@ function notePrototypes(value) {
  */
 function crossView(original, reader, slothlet, from, handed = false) {
 	// The views of a value: its first module's held inline, any other module's in a map made only then.
-	const key = crossKey(reader);
+	const key = crossKey(reader, slothlet);
 	const views = handed ? null : WeakMapMethods.get(CROSSING_VIEWS, original);
 	if (views != null) {
 		if (views.key === key) return views.view;
@@ -5624,6 +5633,7 @@ export function MembraneLayer(Base) {
 					nodeRefOf = methods.node.refOf;
 					classPrototypeSites = methods.nodes.classPrototypeSites;
 					makerOf = methods.nodes.makerOf;
+					prototypeRecordOf = methods.nodes.prototypeRecordOf;
 					moduleKey = methods.module.key;
 					prototypeForHolder = methods.prototype.forHolder;
 					prototypeGiven = methods.prototype.given;
@@ -5654,8 +5664,8 @@ export function MembraneLayer(Base) {
 					GIVEN_VIEWS = methods.views.GIVEN_VIEWS;
 					GUARD_VIEWS = methods.views.GUARD_VIEWS;
 					HOST_READER = methods.views.HOST_READER;
+					viewKey = methods.views.viewKey;
 					PROTOTYPE_HANDLE_READER = methods.views.PROTOTYPE_HANDLE_READER;
-					PROTOTYPE_PATHS = methods.views.PROTOTYPE_PATHS;
 					atClassSite = methods.views.atClassSite;
 					behindMemberView = methods.views.behindMemberView;
 					capturedView = methods.captured.view;
@@ -5668,7 +5678,8 @@ export function MembraneLayer(Base) {
 					selfView = methods.self.view;
 					unwrapSelfView = methods.views.unwrapSelfView;
 					privateCallResult = methods.run.privateCallResult;
-					SELF_INSTANCE_NODES = methods.views.SELF_INSTANCE_NODES;
+					instanceNodeOf = methods.views.instanceNodeOf;
+					noteInstanceNode = methods.views.noteInstanceNode;
 					SELF_MEMBER_VIEWS = methods.views.SELF_MEMBER_VIEWS;
 					SELF_VIEW_NODES = methods.views.SELF_VIEW_NODES;
 					ACTING_FOR = methods.uw.ACTING_FOR;
