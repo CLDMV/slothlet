@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:25-08:00 (1798825345)
+ *	@Last modified time: 2027-01-01T18:55:23-08:00 (1798858523)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -146,8 +146,9 @@ function runtime_callerOf(slothlet, identity) {
 
 /**
  * The caller each instance whose capability check is up would judge the code binding a guarded built-in by, read now
- * (#1954): the binding module's caller for its own instance, and null for every other's — that instance is not the
- * binding one, and its check is never handed the hand-off. Null when no instance's code is binding (the host's).
+ * (#1954): the maker of the bind — the code the frames place nearest it — for its own instance, and null for every
+ * other's — that instance is not the binding one, and its check is never handed the hand-off. Null when no instance's
+ * code is binding (the host's, a package's).
  * @returns {WeakMap<object, object>|null} The callers, by instance, or null.
  * @private
  */
@@ -641,17 +642,27 @@ function runtime_guarded(target, layer, check, constructorOfFunctions = false) {
 			const bind = Reflect.get(fn, key, fn);
 			if (typeof bind !== "function") return bind;
 			return function bindOfGuarded() {
-				// The code binding the guarded built-in hands it away (#1954): what it makes runs later with no module
-				// code on the stack, and is judged as the binding module's own call, refused as that call would be. The
-				// host's binds are handed back as they are.
+				// The bind binds `this`, the function it is taken from, as plain JS binds it: `Function.bind.call(greet, …)`
+				// binds `greet`, not the built-in (#1954).
+				const bound = Reflect.apply(bind, this, copyList(arguments));
+				// The code binding the guarded built-in itself hands it away (#1954): what it makes runs later with no
+				// module code on the stack, and is judged as the binding module's own call, refused as that call would
+				// be. Only that bind is the hand-off — a `bind` of another function taken off the built-in binds that
+				// one, and belongs to whoever makes it — and the host's binds are handed back as they are.
+				if (this !== receiver) return bound;
 				const callers = runtime_handoffCallers();
-				const bound = Reflect.apply(bind, receiver, copyList(arguments));
 				if (callers === null) return bound;
+				// The hand-off stays a plain function — everything a node hands out of it reads it as it read the old
+				// one — and constructs like the bound class does: constructed, it constructs the bound one with the
+				// same callers around it, the construct's own `new.target` kept (the wrapper's only when the wrapper
+				// is what was constructed, as the guarded copy's own construct passes its function's).
 				return function handedCall() {
+					const args = copyList(arguments);
 					const saved = HANDED_CALLERS;
 					HANDED_CALLERS = callers;
 					try {
-						return Reflect.apply(bound, this, copyList(arguments));
+						if (new.target !== undefined) return Reflect.construct(bound, args, new.target === handedCall ? bound : new.target);
+						return Reflect.apply(bound, this, args);
 					} finally {
 						HANDED_CALLERS = saved;
 					}

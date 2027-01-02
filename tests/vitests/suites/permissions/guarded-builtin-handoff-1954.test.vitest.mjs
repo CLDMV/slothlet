@@ -7,9 +7,9 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-30T15:00:00-08:00 (1798671600)
+ *	@Last modified time: 2027-01-01T18:58:56-08:00 (1798858736)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -75,25 +75,38 @@ describe.each(CONFIGS)(
 		 * Build the instance with the module mounted at `hand`.
 		 * @param {Array<object>} [rules=[]] - Rules beside the two deny rules the repro carries.
 		 * @param {object} [caller] - Caller settings (the attribution, when one is set).
+		 * @param {string|null} [permissions="on"] - `"on"` (the repro's configured system), `"off"`, or `null` for no
+		 *   permissions configured at all.
 		 * @returns {Promise<object>} The api.
 		 */
-		async function build(rules = [], caller) {
+		async function build(rules = [], caller, permissions = "on") {
 			api = await slothlet({
 				base: path.join(FIXTURE, "api"),
 				mode,
 				runtime,
 				silent: true,
-				permissions: {
-					policy: "allow",
-					rules: [
-						...rules,
-						{ caller: "hand", target: "other.**", effect: "deny" },
-						{ caller: "**", target: "data.**:write", effect: "deny" }
-					],
-					...(caller ? { caller } : {})
-				}
+				...(permissions === "on"
+					? {
+							permissions: {
+								policy: "allow",
+								rules: [
+									...rules,
+									{ caller: "hand", target: "other.**", effect: "deny" },
+									{ caller: "**", target: "data.**:write", effect: "deny" }
+								],
+								...(caller ? { caller } : {})
+							}
+						}
+					: permissions === "off"
+						? { permissions: { mode: "off" } }
+						: {})
 			});
 			return api;
+		}
+
+		/** A plain host function, for the rows that bind one off the built-in. */
+		function greet() {
+			return "hi " + this.n;
 		}
 
 		it("the module's own call of the built-in is refused (the control)", async () => {
@@ -173,6 +186,80 @@ describe.each(CONFIGS)(
 			expect(attempt(f)).toBe("ran:{}");
 			const g = await api.hand.bound();
 			expect(attempt(() => g.call(null, {}))).toBe(REFUSED);
+		});
+
+		it("a bind the host makes off the built-in of a plain function binds that function, with permissions on", async () => {
+			await build();
+			expect(Function.bind.call(greet, { n: "x" })()).toBe("hi x");
+		});
+
+		it("a bind the host makes off the built-in of a plain function binds that function, with permissions off", async () => {
+			await build([], undefined, "off");
+			expect(Function.bind.call(greet, { n: "x" })()).toBe("hi x");
+		});
+
+		it("a bind the host makes off the built-in of a plain function binds that function, with no permissions configured", async () => {
+			await build([], undefined, null);
+			expect(Function.bind.call(greet, { n: "x" })()).toBe("hi x");
+		});
+
+		it("the apply form of the built-in's bind the host makes builds a working bound constructor, with permissions on", async () => {
+			await build();
+			expect(new (Function.bind.apply(Date, [null, 2020, 0, 1]))().getFullYear()).toBe(2020);
+		});
+
+		it("the apply form of the built-in's bind the host makes builds a working bound constructor, with permissions off", async () => {
+			await build([], undefined, "off");
+			expect(new (Function.bind.apply(Date, [null, 2020, 0, 1]))().getFullYear()).toBe(2020);
+		});
+
+		it("the apply form of the built-in's bind the host makes builds a working bound constructor, with no permissions configured", async () => {
+			await build([], undefined, null);
+			expect(new (Function.bind.apply(Date, [null, 2020, 0, 1]))().getFullYear()).toBe(2020);
+		});
+
+		it("the module constructing a class it bound itself runs under a rule that opens the capability", async () => {
+			await build([{ caller: "hand.**", target: "capability:code", effect: "allow" }]);
+			expect(attempt(() => api.hand.newConstruct())).toBe("ran:2");
+		});
+
+		it("the module constructing a class it bound itself is refused with no rule opened", async () => {
+			await build();
+			expect(attempt(() => api.hand.newConstruct())).toBe(REFUSED);
+		});
+
+		it("the module constructing a class it bound itself runs with permissions off", async () => {
+			await build([], undefined, "off");
+			expect(attempt(() => api.hand.newConstruct())).toBe("ran:2");
+		});
+
+		it("the module constructing a class it bound itself runs with no permissions configured", async () => {
+			await build([], undefined, null);
+			expect(attempt(() => api.hand.newConstruct())).toBe("ran:2");
+		});
+
+		it("a bound class the module hands over constructs as the module's own call: refused with no rule opened", async () => {
+			await build();
+			const S = await api.hand.script();
+			expect(attempt(() => new S().runInThisContext())).toBe(REFUSED);
+		});
+
+		it("a bound class the module hands over constructs as the module's own call: running under a rule that opens the capability", async () => {
+			await build([{ caller: "hand.**", target: "capability:code", effect: "allow" }]);
+			const S = await api.hand.script();
+			expect(attempt(() => new S().runInThisContext())).toBe("ran:2");
+		});
+
+		it("a bound class the module hands over constructs as plain JS with permissions off", async () => {
+			await build([], undefined, "off");
+			const S = await api.hand.script();
+			expect(attempt(() => new S().runInThisContext())).toBe("ran:2");
+		});
+
+		it("a bound class the module hands over constructs as plain JS with no permissions configured", async () => {
+			await build([], undefined, null);
+			const S = await api.hand.script();
+			expect(attempt(() => new S().runInThisContext())).toBe("ran:2");
 		});
 	}
 );

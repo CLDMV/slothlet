@@ -7,9 +7,9 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2026-12-30T15:00:00-08:00 (1798671600)
+ *	@Last modified time: 2027-01-01T18:46:11-08:00 (1798857971)
  *	-----
- *	@Copyright: Copyright (c) 2013-2026 Catalyzed Motivation Inc. All rights reserved.
+ *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
  */
 
@@ -19,6 +19,7 @@
  */
 import { registerHooks } from "node:module";
 import { MessageChannel } from "node:worker_threads";
+import vm from "node:vm";
 
 /**
  * The bound built-in the module hands out: a `bind` of `registerHooks`, made by this module's code, which the caller
@@ -40,6 +41,29 @@ export function bound() {
  */
 export function codeBound() {
 	return Function.bind(null, "return 1");
+}
+
+/**
+ * The module's own bound `vm.Script` class, handed to the caller: constructing it later has no module code on the
+ * stack, so the construct is judged the way this module's direct construct would be.
+ * @returns {Function} The bound script class.
+ * @example
+ * hand.script(); // the bound vm.Script
+ */
+export function script() {
+	return vm.Script.bind(null, "1+1");
+}
+
+/**
+ * The module constructing a class it bound itself, inside its own call: the construct runs with this module's code on
+ * the stack.
+ * @returns {number} What the constructed script answers.
+ * @example
+ * hand.newConstruct(); // 2
+ */
+export function newConstruct() {
+	const S = vm.Script.bind(null, "1+1");
+	return new S().runInThisContext();
 }
 
 /**
