@@ -954,7 +954,7 @@ export class OwnershipManager extends ComponentBase {
 		// removal could restore to, and it never re-dates or re-values an entry the delete retired or a real
 		// placement put above the tombstone. No link is made for a withheld registration: the module records no
 		// path it does not hold.
-		if (this.realPlacements === 0 && this.#coveringHostAbsent(apiPath) !== null) {
+		if (this.realPlacements === 0 && source !== CREATED_SOURCE && this.#coveringHostAbsent(apiPath) !== null) {
 			return null;
 		}
 

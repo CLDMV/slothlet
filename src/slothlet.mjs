@@ -4822,7 +4822,8 @@ class Slothlet {
 			// the path's ownership entries kept, the delete noted (#1711, #1851). A delete of an ancestor takes
 			// the whole rebuilt subtree under it with it, so nothing beside a mount that went in later comes
 			// back either.
-			await this.handlers.apiManager.deletePathForReplay(operation.apiPath);
+			if (await this.handlers.apiManager.deletePathForReplay(operation.apiPath))
+				this.handlers.ownership?.recordHostDelete?.(operation.apiPath);
 		} else if (operation.type === "remove") {
 			// Route the replayed remove through the full removeApiComponent path so
 			// it performs the SAME cleanup a live remove does — api + boundApi tree,
