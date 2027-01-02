@@ -7,7 +7,7 @@
  *	@Email: <Shinrai@users.noreply.github.com>
  *	-----
  *	@Last modified by: Nate Corcoran <CLDMV> (Shinrai@users.noreply.github.com)
- *	@Last modified time: 2027-01-01T09:42:23-08:00 (1798825343)
+ *	@Last modified time: 2027-01-02T00:09:25-08:00 (1798877365)
  *	-----
  *	@Copyright: Copyright (c) 2013-2027 Catalyzed Motivation Inc. All rights reserved.
  *
@@ -33,6 +33,7 @@ import { isNode, util, EventEmitter, inheritsFrom } from "#helpers/platform";
 import { treeBorrow } from "#helpers/tree-borrow";
 import { internals as builtinsJoinInternals } from "#helpers/builtins-join";
 import {
+	isCarryLayer,
 	isCompositionLayer,
 	isRevokedProxy,
 	layerForwards,
@@ -1721,7 +1722,7 @@ function isDataMemberAt(slothlet, apiPath, readOn = null) {
 		const at = String(readOn.____slothletInternal.apiPath ?? "");
 		if (at !== "") {
 			if (apiPath === at) {
-				if (isDataMemberNode(readOn)) return true;
+				if (coversMembers(readOn)) return true;
 			} else if (StringMethods.startsWith(apiPath, `${at}.`)) {
 				if (isDataMemberBelow(readOn, StringMethods.slice(apiPath, at.length + 1))) return true;
 			} else if (StringMethods.startsWith(at, `${apiPath}.`) && nodeAtPath(slothlet, apiPath) === null && holdsAssignedData(readOn)) {
@@ -1737,7 +1738,7 @@ function isDataMemberAt(slothlet, apiPath, readOn = null) {
 		}
 	}
 	const node = nodeAtPath(slothlet, apiPath);
-	if (isDataMemberNode(node)) {
+	if (coversMembers(node)) {
 		// A node standing for the module's own Proxy is the Proxy's own state, not data the holder covers (#1994
 		// own-path rule): an exact deny on its path covers the path alone, and what the Proxy answers beneath it is
 		// decided fresh, member by member. The Proxy is recognized past the wrapper the node's impl fronts (see
@@ -1898,7 +1899,7 @@ function holdsAssignedData(wrapper) {
  */
 function dataLevels(wrapper) {
 	const internal = wrapper.____slothletInternal;
-	if (!isDataMemberNode(wrapper)) return 0;
+	if (!coversMembers(wrapper)) return 0;
 	if (holdsAssignedData(wrapper)) return (internal.dataDepth ?? 0) + 1;
 	// An exported object carries the kept coverage for itself alone. The levels of its export chain above it are the
 	// module's own data: while the file stands, an exact deny on one of their paths covers what is beneath it, and
@@ -1907,6 +1908,26 @@ function dataLevels(wrapper) {
 	// its own — however deep the export's chain stands below the file, and the same one rule answers a default
 	// export, a file whose export has the file's own name, and a file's module below the api root.
 	return 1;
+}
+
+/**
+ * Whether an exact rule on the node's path covers the data at it: the node is an object member of a module's data (see
+ * {@link isDataMemberNode}), or its value is a carry layer — a function an add laid a host object's members over, whose
+ * members answer as the layer's own (`#1796`). `isDataMemberNode` alone says no for the layer, because the node is
+ * callable and its impl is the layer and not the object, and an exact deny would then cover the path alone while the
+ * data it carried stands readable beneath it.
+ * @param {object|null} wrapper - The node's wrapper, or null when no node is there.
+ * @returns {boolean} Whether it is.
+ * @private
+ *
+ * @example
+ * // owner.mjs: export const config = { nested: { a: 1 } };
+ * coversMembers(nodeOf("owner.config.nested")); // true
+ * // after a merge-replace add put a function over owner.config:
+ * coversMembers(nodeOf("owner.config")); // true: the layer carries the object's members
+ */
+function coversMembers(wrapper) {
+	return isDataMemberNode(wrapper) || (wrapper !== null && isCarryLayer(wrapper.____slothletInternal.impl));
 }
 
 /**
